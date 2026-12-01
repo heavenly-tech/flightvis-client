@@ -469,6 +469,10 @@
   "distressCancelAlertAction": "Cancel alert",
   "distressCancelDialogTitle": "Cancel alert?",
   "distressCancelDialogBody": "Confirm you no longer need club assistance. If you are still in danger, use 121.5 MHz or emergency numbers.",
+  "distressLogoutWarningTitle": "Active SOS alert",
+  "distressLogoutWarningBody": "You have an emergency alert active or queued. Do you want to cancel it before signing out?",
+  "distressLogoutStay": "Stay signed in",
+  "distressLogoutProceed": "Sign out anyway",
   "distressResolvedByLine": "Resolved by: {name}",
   "@distressResolvedByLine": {
     "placeholders": {

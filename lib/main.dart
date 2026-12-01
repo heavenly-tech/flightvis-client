@@ -1440,22 +1440,20 @@ class _FlightVisAppState extends State<FlightVisApp>
   Future<void> _logout() async {
     if (await widget.repo.distress.needsLogoutWarning()) {
       if (!mounted) return;
+      final l10n = context.pilotL10n;
       final proceed = await showDialog<bool>(
           context: context,
           builder: (dialogCtx) => AlertDialog(
-            title: const Text('Alerta SOS activa'),
-            content: const Text(
-              'Tienes una alerta de emergencia activa o en cola. '
-              '¿Quieres cancelarla antes de cerrar sesión?',
-            ),
+            title: Text(l10n.distressLogoutWarningTitle),
+            content: Text(l10n.distressLogoutWarningBody),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogCtx, false),
-                child: const Text('Quedarme'),
+                child: Text(l10n.distressLogoutStay),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(dialogCtx, true),
-                child: const Text('Cerrar sesión igual'),
+                child: Text(l10n.distressLogoutProceed),
               ),
             ],
           ),

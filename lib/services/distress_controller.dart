@@ -164,7 +164,9 @@ class DistressController extends ChangeNotifier {
     } else if (state.isActive && state.alertUuid != null) {
       _alertUuid = state.alertUuid;
       _active = true;
-      _sendStatus = DistressSendStatus.sent;
+      _sendStatus = state.pendingRaise && !state.activeOnServer
+          ? DistressSendStatus.queued
+          : DistressSendStatus.sent;
       final persistedFix = DistressFixPayload.fromJsonMap(
         prefs.distressLastFixForAccount(accountId),
       );
@@ -180,7 +182,9 @@ class DistressController extends ChangeNotifier {
           ),
         );
       }
-      _startUpdateTimer();
+      if (state.activeOnServer) {
+        _startUpdateTimer();
+      }
       worker.kick();
     } else if (!state.showFailureBanner) {
       _active = false;
@@ -305,7 +309,18 @@ class DistressController extends ChangeNotifier {
       _showFailure(DistressFailureReason.sessionExpired);
       return false;
     }
-    if (_active) return false;
+    if (_active || _cancelling) return false;
+    final acct = accountId?.trim();
+    if (acct != null && acct.isNotEmpty) {
+      final savedUuid = prefs.distressActiveAlertUuid();
+      final owner = prefs.distressAlertAccountId();
+      if (savedUuid != null &&
+          savedUuid.isNotEmpty &&
+          (owner == null || owner == acct)) {
+        return false;
+      }
+      if (await queue.hasAnyForAccount(acct)) return false;
+    }
     await refreshClubBinding();
     if (!canNotifyClub) {
       _showFailure(DistressFailureReason.raiseNoClub);
@@ -322,7 +337,7 @@ class DistressController extends ChangeNotifier {
     _active = true;
     _resolvedBy = null;
     _sendStatus = DistressSendStatus.queued;
-    await prefs.setDistressActiveAlertUuid(uuid);
+    await prefs.setDistressActiveAlert(uuid: uuid, accountId: accountId);
     final fixes = _fixBuffer.fixesForRaise();
     final body = _buildBody(
       action: DistressAction.raise,

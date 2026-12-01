@@ -43,6 +43,8 @@ DistressController _buildController({
     queue: queue,
     sleep: sleep ?? ((_) async {}),
     clock: clock,
+    accountIdProvider: () =>
+        prefs.cachedAccountProfile()?.id ?? 'acct-test',
     postDistress: (body, {deviceToken}) async {
       final response = await client.postMeDistress(body, deviceToken: deviceToken);
       seen.add(http.Request('POST', Uri.parse('https://x/api/me/distress'))
@@ -604,15 +606,20 @@ void main() {
       action: DistressAction.raise,
       bodyJson: {...fix, 'action': 'raise', 'alertUuid': uuid},
       raiseMustAck: true,
+      accountId: 'acct-test',
     );
     final cancel = await q.allocate(
       alertUuid: uuid,
       action: DistressAction.cancel,
       bodyJson: {...fix, 'action': 'cancel', 'alertUuid': uuid},
+      accountId: 'acct-test',
     );
     await q.enqueue(raise);
     await q.enqueue(cancel);
-    final head = await q.peekReady(nowMs: DateTime.now().millisecondsSinceEpoch);
+    final head = await q.peekReady(
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      accountId: 'acct-test',
+    );
     expect(head?.action, DistressAction.raise);
   });
 
@@ -719,7 +726,7 @@ void main() {
     final dir = _tempQueueDir();
     final queue1 = FileDistressQueueStore(directoryProvider: () async => dir);
     final sleeps = <Duration>[];
-    var blockDrain = false;
+    final blockDrain = Completer<void>();
     final controller1 = _buildController(
       client: client,
       prefs: prefs,
@@ -727,8 +734,8 @@ void main() {
       seen: [],
       sleep: (d) async {
         sleeps.add(d);
-        if (blockDrain) {
-          await Future<void>.delayed(const Duration(days: 1));
+        if (!blockDrain.isCompleted) {
+          await blockDrain.future;
         }
       },
     );
@@ -740,7 +747,6 @@ void main() {
     controller1.onFix(
       LocalFix(timeMs: t0, latitude: -33, longitude: -70),
     );
-    blockDrain = true;
     await controller1.raiseAlert(deviceTokenProvider: () async => '2' * 32);
     for (var i = 0; i < 200; i++) {
       controller1.worker.kick();
@@ -749,11 +755,11 @@ void main() {
     }
     expect(calls, 1);
     expect(await queue1.pendingCount(), greaterThan(0));
+    blockDrain.complete();
     controller1.dispose();
 
     final queue2 = FileDistressQueueStore(directoryProvider: () async => dir);
     expect(await queue2.pendingCount(), greaterThan(0));
-    blockDrain = false;
     final controller2 = _buildController(
       client: client,
       prefs: prefs,
@@ -1327,7 +1333,7 @@ void main() {
     await _seedActiveClub(prefs);
     const uuid = '650e8400-e29b-41d4-a716-446655440099';
     const fixT = 1_600_000_000_000;
-    await prefs.setDistressActiveAlertUuid(uuid);
+    await prefs.setDistressActiveAlert(uuid: uuid, accountId: 'acct-test');
     await prefs.setDistressAlertAcknowledged(
       accountId: 'acct-test',
       alertUuid: uuid,
@@ -1420,5 +1426,106 @@ void main() {
     );
     expect(confirm.data, isNot(contains('112')));
     controller.dispose();
+  });
+
+  test('queued raise survives controller restart; second SOS blocked (H-15)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    final seen = <http.Request>[];
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'h' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        return http.Response('offline', 503);
+      }),
+    );
+    final queue = await _fileStore();
+    final c1 = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: seen,
+    );
+    c1.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await c1.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    c1.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    expect(
+      await c1.raiseAlert(deviceTokenProvider: () async => 'h' * 32),
+      isTrue,
+    );
+    final uuid = c1.alertUuid!;
+    expect(c1.isActive, isTrue);
+    expect(c1.sendStatus, DistressSendStatus.queued);
+    c1.dispose();
+    final c2 = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: seen,
+    );
+    c2.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await c2.flushBootstrap();
+    expect(c2.isActive, isTrue);
+    expect(c2.alertUuid, uuid);
+    expect(c2.sendStatus, DistressSendStatus.queued);
+    expect(
+      await c2.raiseAlert(deviceTokenProvider: () async => 'h' * 32),
+      isFalse,
+    );
+    expect(prefs.distressActiveAlertUuid(), uuid);
+    await c2.cancelAlert(deviceTokenProvider: () async => 'h' * 32);
+    expect(await queue.pendingCount(), 0);
+    expect(c2.isActive, isFalse);
+    c2.dispose();
+  });
+
+  test('tryMarkRaiseDispatchStarted false when item removed (L-127)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final queue = await _fileStore();
+    const uuid = '650e8400-e29b-41d4-a716-4466554400aa';
+    final item = await queue.allocate(
+      alertUuid: uuid,
+      action: DistressAction.raise,
+      bodyJson: {'action': 'raise', 'alertUuid': uuid},
+      raiseMustAck: true,
+      accountId: 'acct-test',
+    );
+    await queue.enqueue(item);
+    await queue.remove(item.id);
+    expect(await queue.tryMarkRaiseDispatchStarted(item.id), isFalse);
+  });
+
+  test('worker skips POST when raise removed before dispatch (L-127)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final queue = await _fileStore();
+    var calls = 0;
+    final worker = DistressWorker(
+      queue: queue,
+      accountIdProvider: () => 'acct-test',
+      postDistress: (_, {deviceToken}) async {
+        calls++;
+        return DistressResponse(alertId: 'x', status: 'active');
+      },
+    );
+    const uuid = '650e8400-e29b-41d4-a716-4466554400ab';
+    final item = await queue.allocate(
+      alertUuid: uuid,
+      action: DistressAction.raise,
+      bodyJson: {'action': 'raise', 'alertUuid': uuid},
+      raiseMustAck: true,
+      accountId: 'acct-test',
+    );
+    await queue.enqueue(item);
+    await queue.remove(item.id);
+    worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(calls, 0);
   });
 }

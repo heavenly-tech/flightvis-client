@@ -120,6 +120,7 @@ class PreferencesStore {
   static const lastSignedInAccountIdKey = 'fv_last_signed_in_account_id';
   static const distressDisclaimerAckKey = 'fv_distress_disclaimer_ack';
   static const distressActiveAlertUuidKey = 'fv_distress_active_alert_uuid';
+  static const distressAlertAccountIdKey = 'fv_distress_alert_account_id';
   static const distressLastFixKey = 'fv_distress_last_fix';
   static const distressSavedFailureKey = 'fv_distress_saved_failure';
   static const distressAlertAckKey = 'fv_distress_alert_ack';
@@ -524,11 +525,29 @@ class PreferencesStore {
   }
 
   Future<void> setDistressActiveAlertUuid(String? uuid) async {
+    await setDistressActiveAlert(uuid: uuid, accountId: null);
+  }
+
+  String? distressAlertAccountId() {
+    final raw = _prefs.getString(distressAlertAccountIdKey)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
+  /// Persists the active alert uuid and owning account (M-46).
+  Future<void> setDistressActiveAlert({
+    String? uuid,
+    String? accountId,
+  }) async {
     final trimmed = uuid?.trim();
     if (trimmed == null || trimmed.isEmpty) {
       await _prefs.remove(distressActiveAlertUuidKey);
-    } else {
-      await _prefs.setString(distressActiveAlertUuidKey, trimmed);
+      await _prefs.remove(distressAlertAccountIdKey);
+      return;
+    }
+    await _prefs.setString(distressActiveAlertUuidKey, trimmed);
+    final acct = accountId?.trim();
+    if (acct != null && acct.isNotEmpty) {
+      await _prefs.setString(distressAlertAccountIdKey, acct);
     }
   }
 

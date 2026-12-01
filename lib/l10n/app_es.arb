@@ -469,6 +469,10 @@
   "distressCancelAlertAction": "Cancelar alerta",
   "distressCancelDialogTitle": "¿Cancelar alerta?",
   "distressCancelDialogBody": "Confirma que ya no necesitas ayuda del club. Si sigues en peligro, usa 121.5 MHz o los números de emergencia.",
+  "distressLogoutWarningTitle": "Alerta SOS activa",
+  "distressLogoutWarningBody": "Tienes una alerta de emergencia activa o en cola. ¿Quieres cancelarla antes de cerrar sesión?",
+  "distressLogoutStay": "Quedarme",
+  "distressLogoutProceed": "Cerrar sesión igual",
   "distressResolvedByLine": "Resuelta por: {name}",
   "@distressResolvedByLine": {
     "placeholders": {

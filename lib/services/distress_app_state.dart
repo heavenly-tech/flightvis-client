@@ -8,6 +8,7 @@ class DistressAppState {
     this.sessionWarning = false,
     this.alertUuid,
     this.activeOnServer = false,
+    this.pendingRaise = false,
     this.cancelling = false,
   });
 
@@ -15,11 +16,12 @@ class DistressAppState {
   final bool sessionWarning;
   final String? alertUuid;
   final bool activeOnServer;
+  final bool pendingRaise;
   final bool cancelling;
 
   bool get showFailureBanner => savedFailureCode != null;
   bool get showSessionWarning => sessionWarning;
-  bool get isActive => activeOnServer && !cancelling;
+  bool get isActive => (activeOnServer || pendingRaise) && !cancelling;
 }
 
 Future<DistressAppState> loadDistressAppState({
@@ -37,10 +39,24 @@ Future<DistressAppState> loadDistressAppState({
       sessionWarning: sessionWarning,
     );
   }
+  final owner = prefs.distressAlertAccountId();
+  if (accountId != null &&
+      owner != null &&
+      owner.isNotEmpty &&
+      owner != accountId) {
+    return DistressAppState(
+      savedFailureCode: savedFailure,
+      sessionWarning: sessionWarning,
+    );
+  }
   final hasQueue = await queue.hasAnyForAlert(uuid);
   final acked = prefs.distressAlertAcknowledgedFor(accountId, uuid);
-  if (!hasQueue && !acked && !cancelling) {
-    await prefs.setDistressActiveAlertUuid(null);
+  final pendingRaise = await queue.hasUnackedRaiseFor(
+    uuid,
+    accountId: accountId,
+  );
+  if (!hasQueue && !acked && !cancelling && !pendingRaise) {
+    await prefs.setDistressActiveAlert(uuid: null, accountId: null);
     await prefs.clearDistressLastFix();
     await prefs.setDistressAlertAcknowledged(accountId: null, alertUuid: null);
     return DistressAppState(
@@ -52,7 +68,8 @@ Future<DistressAppState> loadDistressAppState({
     savedFailureCode: savedFailure,
     sessionWarning: sessionWarning,
     alertUuid: uuid,
-    activeOnServer: acked && !cancelling,
+    activeOnServer: acked,
+    pendingRaise: pendingRaise,
     cancelling: cancelling,
   );
 }

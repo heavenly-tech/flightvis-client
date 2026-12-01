@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/widgets.dart';
 
@@ -149,6 +151,9 @@ class AppRepository {
     if (changed) {
       await clearPersonalDeviceToken();
       await onAccountSwitchedForL93?.call();
+      unawaited(
+        distress.onDifferentAccountSignedIn(normalized).catchError((_) {}),
+      );
     }
     await prefs.setLastSignedInAccountId(normalized);
     return changed;

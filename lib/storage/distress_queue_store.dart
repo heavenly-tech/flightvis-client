@@ -115,12 +115,13 @@ abstract class DistressQueueStore {
   Future<List<DistressQueuedRequest>> allItems();
   Future<void> purgeAll();
   Future<void> purgeExceptAccount(String accountId);
-  Future<bool> hasUnackedRaiseFor(String alertUuid);
+  Future<bool> hasUnackedRaiseFor(String alertUuid, {String? accountId});
+  Future<bool> hasAnyForAccount(String? accountId);
+  Future<bool> tryMarkRaiseDispatchStarted(int id);
   Future<bool> raiseWasAttemptedFor(String alertUuid);
   Future<bool> hasAnyForAlert(String alertUuid);
   Future<bool> hasCancelForAlert(String alertUuid);
   Future<bool> cancelUnattemptedRaiseBeforeAck(String alertUuid);
-  Future<void> markRaiseDispatchStarted(int id);
   Future<void> removeAllForAlert(String alertUuid);
 }
 
@@ -229,11 +230,13 @@ class FileDistressQueueStore implements DistressQueueStore {
       _serialized(() async {
         await _ensureLoaded();
         if (_items.isEmpty) return null;
+        if (accountId == null || accountId.isEmpty) return null;
         final byAlert = <String, List<DistressQueuedRequest>>{};
         for (final item in _items) {
-          if (accountId != null &&
-              item.accountId != null &&
-              item.accountId != accountId) {
+          final itemAcct = item.accountId?.trim();
+          if (itemAcct == null ||
+              itemAcct.isEmpty ||
+              itemAcct != accountId) {
             continue;
           }
           byAlert.putIfAbsent(item.alertUuid, () => []).add(item);
@@ -358,17 +361,30 @@ class FileDistressQueueStore implements DistressQueueStore {
       });
 
   @override
-  Future<bool> hasUnackedRaiseFor(String alertUuid) => _serialized(() async {
+  Future<bool> hasUnackedRaiseFor(
+    String alertUuid, {
+    String? accountId,
+  }) =>
+      _serialized(() async {
         await _ensureLoaded();
         return _items.any(
           (e) =>
               e.alertUuid == alertUuid &&
               e.action == DistressAction.raise &&
-              e.raiseMustAck,
+              e.raiseMustAck &&
+              (accountId == null ||
+                  (e.accountId?.trim().isNotEmpty == true &&
+                      e.accountId == accountId)),
         );
       });
 
   @override
+  Future<bool> hasAnyForAccount(String? accountId) => _serialized(() async {
+        await _ensureLoaded();
+        if (accountId == null || accountId.isEmpty) return false;
+        return _items.any((e) => e.accountId?.trim() == accountId);
+      });
+
   @override
   Future<bool> hasAnyForAlert(String alertUuid) => _serialized(() async {
         await _ensureLoaded();
@@ -421,14 +437,15 @@ class FileDistressQueueStore implements DistressQueueStore {
       });
 
   @override
-  Future<void> markRaiseDispatchStarted(int id) => _serialized(() async {
+  Future<bool> tryMarkRaiseDispatchStarted(int id) => _serialized(() async {
         await _ensureLoaded();
         final idx = _items.indexWhere((e) => e.id == id);
-        if (idx < 0) return;
+        if (idx < 0) return false;
         final item = _items[idx];
-        if (item.raiseDispatchStarted) return;
+        if (item.raiseDispatchStarted) return true;
         _items[idx] = item.copyWith(raiseDispatchStarted: true);
         await _persist();
+        return true;
       });
 
   @override

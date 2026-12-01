@@ -236,4 +236,138 @@ void main() {
     expect(calls, greaterThanOrEqualTo(2));
     controller.dispose();
   });
+
+  test('without signed-in account worker sends nothing (M-46)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        return http.Response('ok', 200);
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    const uuid = '650e8400-e29b-41d4-a716-4466554400ac';
+    final item = await queue.allocate(
+      alertUuid: uuid,
+      action: DistressAction.raise,
+      bodyJson: {'action': 'raise', 'alertUuid': uuid},
+      raiseMustAck: true,
+      accountId: 'acct-test',
+    );
+    await queue.enqueue(item);
+    await prefs.setCachedAccountProfile(null);
+    service.ensureStarted();
+    for (var i = 0; i < 30; i++) {
+      service.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(calls, 0);
+    expect(await queue.pendingCount(), 1);
+  });
+
+  test('account B login does not show or send account A distress (M-46)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        return http.Response('offline', 503);
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    final c1 = service.createController();
+    c1.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
+    await c1.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    c1.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await c1.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    expect(await queue.pendingCount(), greaterThan(0));
+    c1.dispose();
+    await prefs.setCachedAccountProfile(null);
+    await prefs.setLastSignedInAccountId('acct-test');
+    await prefs.setCachedAccountProfile(
+      AccountProfile(
+        id: 'acct-b',
+        email: 'b@test.com',
+        emailVerified: true,
+        activeMembershipId: 'mem-b',
+        memberships: const [
+          AccountMembership(
+            id: 'mem-b',
+            clubId: 'club-uuid-1',
+            slug: 'demo',
+            name: 'Demo',
+            role: 'pilot',
+            status: 'active',
+          ),
+        ],
+      ),
+    );
+    await prefs.setLastSignedInAccountId('acct-b');
+    await service.onDifferentAccountSignedIn('acct-b');
+    expect(await queue.pendingCount(), 0);
+    expect(prefs.distressActiveAlertUuid(), isNull);
+    final c2 = service.createController();
+    await c2.reloadAppState();
+    expect(c2.isActive, isFalse);
+    c2.dispose();
+  });
+
+  test('same account relogin resumes queued raise (M-45)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        return http.Response('offline', 503);
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    final c1 = service.createController();
+    c1.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
+    await c1.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    c1.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await c1.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    final uuid = c1.alertUuid!;
+    c1.dispose();
+    await prefs.setCachedAccountProfile(null);
+    await _seedClub(prefs);
+    final c2 = service.createController();
+    await c2.reloadAppState();
+    expect(c2.isActive, isTrue);
+    expect(c2.alertUuid, uuid);
+    expect(c2.sendStatus, DistressSendStatus.queued);
+    c2.dispose();
+  });
 }

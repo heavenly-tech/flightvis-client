@@ -61,7 +61,7 @@ class DistressService {
   String? _currentAccountId() {
     final cached = repo.prefs.cachedAccountProfile()?.id.trim();
     if (cached != null && cached.isNotEmpty) return cached;
-    return repo.prefs.lastSignedInAccountId();
+    return null;
   }
 
   void ensureStarted() {
@@ -203,7 +203,7 @@ class DistressService {
   }
 
   Future<void> _clearDistressPersisted({String? accountId}) async {
-    await repo.prefs.setDistressActiveAlertUuid(null);
+    await repo.prefs.setDistressActiveAlert(uuid: null, accountId: null);
     await repo.prefs.clearDistressLastFix();
     await repo.prefs.clearDistressSavedFailure();
     await repo.prefs.setDistressAlertAcknowledged(
@@ -230,13 +230,31 @@ class DistressService {
   Future<bool> needsLogoutWarning() async {
     final uuid = repo.prefs.distressActiveAlertUuid();
     if (uuid == null || uuid.isEmpty) return false;
+    final current = _currentAccountId();
+    final owner = repo.prefs.distressAlertAccountId();
+    if (current == null) return false;
+    if (owner != null && owner.isNotEmpty && owner != current) return false;
     if (await queue.hasAnyForAlert(uuid)) return true;
-    return repo.prefs.distressAlertAcknowledgedFor(_currentAccountId(), uuid);
+    return repo.prefs.distressAlertAcknowledgedFor(current, uuid);
+  }
+
+  /// Different account signed in: drop prior account queue and persisted alert (M-46).
+  Future<void> onDifferentAccountSignedIn(String newAccountId) async {
+    try {
+      final normalized = newAccountId.trim();
+      if (normalized.isEmpty) return;
+      final owner = repo.prefs.distressAlertAccountId();
+      if (owner != null && owner.isNotEmpty && owner != normalized) {
+        await _clearDistressPersisted(accountId: owner);
+      }
+      await purgeDistressQueueExceptAccount(normalized);
+      _notifyControllers();
+    } catch (_) {}
   }
 
   /// Explicit wipe (account switch after confirmation, full reset).
   Future<void> clearOnAuthReset() async {
-    await repo.prefs.setDistressActiveAlertUuid(null);
+    await repo.prefs.setDistressActiveAlert(uuid: null, accountId: null);
     await repo.prefs.clearDistressLastFix();
     await repo.prefs.clearDistressSavedFailure();
     await repo.prefs.setDistressAlertAcknowledged(

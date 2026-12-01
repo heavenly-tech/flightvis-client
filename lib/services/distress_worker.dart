@@ -144,7 +144,7 @@ class DistressWorker {
           final token = await deviceTokenProvider?.call();
           if (!await queue.containsId(head.id)) continue;
           if (head.action == DistressAction.raise && head.raiseMustAck) {
-            await queue.markRaiseDispatchStarted(head.id);
+            if (!await queue.tryMarkRaiseDispatchStarted(head.id)) continue;
           }
           final response = await postDistress(
             _bodyFromStored(head.bodyJson, head.action, head.alertUuid),
