@@ -5,6 +5,10 @@ import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
 import '../map/live_trails_source.dart';
 import '../models/local_flight.dart';
+import '../models/local_flight_cloud_sync.dart';
+import '../services/gpx_flight_upload_worker.dart';
+import '../services/local_gpx_export.dart';
+import '../util/local_flight_sync_labels.dart';
 import '../services/app_repository.dart';
 import '../storage/local_flight_migration.dart';
 import '../storage/local_flight_store.dart';
@@ -24,12 +28,14 @@ class LocalFlightsListScreen extends StatefulWidget {
     required this.store,
     this.accountBucket = LocalFlightStore.guestBucket,
     this.tileProvider,
+    this.gpxUploadWorker,
   });
 
   final AppRepository repo;
   final LocalFlightStore store;
   final String accountBucket;
   final TileProvider? tileProvider;
+  final GpxFlightUploadWorker? gpxUploadWorker;
 
   @override
   State<LocalFlightsListScreen> createState() => _LocalFlightsListScreenState();
@@ -60,6 +66,76 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
         oldWidget.store != widget.store) {
       _load();
     }
+  }
+
+  Future<void> _retryCloudSync(LocalFlight flight) async {
+    if (_busy || widget.gpxUploadWorker == null) return;
+    if (flight.cloudUploadPermanentFailure) return;
+    var updated = flight;
+    if (flight.lastUploadRejectReason == 'invalid_tail') {
+      final edited = await _showEditTailForRetry(flight);
+      if (edited == null) return;
+      final sanitized = LocalFlight.sanitizeTail(edited);
+      if (sanitized == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.pilotL10n.errorInvalidTail)),
+        );
+        return;
+      }
+      updated = flight.copyWith(
+        tail: sanitized,
+        clearLastUploadRejectReason: true,
+      );
+      await widget.store.save(updated, bucket: widget.accountBucket);
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.gpxUploadWorker!.retryFlight(updated, widget.accountBucket);
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<String?> _showEditTailForRetry(LocalFlight flight) {
+    final l10n = context.pilotL10n;
+    final controller = TextEditingController(text: flight.tail ?? '');
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.localFlightSyncRetry),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(l10n.errorInvalidTail),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              maxLength: LocalFlight.maxTailLength,
+              decoration: InputDecoration(
+                labelText: l10n.localFlightTailLabel,
+                hintText: l10n.localFlightTailHint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancelButton),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(l10n.localFlightSyncRetry),
+          ),
+        ],
+      ),
+    ).whenComplete(controller.dispose);
   }
 
   Future<void> _load() async {
@@ -386,11 +462,36 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                             leading: const Icon(Icons.route),
                             title: Text(flight.tail ?? l10n.localFlightNoTail),
                             subtitle: Text(
-                              '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)}',
+                              '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)} · ${flight.syncStatusLabel(l10n)}',
                             ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (flight.cloudSyncState ==
+                                        LocalFlightCloudSyncState.failed &&
+                                    !flight.cloudUploadPermanentFailure &&
+                                    widget.gpxUploadWorker != null)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _retryCloudSync(flight),
+                                    child: Text(l10n.localFlightSyncRetry),
+                                  ),
+                                if (_isSignedInBucket &&
+                                    flight.cloudSyncState ==
+                                        LocalFlightCloudSyncState.localOnly &&
+                                    widget.gpxUploadWorker != null)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => widget.gpxUploadWorker!
+                                            .enqueueManual(
+                                              flight,
+                                              widget.accountBucket,
+                                            )
+                                            .then((_) => _load()),
+                                    child: Text(l10n.localFlightUploadToAccount),
+                                  ),
                                 IconButton(
                                   key: FlightVisTestKeys.localFlightDelete(
                                     flight.id,
@@ -407,6 +508,8 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                               MaterialPageRoute<void>(
                                 builder: (_) => _LocalFlightDetailScreen(
                                   repo: widget.repo,
+                                  store: widget.store,
+                                  storageBucket: widget.accountBucket,
                                   flight: flight,
                                   dateLabel: _formatDate(flight.startedAtMs),
                                   tileProvider: widget.tileProvider,
@@ -424,12 +527,16 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
 class _LocalFlightDetailScreen extends StatelessWidget {
   const _LocalFlightDetailScreen({
     required this.repo,
+    required this.store,
+    required this.storageBucket,
     required this.flight,
     required this.dateLabel,
     this.tileProvider,
   });
 
   final AppRepository repo;
+  final LocalFlightStore store;
+  final String storageBucket;
   final LocalFlight flight;
   final String dateLabel;
   final TileProvider? tileProvider;
@@ -465,6 +572,61 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                 mapHeight: 360,
                 tileProvider: tileProvider,
                 initialOwnFixes: flight.fixes,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        final name = await LocalGpxExport.shareFlight(
+                          flight: flight,
+                          store: store,
+                          storageBucket: storageBucket,
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
+                          );
+                        }
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportFailed)),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.ios_share),
+                    label: Text(l10n.localFlightShareAction),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        final name = await LocalGpxExport.saveToDownloads(
+                          flight: flight,
+                          store: store,
+                          storageBucket: storageBucket,
+                        );
+                        if (context.mounted && name != null) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
+                          );
+                        }
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportFailed)),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.download),
+                    label: Text(l10n.localFlightSaveDownloadsAction),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               Text(
