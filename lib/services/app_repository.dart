@@ -142,8 +142,8 @@ class AppRepository {
   ) async {
     final normalized = newAccountId.trim();
     if (normalized.isEmpty) return false;
-    final pilotId = prefs.cachedPilotProfile()?.id?.trim();
-    final accountId = prefs.cachedAccountProfile()?.id?.trim();
+    final pilotId = prefs.cachedPilotProfile()?.id.trim();
+    final accountId = prefs.cachedAccountProfile()?.id.trim();
     if (pilotId != null &&
         pilotId.isNotEmpty &&
         normalized == pilotId &&
