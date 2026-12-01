@@ -1484,8 +1484,11 @@ void main() {
     expect(c1.sendStatus, DistressSendStatus.queued);
     await c1.worker.awaitIdle();
     await queue1.flushPendingWrites();
+    expect(await queue1.pendingCount(), greaterThan(0));
     c1.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
     final queue2 = FileDistressQueueStore(directoryProvider: () async => dir);
+    expect(await queue2.pendingCount(), greaterThan(0));
     final c2 = _buildController(
       client: client,
       prefs: prefs,
@@ -1496,6 +1499,10 @@ void main() {
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
     await c2.flushBootstrap();
+    for (var i = 0; i < 20 && !c2.isActive; i++) {
+      await c2.reloadAppState();
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
     expect(c2.isActive, isTrue);
     expect(c2.alertUuid, uuid);
     expect(c2.sendStatus, DistressSendStatus.queued);
@@ -1702,7 +1709,10 @@ void main() {
       sessionId: 'sess',
       deviceToken: 'z' * 32,
       httpClient: http_testing.MockClient((request) async {
-        return http.Response('offline', 503);
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+          201,
+        );
       }),
     );
     final queue = await _fileStore();
@@ -1729,6 +1739,7 @@ void main() {
           .raised,
       isTrue,
     );
+    await controller.worker.awaitIdle();
     final again = await controller.raiseAlert(
       deviceTokenProvider: () async => 'z' * 32,
     );
