@@ -177,7 +177,7 @@ abstract final class GpxFlightCodec {
     endedAtMs ??= fixes.isNotEmpty ? fixes.last.timeMs : startedAtMs;
 
     final flight = LocalFlight(
-      id: id ?? 'unknown_${startedAtMs}',
+      id: id ?? 'unknown_$startedAtMs',
       flightUuid: flightUuid,
       startedAtMs: startedAtMs,
       endedAtMs: endedAtMs,

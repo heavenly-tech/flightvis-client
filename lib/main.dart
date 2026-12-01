@@ -184,7 +184,7 @@ class _FlightVisAppState extends State<FlightVisApp>
         return bucket == LocalFlightStore.guestBucket ? null : bucket;
       },
       hasAuth: () => widget.repo.client.hasAnySession,
-      onFlightUpdated: (_, __) {
+      onFlightUpdated: (_, _) {
         if (mounted) setState(() => _localFlightsRevision++);
       },
     );

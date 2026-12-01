@@ -1071,7 +1071,7 @@ void main() {
     LocalFlight sampleFlight(String id, String tail, int startMs) =>
         sampleLocalFlight(id, tail, startMs);
 
-    Future<void> _writeLegacyGpx(Directory legacyDir, LocalFlight flight) async {
+    Future<void> writeLegacyGpx(Directory legacyDir, LocalFlight flight) async {
       await File(
         '${legacyDir.path}${Platform.pathSeparator}${flight.id}.gpx',
       ).writeAsString(GpxFlightCodec.encode(flight));
@@ -1083,8 +1083,8 @@ void main() {
         '${tempDir.path}${Platform.pathSeparator}local_flights${Platform.pathSeparator}legacy',
       );
       await legacyDir.create(recursive: true);
-      await _writeLegacyGpx(legacyDir, sampleFlight('legacy_1', 'CC-OLD', 5000));
-      await _writeLegacyGpx(legacyDir, sampleFlight('legacy_2', 'CC-TWO', 6000));
+      await writeLegacyGpx(legacyDir, sampleFlight('legacy_1', 'CC-OLD', 5000));
+      await writeLegacyGpx(legacyDir, sampleFlight('legacy_2', 'CC-TWO', 6000));
       return tempDir;
     }
 
@@ -1305,7 +1305,7 @@ void main() {
       );
       await legacyDir.create(recursive: true);
       final goodFlight = sampleFlight('legacy_good', 'CC-OK1', 5000);
-      await _writeLegacyGpx(legacyDir, goodFlight);
+      await writeLegacyGpx(legacyDir, goodFlight);
       await File('${legacyDir.path}${Platform.pathSeparator}legacy_corrupt.gpx')
           .writeAsString('<gpx broken');
 
