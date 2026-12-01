@@ -31,12 +31,14 @@ import 'package:flight_vis/services/tracking_service.dart';
 import 'package:flight_vis/state/checkin_gate.dart';
 import 'package:flight_vis/storage/fix_upload_queue.dart';
 import 'package:flight_vis/storage/local_flight_migration.dart';
+import 'package:flight_vis/storage/gpx_flight_codec.dart';
 import 'package:flight_vis/storage/local_flight_store.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
 import 'package:flight_vis/storage/secure_store.dart';
 import 'package:flight_vis/util/checkin_expiry_format.dart';
 
 import 'helpers/fake_tile_provider.dart';
+import 'helpers/sample_local_flight.dart';
 
 class _FakeSecure extends SecureStore {
   String? _session;
@@ -190,7 +192,7 @@ void main() {
       );
     });
 
-    test('persists start/end/tail/fixes to disk and survives reload with 50-flight cap', () async {
+    test('persists GPX start/end/tail/fixes to disk and survives reload without retention cap', () async {
       final tempDir = await Directory.systemTemp.createTemp('fv_local_flights_');
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
@@ -199,6 +201,7 @@ void main() {
       final store1 = FileLocalFlightStore(directoryProvider: () async => tempDir);
       final flight = LocalFlight(
         id: 'local_1000',
+        flightUuid: testFlightUuid('1000'),
         startedAtMs: 1000,
         endedAtMs: 61000,
         tail: 'cc-xyz',
@@ -221,11 +224,11 @@ void main() {
       expect(loaded.fixes[0].altitude, 920.5);
       expect(loaded.fixes[1].altitude, isNull);
 
-      // Save 55 total flights -> store keeps newest 50 only.
       for (var i = 0; i < 55; i++) {
         await store2.save(
           LocalFlight(
             id: 'local_cap_$i',
+            flightUuid: testFlightUuid('cap$i'),
             startedAtMs: 10_000 + i * 1000,
             endedAtMs: 10_500 + i * 1000,
             fixes: const [],
@@ -233,9 +236,8 @@ void main() {
         );
       }
       final all = await store2.listFlights();
-      expect(all.length, LocalFlightStore.maxStoredFlights);
+      expect(all.length, 56);
       expect(all.first.id, 'local_cap_54');
-      expect(all.last.id, 'local_cap_5');
     });
   });
 
@@ -600,15 +602,8 @@ void main() {
       role: 'pilot',
     );
 
-    LocalFlight sampleFlight(String id, String tail, int startMs) => LocalFlight(
-          id: id,
-          startedAtMs: startMs,
-          endedAtMs: startMs + 120_000,
-          tail: tail,
-          fixes: const [
-            LocalFix(timeMs: 1000, latitude: -33.45, longitude: -70.55),
-          ],
-        );
+    LocalFlight sampleFlight(String id, String tail, int startMs) =>
+        sampleLocalFlight(id, tail, startMs);
 
     test('bucket isolation on disk: user A flights invisible to user B and guest, never embeds email', () async {
       final tempDir = await Directory.systemTemp.createTemp('fv_buckets_');
@@ -633,10 +628,9 @@ void main() {
         bucket: LocalFlightStore.guestBucket,
       );
 
-      // Verify path structure <docs>/local_flights/<bucket>/<id>.json with no email in paths.
       final diskFiles = await tempDir
           .list(recursive: true)
-          .where((e) => e is File && e.path.endsWith('.json'))
+          .where((e) => e is File && e.path.endsWith('.gpx'))
           .map((e) => e.path)
           .toList();
       expect(diskFiles, hasLength(3));
@@ -713,7 +707,7 @@ void main() {
       expect(await store.getFlight('legacy_1', bucket: LocalFlightStore.legacyBucket), isNull);
 
       // Root files were moved into local_flights/legacy/ (NOT local_flights/guest/).
-      expect(await store.countLegacyFlights(), 2);
+      expect(await store.countLegacyFlights(), 0);
       expect(
         await File('${legacyRoot.path}${Platform.pathSeparator}legacy_1.json')
             .exists(),
@@ -749,7 +743,7 @@ void main() {
             .toList(),
         ['g_only'],
       );
-      expect(await store.countLegacyFlights(), 2);
+      expect(await store.countLegacyFlights(), 0);
       expect(
         await store.moveFlights(
           fromBucket: LocalFlightStore.legacyBucket,
@@ -1079,30 +1073,23 @@ void main() {
     final bucketA = LocalFlightStore.bucketForPilot(pilotA);
     final bucketB = LocalFlightStore.bucketForPilot(pilotB);
 
-    LocalFlight sampleFlight(String id, String tail, int startMs) => LocalFlight(
-          id: id,
-          startedAtMs: startMs,
-          endedAtMs: startMs + 120_000,
-          tail: tail,
-          fixes: const [
-            LocalFix(timeMs: 1000, latitude: -33.45, longitude: -70.55),
-          ],
-        );
+    LocalFlight sampleFlight(String id, String tail, int startMs) =>
+        sampleLocalFlight(id, tail, startMs);
+
+    Future<void> writeLegacyGpx(Directory legacyDir, LocalFlight flight) async {
+      await File(
+        '${legacyDir.path}${Platform.pathSeparator}${flight.id}.gpx',
+      ).writeAsString(GpxFlightCodec.encode(flight));
+    }
 
     Future<Directory> seedLegacyRootDir() async {
       final tempDir = await Directory.systemTemp.createTemp('fv_m28_disk_');
-      final legacyRoot = Directory(
-        '${tempDir.path}${Platform.pathSeparator}local_flights',
+      final legacyDir = Directory(
+        '${tempDir.path}${Platform.pathSeparator}local_flights${Platform.pathSeparator}legacy',
       );
-      await legacyRoot.create(recursive: true);
-      await File('${legacyRoot.path}${Platform.pathSeparator}legacy_1.json')
-          .writeAsString(
-        jsonEncode(sampleFlight('legacy_1', 'CC-OLD', 5000).toJson()),
-      );
-      await File('${legacyRoot.path}${Platform.pathSeparator}legacy_2.json')
-          .writeAsString(
-        jsonEncode(sampleFlight('legacy_2', 'CC-TWO', 6000).toJson()),
-      );
+      await legacyDir.create(recursive: true);
+      await writeLegacyGpx(legacyDir, sampleFlight('legacy_1', 'CC-OLD', 5000));
+      await writeLegacyGpx(legacyDir, sampleFlight('legacy_2', 'CC-TWO', 6000));
       return tempDir;
     }
 
@@ -1323,11 +1310,9 @@ void main() {
       );
       await legacyDir.create(recursive: true);
       final goodFlight = sampleFlight('legacy_good', 'CC-OK1', 5000);
-      await File('${legacyDir.path}${Platform.pathSeparator}legacy_good.json')
-          .writeAsString(jsonEncode(goodFlight.toJson()));
-      // Corrupt JSON file that fails to parse and would otherwise stay in legacy/ forever.
-      await File('${legacyDir.path}${Platform.pathSeparator}legacy_corrupt.json')
-          .writeAsString('{not valid json');
+      await writeLegacyGpx(legacyDir, goodFlight);
+      await File('${legacyDir.path}${Platform.pathSeparator}legacy_corrupt.gpx')
+          .writeAsString('<gpx broken');
 
       SharedPreferences.setMockInitialValues({});
       final prefs = await PreferencesStore.open();
@@ -1371,15 +1356,8 @@ void main() {
       role: 'pilot',
     );
 
-    LocalFlight sampleFlight(String id, String tail, int startMs) => LocalFlight(
-          id: id,
-          startedAtMs: startMs,
-          endedAtMs: startMs + 120_000,
-          tail: tail,
-          fixes: const [
-            LocalFix(timeMs: 1000, latitude: -33.45, longitude: -70.55),
-          ],
-        );
+    LocalFlight sampleFlight(String id, String tail, int startMs) =>
+        sampleLocalFlight(id, tail, startMs);
 
     InMemoryLocalFlightStore seedLegacyStore() => InMemoryLocalFlightStore(
           initialLegacy: [

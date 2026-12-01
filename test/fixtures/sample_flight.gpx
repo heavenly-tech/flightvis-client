@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="FlightVis 1.5.0+7" xmlns="http://www.topografix.com/GPX/1/1" xmlns:fv="https://flight.heavenly.cl/xmlns/gpx/1">
+  <metadata>
+    <time>2023-11-14T22:13:20.000Z</time>
+    <extensions>
+      <fv:flight
+        id="sample_1" flightUuid="11111111-1111-4111-8111-111111111111" startedAtMs="1700000000000" endedAtMs="1700000060000" syncState="local_only" tail="CC-SYN" uploaded="false"/>
+    </extensions>
+  </metadata>
+  <trk>
+    <name>CC-SYN</name>
+    <trkseg>
+      <trkpt lat="-33.45" lon="-70.66">
+        <ele>900.0</ele>
+        <time>2023-11-14T22:13:21.000Z</time>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>

@@ -11,11 +11,13 @@ import '../l10n/pilot_l10n.dart';
 import '../map/live_trails_source.dart';
 import '../map/own_trail_buffer.dart';
 import '../models/local_flight.dart';
+import '../models/local_flight_cloud_sync.dart';
+import '../storage/local_flight_store.dart';
+import '../util/flight_uuid.dart';
 import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_start_mode.dart';
 import '../services/local_flight_recorder.dart';
-import '../storage/local_flight_store.dart';
 import '../services/distress_controller.dart';
 import '../widgets/distress_active_banner.dart';
 import '../widgets/distress_cancelling_banner.dart';
@@ -49,6 +51,8 @@ class LocalFlightScreen extends StatefulWidget {
     this.clock,
     this.distressController,
     this.autoStartDistress = true,
+    this.onFlightSaved,
+    this.flightUuid,
   });
 
   final AppRepository repo;
@@ -71,12 +75,20 @@ class LocalFlightScreen extends StatefulWidget {
   /// When false, does not create the on-device distress controller (widget tests).
   final bool autoStartDistress;
 
+  /// Called after GPX is written locally (before any network upload).
+  final Future<void> Function(LocalFlight flight, String storageBucket)?
+      onFlightSaved;
+
+  /// Inject for tests; generated at recording start when null.
+  final String? flightUuid;
+
   @override
   State<LocalFlightScreen> createState() => _LocalFlightScreenState();
 }
 
 class _LocalFlightScreenState extends State<LocalFlightScreen> {
   late int _startedAtMs;
+  late final String _flightUuid;
   bool _active = false;
   bool _stopping = false;
   String? _error;
@@ -93,6 +105,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   @override
   void initState() {
     super.initState();
+    _flightUuid = widget.flightUuid ?? newFlightUuidV4();
     _startedAtMs = _now().millisecondsSinceEpoch;
     _liveFixes.addAll(widget.initialOwnFixes);
     _initDistressController();
@@ -202,17 +215,29 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
       final nativeFixes = await widget.localRecorder.stop();
       final mergedFixes = _mergeFixes(nativeFixes);
       final endedAtMs = _now().millisecondsSinceEpoch;
+      final storageBucket = LocalFlightStore.sanitizeBucket(widget.storageBucket);
+      final bound = storageBucket == LocalFlightStore.guestBucket
+          ? null
+          : storageBucket;
+      final clubId = widget.repo.client.clubSlug;
       final flight = LocalFlight(
         id: 'local_$_startedAtMs',
+        flightUuid: _flightUuid,
         startedAtMs: _startedAtMs,
         endedAtMs: endedAtMs,
         tail: LocalFlight.sanitizeTail(widget.tail),
         fixes: mergedFixes,
+        boundAccountBucket: bound,
+        clubId: clubId,
+        cloudSyncState: bound == null
+            ? LocalFlightCloudSyncState.localOnly
+            : LocalFlightCloudSyncState.pending,
       );
       await widget.localFlightStore.save(
         flight,
-        bucket: widget.storageBucket,
+        bucket: storageBucket,
       );
+      await widget.onFlightSaved?.call(flight, storageBucket);
       if (mounted) widget.onStopped();
     } catch (e) {
       if (kDebugMode) {
