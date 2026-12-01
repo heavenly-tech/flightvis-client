@@ -550,8 +550,24 @@ class DistressController extends ChangeNotifier {
       unawaited(prefs.clearDistressSavedFailure());
       return;
     }
-  if (item.action == DistressAction.raise) {
+    if (item.action == DistressAction.raise) {
       _cancelling = false;
+      final acct = item.accountId ?? accountId;
+      if (acct != null && acct.isNotEmpty) {
+        unawaited(
+          prefs.setDistressAlertAcknowledged(
+            accountId: acct,
+            alertUuid: item.alertUuid,
+          ),
+        );
+        unawaited(
+          prefs.setDistressCancelling(
+            accountId: acct,
+            alertUuid: item.alertUuid,
+            value: false,
+          ),
+        );
+      }
     }
     _sendStatus = worker.pendingCount > 0
         ? DistressSendStatus.retrying

@@ -1434,22 +1434,21 @@ void main() {
     final prefs = await PreferencesStore.open();
     await _seedActiveClub(prefs);
     final seen = <http.Request>[];
-    var httpCalls = 0;
+    var allowNetworkRaise = false;
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
       sessionId: 'sess',
       deviceToken: 'h' * 32,
       httpClient: http_testing.MockClient((request) async {
-        httpCalls++;
-        if (httpCalls == 1) {
-          return http.Response('offline', 503);
-        }
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         if (body['action'] == 'cancel') {
           return http.Response(
             jsonEncode({'alertId': body['alertUuid'], 'status': 'cancelled'}),
             200,
           );
+        }
+        if (!allowNetworkRaise) {
+          return http.Response('offline', 503);
         }
         return http.Response(
           jsonEncode({
@@ -1482,7 +1481,6 @@ void main() {
     final uuid = c1.alertUuid!;
     expect(c1.isActive, isTrue);
     expect(c1.sendStatus, DistressSendStatus.queued);
-    await c1.worker.awaitIdle();
     await queue1.flushPendingWrites();
     expect(await queue1.pendingCount(), greaterThan(0));
     c1.dispose();
@@ -1511,6 +1509,7 @@ void main() {
       DistressRaiseStatus.existingAlert,
     );
     expect(prefs.distressActiveAlertUuid(), uuid);
+    allowNetworkRaise = true;
     await c2.cancelAlert(deviceTokenProvider: () async => 'h' * 32);
     await _drainWorker(c2);
     expect(await queue2.pendingCount(), 0);
