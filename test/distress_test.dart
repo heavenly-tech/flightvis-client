@@ -655,7 +655,7 @@ void main() {
     final fix = {
       'fix': {'t': 1, 'lat': -33.0, 'lon': -70.0, 'altM': null},
       'track': [],
-      'appVersion': '1.5.1+8',
+      'appVersion': '1.6.0+9',
     };
     final raise = await q.allocate(
       alertUuid: uuid,
@@ -1067,7 +1067,7 @@ void main() {
         'alertUuid': controller.alertUuid,
         'fix': fixPayload.toJson(),
         'track': [],
-        'appVersion': '1.5.1+8',
+        'appVersion': '1.6.0+9',
       },
       accountId: 'acct-test',
     );

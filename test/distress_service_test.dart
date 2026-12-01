@@ -230,7 +230,7 @@ void main() {
         'alertUuid': controller.alertUuid,
         'fix': fixPayload.toJson(),
         'track': [],
-        'appVersion': '1.5.1+8',
+        'appVersion': '1.6.0+9',
       },
       accountId: 'acct-test',
     );
