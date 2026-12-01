@@ -18,13 +18,14 @@ import '../services/native_fix_queue.dart';
 import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/fix_upload_worker.dart';
+import '../services/forked_local_fix_source.dart';
 import '../services/local_fix_source.dart';
 import '../services/tracking_lifecycle.dart';
 import '../services/tracking_service.dart';
 import '../storage/fix_upload_queue.dart';
 import '../storage/local_flight_store.dart';
 import '../widgets/globe_view.dart';
-import '../widgets/tracking_map_card.dart';
+import '../widgets/in_flight_map_view.dart';
 import '../widgets/trail_length_chips.dart';
 
 class TrackingScreen extends StatefulWidget {
@@ -112,6 +113,7 @@ class _TrackingScreenState extends State<TrackingScreen>
   /// (offline / 429 / 5xx).
   FixUploadWorker? _ownedUploadWorker;
   StreamSubscription<LocalFix>? _fixSub;
+  late final ForkedLocalFixSource _mapFixFork;
   final List<LocalFix> _unconfirmedLiveFixes = [];
   bool _traccarDegraded = false;
   bool _traccarRateLimited = false;
@@ -122,7 +124,7 @@ class _TrackingScreenState extends State<TrackingScreen>
   FixUploadWorker? get _uploadWorker =>
       widget.uploadWorker ?? _ownedUploadWorker;
 
-  LocalFixSource get _effectiveFixSource =>
+  LocalFixSource get _upstreamFixSource =>
       widget.fixSource ?? widget.tracking.fixSource;
 
   int? get _clubTrailMinutesDefault => _isPersonalFlight
@@ -142,6 +144,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     WidgetsBinding.instance.addObserver(this);
     _trailMinutes = widget.repo.prefs.activeFlightTrailMinutes();
     _confirmedTrailMinutes = _trailMinutes;
+    _mapFixFork = ForkedLocalFixSource(_upstreamFixSource);
     _initUploadWorker();
     _bootstrap();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -180,7 +183,7 @@ class _TrackingScreenState extends State<TrackingScreen>
         },
       );
     }
-    _fixSub = _effectiveFixSource.watchFixes().listen(_onLiveFixCaptured);
+    _fixSub = _upstreamFixSource.watchFixes().listen(_onLiveFixCaptured);
     unawaited(_syncNativeQueueAndPrune(triggerDrain: false));
   }
 
@@ -248,7 +251,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     final candidates = <LocalFix>[..._unconfirmedLiveFixes];
     _unconfirmedLiveFixes.clear();
     if (includeRecentNative) {
-      final recent = await _effectiveFixSource.getRecentFixes();
+      final recent = await _upstreamFixSource.getRecentFixes();
       candidates.addAll(recent);
     }
     if (candidates.isEmpty) return;
@@ -431,6 +434,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     unawaited(_fixSub?.cancel());
+    unawaited(_mapFixFork.dispose());
     _ownedUploadWorker?.dispose();
     super.dispose();
   }
@@ -650,17 +654,16 @@ class _TrackingScreenState extends State<TrackingScreen>
                       ),
                     ],
                     const SizedBox(height: 8),
-                    TrackingMapCard(
+                    InFlightMapView(
                       client: widget.repo.client,
                       prefs: widget.repo.prefs,
+                      mapFixSource: _mapFixFork,
                       ownTail: widget.tail,
                       ownFlightId: widget.flightId,
                       ownFlightMode: widget.flightMode,
                       minOwnFixTimeMs: _flightStartedAtMs,
-                      enable3dToggle: true,
                       trailMinutesOverride: _trailMinutes,
                       clubDefaultMinutes: _clubTrailMinutesDefault,
-                      fixSource: _effectiveFixSource,
                       deviceLocationProvider: widget.deviceLocationProvider,
                       onSessionExpired: widget.onSessionExpired,
                       mapHeight: mapHeight,

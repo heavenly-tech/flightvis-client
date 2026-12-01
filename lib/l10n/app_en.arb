@@ -422,5 +422,6 @@
   "map3dLoading": "Loading 3D map…",
   "map3dLoadFailed": "Couldn't load the 3D map. Showing 2D.",
   "map3dOffline": "Offline: the 3D map isn't available.",
+  "map3dInflightFallback": "We couldn't load the 3D view. Staying in 2D — your flight is still recording.",
   "errorNotFoundOrForbidden": "We couldn't find that flight or you don't have permission to modify it."
 }

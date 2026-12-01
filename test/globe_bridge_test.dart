@@ -99,6 +99,24 @@ void main() {
     });
   });
 
+  group('decimateTrailFixesForBridge', () {
+    test('keeps first and last when over max', () {
+      final fixes = [
+        for (var i = 0; i < 6000; i++)
+          LocalFix(
+            timeMs: i,
+            latitude: -33.0,
+            longitude: -70.0,
+            altitude: i.toDouble(),
+          ),
+      ];
+      final out = decimateTrailFixesForBridge(fixes);
+      expect(out.length, globeBridgeMaxPointsPerFlight);
+      expect(out.first.timeMs, 0);
+      expect(out.last.timeMs, 5999);
+    });
+  });
+
   group('GlobeFlightSyncTracker', () {
     test('emits full then delta on append', () {
       final tracker = GlobeFlightSyncTracker();

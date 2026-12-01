@@ -21,6 +21,9 @@ const double globeBridgeMaxAltMeters = 20000.0;
 const Duration globeBridgeThrottleInterval = Duration(seconds: 1);
 const Duration globeBridgeReadyTimeout = Duration(seconds: 10);
 
+/// Ready-handshake timeout for in-flight 3D (WebView load + bridge `ready`).
+const Duration globeBridgeInflightReadyTimeout = Duration(seconds: 15);
+
 final RegExp _controlCharsRe = RegExp(r'[\x00-\x1f\x7f]');
 
 const Set<String> _debugLoopbackHosts = {
@@ -162,6 +165,30 @@ String? sanitizeGlobeBridgeTail(String? raw) {
 String normalizeGlobeBridgeLang(String? languageCode) {
   final lower = (languageCode ?? '').trim().toLowerCase();
   return lower.startsWith('en') ? 'en' : 'es';
+}
+
+/// Down-samples [fixes] to at most [maxPoints], always preserving the first and
+/// last fix. Uses uniform index spacing over interior points.
+List<LocalFix> decimateTrailFixesForBridge(
+  List<LocalFix> fixes, {
+  int maxPoints = globeBridgeMaxPointsPerFlight,
+}) {
+  if (fixes.length <= maxPoints) {
+    return List<LocalFix>.unmodifiable(fixes);
+  }
+  if (maxPoints < 2) return List<LocalFix>.unmodifiable(fixes);
+
+  final out = <LocalFix>[fixes.first];
+  final interiorSlots = maxPoints - 2;
+  final interiorCount = fixes.length - 2;
+  for (var slot = 1; slot <= interiorSlots; slot++) {
+    // Map slot uniformly across interior indices (1 .. length-2).
+    final idx = 1 + ((slot * interiorCount) / (interiorSlots + 1)).floor();
+    final clamped = idx.clamp(1, fixes.length - 2);
+    out.add(fixes[clamped]);
+  }
+  out.add(fixes.last);
+  return List<LocalFix>.unmodifiable(out);
 }
 
 /// Single `[tMs, lat, lon, altMslMeters|null]` point for protocol v1.

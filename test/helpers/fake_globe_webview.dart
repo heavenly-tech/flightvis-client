@@ -32,6 +32,10 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
   final List<Uri> loadedUris = <Uri>[];
   Uri? lastLoadedUri;
   void Function(String message)? _bridgeListener;
+  void Function()? _onRenderProcessGone;
+
+  /// Test hook: simulates Android `WebViewClient.onRenderProcessGone`.
+  void simulateRenderProcessGone() => _onRenderProcessGone?.call();
 
   void emitBridgeMessage(Map<String, dynamic> message) {
     _bridgeListener?.call(jsonEncode(message));
@@ -67,7 +71,9 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
         onNavigationRequest,
     required void Function(WebResourceError error) onWebResourceError,
     required void Function(HttpResponseError error) onHttpError,
+    void Function()? onRenderProcessGone,
   }) async {
+    _onRenderProcessGone = onRenderProcessGone;
     if (failMainFrameLoad) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         onWebResourceError(

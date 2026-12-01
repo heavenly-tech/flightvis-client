@@ -19,6 +19,7 @@ enum GlobeFallbackReason {
   protocolMismatch,
   bridgeError,
   invalidUrl,
+  renderProcessGone,
 }
 
 /// Optional callback launching external `https://` credit links in the browser.
@@ -45,6 +46,7 @@ abstract class GlobeWebViewController {
         onNavigationRequest,
     required void Function(WebResourceError error) onWebResourceError,
     required void Function(HttpResponseError error) onHttpError,
+    void Function()? onRenderProcessGone,
   });
 
   /// Loads [uri] with ZERO extra headers and ZERO cookies.
@@ -107,6 +109,7 @@ class WebViewFlutterGlobeController implements GlobeWebViewController {
         onNavigationRequest,
     required void Function(WebResourceError error) onWebResourceError,
     required void Function(HttpResponseError error) onHttpError,
+    void Function()? onRenderProcessGone,
   }) {
     if (_disposed) return Future<void>.value();
     return _controller.setNavigationDelegate(
@@ -200,6 +203,7 @@ class GlobeView extends StatefulWidget {
     required this.paused,
     required this.onFallback,
     this.ownFlightId,
+    this.followOwnInitially = false,
     this.controllerFactory,
     this.externalUrlLauncher,
     this.readyTimeout = globeBridgeReadyTimeout,
@@ -210,6 +214,7 @@ class GlobeView extends StatefulWidget {
   final Uri embedUri;
   final String lang;
   final String? ownFlightId;
+  final bool followOwnInitially;
   final List<GlobeBridgeFlight> flights;
   final bool hasOwnAircraft;
   final bool paused;
@@ -233,7 +238,7 @@ class _GlobeViewState extends State<GlobeView> {
 
   Timer? _readyTimer;
   bool _ready = false;
-  bool _followOn = false;
+  late bool _followOn;
   bool _fellBack = false;
   bool _disposed = false;
 
@@ -244,6 +249,7 @@ class _GlobeViewState extends State<GlobeView> {
   @override
   void initState() {
     super.initState();
+    _followOn = widget.followOwnInitially;
     _throttler = GlobeBridgeThrottler(
       minInterval: widget.throttleInterval,
       clock: widget.clock,
@@ -273,6 +279,8 @@ class _GlobeViewState extends State<GlobeView> {
         onNavigationRequest: _onNavigationRequest,
         onWebResourceError: _onWebResourceError,
         onHttpError: _onHttpError,
+        onRenderProcessGone: () =>
+            _triggerFallback(GlobeFallbackReason.renderProcessGone),
       );
       if (_disposed) return;
       await _controller.loadRequest(widget.embedUri);
@@ -292,6 +300,10 @@ class _GlobeViewState extends State<GlobeView> {
     }
     if (oldWidget.paused != widget.paused) {
       _sendLifecyclePause(widget.paused);
+      if (!widget.paused) {
+        _syncTracker.reset();
+        _scheduleFlightsSync();
+      }
     }
     if (oldWidget.hasOwnAircraft && !widget.hasOwnAircraft && _followOn) {
       setState(() => _followOn = false);
@@ -349,6 +361,10 @@ class _GlobeViewState extends State<GlobeView> {
   }
 
   void _onWebResourceError(WebResourceError error) {
+    if (error.errorType == WebResourceErrorType.webContentProcessTerminated) {
+      _triggerFallback(GlobeFallbackReason.renderProcessGone);
+      return;
+    }
     // Only fail over on main-frame document load failures; ignore transient
     // subresource errors (e.g. individual map tiles).
     if (error.isForMainFrame == false) return;
@@ -386,11 +402,17 @@ class _GlobeViewState extends State<GlobeView> {
         _sendInit();
         _syncTracker.reset();
         _scheduleFlightsSync();
-        if (_followOn && widget.hasOwnAircraft) {
-          _sendPayload(
-            'follow',
-            () => GlobeBridgeEncoder.follow(on: true),
-          );
+        if (widget.followOwnInitially || _followOn) {
+          if (widget.hasOwnAircraft) {
+            _followOn = true;
+            _sendPayload(
+              'follow',
+              () => GlobeBridgeEncoder.follow(
+                on: true,
+                flightId: widget.ownFlightId,
+              ),
+            );
+          }
         }
         if (widget.paused) {
           _sendLifecyclePause(true);

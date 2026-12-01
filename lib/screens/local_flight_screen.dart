@@ -14,9 +14,10 @@ import '../models/local_flight.dart';
 import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_start_mode.dart';
+import '../services/forked_local_fix_source.dart';
 import '../services/local_flight_recorder.dart';
 import '../storage/local_flight_store.dart';
-import '../widgets/tracking_map_card.dart';
+import '../widgets/in_flight_map_view.dart';
 
 /// Active local-only flight recording screen.
 ///
@@ -72,6 +73,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   bool _mapPointerActive = false;
   final List<LocalFix> _liveFixes = [];
   StreamSubscription<LocalFix>? _fixSub;
+  late final ForkedLocalFixSource _mapFixFork;
 
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
 
@@ -80,6 +82,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
     super.initState();
     _startedAtMs = _now().millisecondsSinceEpoch;
     _liveFixes.addAll(widget.initialOwnFixes);
+    _mapFixFork = ForkedLocalFixSource(widget.localRecorder.fixSource);
     _fixSub = widget.localRecorder.fixSource.watchFixes().listen((fix) {
       if (fix.hasValidCoordinates) {
         _liveFixes.add(fix);
@@ -91,6 +94,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   @override
   void dispose() {
     unawaited(_fixSub?.cancel());
+    unawaited(_mapFixFork.dispose());
     super.dispose();
   }
 
@@ -281,13 +285,13 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                       ),
                     ],
                     const SizedBox(height: 8),
-                    TrackingMapCard(
+                    InFlightMapView(
                       client: widget.repo.client,
                       prefs: widget.repo.prefs,
+                      mapFixSource: _mapFixFork,
                       ownTail: sanitizedTail,
                       trailMinutesOverride: -1,
                       clubDefaultMinutes: null,
-                      fixSource: widget.localRecorder.fixSource,
                       trailsSource: trailsSource,
                       deviceLocationProvider: widget.deviceLocationProvider,
                       onSessionExpired:
