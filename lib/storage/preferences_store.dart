@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -118,21 +117,25 @@ class PreferencesStore {
   static const legacyFlightsClaimantBucketKey =
       'fv_legacy_flights_claimant_bucket';
   static const guestFlightsKeptOnPhoneKey = 'fv_guest_flights_kept_on_phone';
-  static const pendingMagicLinkRequestKey = 'fv_pending_magic_link_request';
   static const lastSignedInAccountIdKey = 'fv_last_signed_in_account_id';
   static const distressDisclaimerAckKey = 'fv_distress_disclaimer_ack';
   static const distressActiveAlertUuidKey = 'fv_distress_active_alert_uuid';
 
   /// Expiry window for a locally recorded magic-link / signup request marker
-  /// (M-30: auto-complete allowed only while fresh).
-  static const Duration magicLinkRequestTtl = Duration(minutes: 30);
+  /// (M-30: auto-complete allowed only while fresh). Matches server token TTL.
+  static const Duration magicLinkRequestTtl = Duration(minutes: 15);
 
   final SharedPreferences _prefs;
 
   LocalePreferences get locale => LocalePreferences(_prefs);
 
+  /// Legacy M-30 marker key before secure-storage migration (L-112).
+  static const legacyPendingMagicLinkRequestKey = 'fv_pending_magic_link_request';
+
   static Future<PreferencesStore> open() async {
     final prefs = await SharedPreferences.getInstance();
+    // Older builds stored the pending magic-link marker in SharedPreferences.
+    await prefs.remove(legacyPendingMagicLinkRequestKey);
     return PreferencesStore(prefs);
   }
 
@@ -480,56 +483,6 @@ class PreferencesStore {
     await _prefs.setString(guestFlightsKeptOnPhoneKey, jsonEncode(encoded));
   }
 
-  /// Reads the locally stored magic-link / signup request marker (M-30).
-  PendingMagicLinkRequest? pendingMagicLinkRequest() {
-    final raw = _prefs.getString(pendingMagicLinkRequestKey);
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        return PendingMagicLinkRequest.fromJson(decoded);
-      }
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> setPendingMagicLinkRequest(
-    PendingMagicLinkRequest? request,
-  ) async {
-    if (request == null) {
-      await _prefs.remove(pendingMagicLinkRequestKey);
-    } else {
-      await _prefs.setString(
-        pendingMagicLinkRequestKey,
-        jsonEncode(request.toJson()),
-      );
-    }
-  }
-
-  Future<PendingMagicLinkRequest> recordMagicLinkRequest({
-    required String email,
-    int? nowMs,
-    Duration ttl = magicLinkRequestTtl,
-    String? nonce,
-  }) async {
-    final effectiveNow = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final effectiveNonce = (nonce != null && nonce.trim().isNotEmpty)
-        ? nonce.trim()
-        : _generateNonceHex();
-    final marker = PendingMagicLinkRequest(
-      nonce: effectiveNonce,
-      email: email.trim(),
-      expiresAtMs: effectiveNow + ttl.inMilliseconds,
-    );
-    await setPendingMagicLinkRequest(marker);
-    return marker;
-  }
-
-  Future<void> clearPendingMagicLinkRequest() =>
-      setPendingMagicLinkRequest(null);
-
   /// Last signed-in global account id (or legacy pilot id) used to detect
   /// account changes and clear `fv_personal_device_token` (M-31).
   String? lastSignedInAccountId() {
@@ -565,11 +518,5 @@ class PreferencesStore {
     } else {
       await _prefs.setString(distressActiveAlertUuidKey, trimmed);
     }
-  }
-
-  static String _generateNonceHex() {
-    final rng = Random.secure();
-    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 }

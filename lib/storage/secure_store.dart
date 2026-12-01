@@ -13,6 +13,7 @@ class SecureStore {
   static const personalDeviceTokenKey = 'fv_personal_device_token';
   static const sessionCookieKey = 'fv_club_session';
   static const accountSessionCookieKey = 'fv_account_session';
+  static const pendingMagicLinkRequestKey = 'fv_pending_magic_link_request';
 
   final bool _usesDefaultStorage;
   final FlutterSecureStorage _storage;
@@ -89,5 +90,29 @@ class SecureStore {
     await clearPersonalDeviceToken();
     await clearSessionId();
     await clearAccountSessionId();
+    await clearPendingMagicLinkRequest();
+  }
+
+  Future<String?> readPendingMagicLinkRequestJson() async {
+    if (_useSubclassMemory) {
+      return _subclassMemory[pendingMagicLinkRequestKey];
+    }
+    return _storage.read(key: pendingMagicLinkRequestKey);
+  }
+
+  Future<void> writePendingMagicLinkRequestJson(String json) async {
+    if (_useSubclassMemory) {
+      _subclassMemory[pendingMagicLinkRequestKey] = json;
+      return;
+    }
+    await _storage.write(key: pendingMagicLinkRequestKey, value: json);
+  }
+
+  Future<void> clearPendingMagicLinkRequest() async {
+    if (_useSubclassMemory) {
+      _subclassMemory.remove(pendingMagicLinkRequestKey);
+      return;
+    }
+    await _storage.delete(key: pendingMagicLinkRequestKey);
   }
 }

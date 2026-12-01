@@ -146,6 +146,18 @@ abstract final class FlightVisTestKeys {
       ValueKey<String>('flightvis_magic_link_confirm_cancel');
   static const magicLinkConfirmProceed =
       ValueKey<String>('flightvis_magic_link_confirm_proceed');
+  static const magicLinkIdentityDialog =
+      ValueKey<String>('flightvis_magic_link_identity_dialog');
+  static const magicLinkIdentityNotMe =
+      ValueKey<String>('flightvis_magic_link_identity_not_me');
+  static const magicLinkIdentityContinue =
+      ValueKey<String>('flightvis_magic_link_identity_continue');
+  static const magicLinkRequestNew =
+      ValueKey<String>('flightvis_magic_link_request_new');
+  static const globeExternalLinkDialog =
+      ValueKey<String>('flightvis_globe_external_link_dialog');
+  static const globeExternalLinkOpen =
+      ValueKey<String>('flightvis_globe_external_link_open');
 
   static ValueKey<String> clubPickerOption(String membershipId) =>
       ValueKey<String>('flightvis_club_option_$membershipId');

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flight_vis/api/flight_vis_client.dart';
+import 'package:flight_vis/services/magic_link_confirm_email.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
 import 'package:flight_vis/util/flight_deep_link.dart';
 
@@ -12,23 +13,8 @@ void main() {
       email: 'attacker@evil.test',
     );
 
-    String? resolveTitleEmail({
-      required PendingMagicLinkRequest? pending,
-      required AccountProfile? account,
-      required PilotProfile? pilot,
-      required AccountMagicLinkDeepLink link,
-    }) {
-      final pendingEmail = pending?.email.trim();
-      if (pendingEmail != null && pendingEmail.isNotEmpty) return pendingEmail;
-      final accountEmail = account?.email.trim();
-      if (accountEmail != null && accountEmail.isNotEmpty) return accountEmail;
-      final pilotEmail = pilot?.email.trim();
-      if (pilotEmail != null && pilotEmail.isNotEmpty) return pilotEmail;
-      return null;
-    }
-
     expect(
-      resolveTitleEmail(
+      resolveMagicLinkConfirmTitleEmail(
         pending: PendingMagicLinkRequest(
           nonce: 'n',
           email: pendingEmail,
@@ -41,7 +27,7 @@ void main() {
       pendingEmail,
     );
     expect(
-      resolveTitleEmail(
+      resolveMagicLinkConfirmTitleEmail(
         pending: null,
         account: AccountProfile(
           id: 'a1',
@@ -54,7 +40,7 @@ void main() {
       'acct@heavenly.cl',
     );
     expect(
-      resolveTitleEmail(
+      resolveMagicLinkConfirmTitleEmail(
         pending: null,
         account: null,
         pilot: PilotProfile(
@@ -69,7 +55,7 @@ void main() {
       'pilot@heavenly.cl',
     );
     expect(
-      resolveTitleEmail(
+      resolveMagicLinkConfirmTitleEmail(
         pending: null,
         account: null,
         pilot: null,
