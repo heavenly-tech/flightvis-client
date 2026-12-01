@@ -98,9 +98,6 @@ class DistressController extends ChangeNotifier {
 
   String get disclaimerSentence => _emergencyNumbers.distressDisclaimerSentence();
 
-  String get signedOutExplanation =>
-      'No puedes avisar a tu club sin iniciar sesión.';
-
   bool needsFirstUseDisclaimer() => !prefs.distressDisclaimerAcknowledged();
 
   Future<void> acknowledgeDisclaimer() async {

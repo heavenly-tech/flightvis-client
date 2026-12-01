@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../ci_test_keys.dart';
+import '../l10n/app_localizations.dart';
+import '../l10n/pilot_l10n.dart';
 import '../services/distress_controller.dart';
 
 class DistressActiveBanner extends StatelessWidget {
@@ -13,34 +15,32 @@ class DistressActiveBanner extends StatelessWidget {
   final DistressController controller;
   final Future<void> Function() onCancelConfirmed;
 
-  String _statusLabel(DistressSendStatus status) {
+  String _statusLabel(DistressSendStatus status, AppLocalizations l10n) {
     return switch (status) {
-      DistressSendStatus.sent => 'Enviada',
-      DistressSendStatus.queued => 'En cola',
-      DistressSendStatus.retrying => 'Reintentando',
+      DistressSendStatus.sent => l10n.distressStatusSent,
+      DistressSendStatus.queued => l10n.distressStatusQueued,
+      DistressSendStatus.retrying => l10n.distressStatusRetrying,
       DistressSendStatus.idle => '',
     };
   }
 
   Future<void> _confirmCancel(BuildContext context) async {
+    final l10n = context.pilotL10n;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('¿Cancelar alerta?'),
-        content: const Text(
-          'Confirma que ya no necesitas ayuda del club. Si sigues en peligro, '
-          'usa 121.5 MHz o los números de emergencia.',
-        ),
+        title: Text(l10n.distressCancelDialogTitle),
+        content: Text(l10n.distressCancelDialogBody),
         actions: [
           TextButton(
             key: FlightVisTestKeys.distressCancelDialogDismiss,
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Volver'),
+            child: Text(l10n.cancelButton),
           ),
           FilledButton(
             key: FlightVisTestKeys.distressCancelDialogConfirm,
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Cancelar alerta'),
+            child: Text(l10n.distressCancelAlertAction),
           ),
         ],
       ),
@@ -54,7 +54,8 @@ class DistressActiveBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!controller.isActive) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final status = _statusLabel(controller.sendStatus);
+    final l10n = context.pilotL10n;
+    final status = _statusLabel(controller.sendStatus, l10n);
     final resolved = controller.resolvedBy;
 
     return Material(
@@ -68,7 +69,7 @@ class DistressActiveBanner extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Alerta de emergencia activa',
+                l10n.distressActiveBannerTitle,
                 style: theme.textTheme.titleMedium?.copyWith(
                   color: theme.colorScheme.onError,
                   fontWeight: FontWeight.bold,
@@ -87,7 +88,7 @@ class DistressActiveBanner extends StatelessWidget {
               if (resolved != null && resolved.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
-                  'Resuelta por: $resolved',
+                  l10n.distressResolvedByLine(resolved),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onError,
                   ),
@@ -101,7 +102,7 @@ class DistressActiveBanner extends StatelessWidget {
                   side: BorderSide(color: theme.colorScheme.onError),
                 ),
                 onPressed: () => _confirmCancel(context),
-                child: const Text('Cancelar alerta'),
+                child: Text(l10n.distressCancelAlertAction),
               ),
             ],
           ),

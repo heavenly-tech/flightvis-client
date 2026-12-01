@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../ci_test_keys.dart';
+import '../l10n/pilot_l10n.dart';
 import '../services/distress_controller.dart';
 
 /// Hold-to-activate distress control (3 s from touch down); releasing early cancels.
@@ -52,11 +53,12 @@ class _DistressButtonState extends State<DistressButton> {
     if (!mounted) return;
     setState(() => _holdProgress = 0);
     if (!widget.signedIn) return;
+    final l10n = context.pilotL10n;
     if (widget.controller.needsFirstUseDisclaimer()) {
       final ack = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Aviso importante'),
+          title: Text(l10n.distressFirstUseTitle),
           content: Text(
             widget.controller.disclaimerSentence,
             key: FlightVisTestKeys.distressFirstUseDisclaimer,
@@ -64,12 +66,12 @@ class _DistressButtonState extends State<DistressButton> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Volver'),
+              child: Text(l10n.cancelButton),
             ),
             FilledButton(
               key: FlightVisTestKeys.distressFirstUseAck,
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Entiendo'),
+              child: Text(l10n.distressFirstUseAck),
             ),
           ],
         ),
@@ -111,6 +113,7 @@ class _DistressButtonState extends State<DistressButton> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.pilotL10n;
     final disclaimer = widget.controller.disclaimerSentence;
 
     return Column(
@@ -118,7 +121,7 @@ class _DistressButtonState extends State<DistressButton> {
       children: [
         if (!widget.signedIn) ...[
           Text(
-            widget.controller.signedOutExplanation,
+            l10n.distressSignedOutExplain,
             key: FlightVisTestKeys.distressSignedOutNotice,
             style: theme.textTheme.bodySmall,
           ),
@@ -153,13 +156,16 @@ class _DistressButtonState extends State<DistressButton> {
               Material(
                 color: theme.colorScheme.errorContainer,
                 shape: const CircleBorder(),
-                child: const SizedBox(
+                child: SizedBox(
                   width: 72,
                   height: 72,
                   child: Center(
                     child: Text(
-                      'SOS',
-                      style: TextStyle(fontWeight: FontWeight.bold),
+                      l10n.distressSosLabel,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: theme.colorScheme.onErrorContainer,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
@@ -170,8 +176,8 @@ class _DistressButtonState extends State<DistressButton> {
         const SizedBox(height: 6),
         Text(
           widget.signedIn
-              ? 'Mantén presionado 3 s para avisar emergencia al club.'
-              : 'Inicia sesión para avisar al club (mantén 3 s).',
+              ? l10n.distressHoldHintSignedIn
+              : l10n.distressHoldHintSignedOut,
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall,
         ),
@@ -192,6 +198,7 @@ class _DistressConfirmSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.pilotL10n;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         24,
@@ -204,7 +211,7 @@ class _DistressConfirmSheet extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Confirmar alerta de emergencia',
+            l10n.distressConfirmTitle,
             style: theme.textTheme.titleLarge,
           ),
           const SizedBox(height: 12),
@@ -221,12 +228,12 @@ class _DistressConfirmSheet extends StatelessWidget {
               foregroundColor: theme.colorScheme.onError,
             ),
             onPressed: () => unawaited(onConfirm()),
-            child: const Text('Activar alerta'),
+            child: Text(l10n.distressConfirmAction),
           ),
           TextButton(
             key: FlightVisTestKeys.distressConfirmCancel,
             onPressed: () => Navigator.pop(context),
-            child: const Text('Volver'),
+            child: Text(l10n.cancelButton),
           ),
         ],
       ),

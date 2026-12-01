@@ -417,22 +417,27 @@ class TailOption {
 }
 
 class ClubSummary {
-  ClubSummary({required this.slug, required this.name});
+  ClubSummary({required this.slug, required this.name, this.id});
 
   final String slug;
   final String name;
+  final String? id;
 
   factory ClubSummary.fromJson(Map<String, dynamic> json) {
     final club = json['club'];
     if (club is Map<String, dynamic>) {
+      final rawId = (club['id'] as String?)?.trim();
       return ClubSummary(
         slug: club['slug'] as String? ?? '',
         name: club['name'] as String? ?? club['slug'] as String? ?? '',
+        id: (rawId != null && rawId.isNotEmpty) ? rawId : null,
       );
     }
+    final rawId = (json['id'] as String?)?.trim();
     return ClubSummary(
       slug: json['slug'] as String? ?? json['id'] as String? ?? '',
       name: json['name'] as String? ?? json['slug'] as String? ?? '',
+      id: (rawId != null && rawId.isNotEmpty) ? rawId : null,
     );
   }
 }

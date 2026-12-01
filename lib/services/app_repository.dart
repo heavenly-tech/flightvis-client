@@ -86,8 +86,8 @@ class AppRepository {
     client.setClubSlug(prefs.activeClubSlug());
   }
 
-  Future<void> setActiveClub({required String slug, String? name}) async {
-    await prefs.setActiveClub(slug: slug, name: name);
+  Future<void> setActiveClub({required String slug, String? name, String? clubId}) async {
+    await prefs.setActiveClub(slug: slug, name: name, clubId: clubId);
     client.setClubSlug(slug);
   }
 
@@ -332,15 +332,18 @@ class AppRepository {
   Future<void> applyCheckinClub(CheckinResult result, {String? fallbackSlug}) async {
     final slug = result.clubSlug ?? fallbackSlug;
     var name = result.clubName;
+    var clubId = result.clubId;
     if (slug != null) {
-      if (name == null || name.isEmpty) {
+      if (name == null || name.isEmpty || clubId == null || clubId.isEmpty) {
         try {
-          name = (await client.fetchClub(slug)).name;
+          final club = await client.fetchClub(slug);
+          if (name == null || name.isEmpty) name = club.name;
+          if (clubId == null || clubId.isEmpty) clubId = club.id;
         } catch (_) {
-          name = slug;
+          name ??= slug;
         }
       }
-      await setActiveClub(slug: slug, name: name);
+      await setActiveClub(slug: slug, name: name, clubId: clubId);
     }
   }
 }

@@ -423,5 +423,26 @@
   "map3dLoadFailed": "No se pudo cargar el mapa 3D. Te mostramos el 2D.",
   "map3dOffline": "Sin conexión: el mapa 3D no está disponible.",
   "errorNotFoundOrForbidden": "No encontramos ese vuelo o no tienes permiso para modificarlo.",
+  "distressSignedOutExplain": "No puedes avisar a tu club sin iniciar sesión.",
+  "distressHoldHintSignedIn": "Mantén presionado 3 s para avisar emergencia al club.",
+  "distressHoldHintSignedOut": "Inicia sesión para avisar al club (mantén 3 s).",
+  "distressSosLabel": "SOS",
+  "distressFirstUseTitle": "Aviso importante",
+  "distressConfirmTitle": "Confirmar alerta de emergencia",
+  "distressConfirmAction": "Activar alerta",
+  "distressFirstUseAck": "Entiendo",
+  "distressActiveBannerTitle": "Alerta de emergencia activa",
+  "distressStatusSent": "Enviada",
+  "distressStatusQueued": "En cola",
+  "distressStatusRetrying": "Reintentando",
+  "distressCancelAlertAction": "Cancelar alerta",
+  "distressCancelDialogTitle": "¿Cancelar alerta?",
+  "distressCancelDialogBody": "Confirma que ya no necesitas ayuda del club. Si sigues en peligro, usa 121.5 MHz o los números de emergencia.",
+  "distressResolvedByLine": "Resuelta por: {name}",
+  "@distressResolvedByLine": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
   "@@locale": "es"
 }

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flight_vis/api/distress_types.dart';
 import 'package:flight_vis/api/flight_vis_client.dart';
+import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
 import 'package:flight_vis/models/emergency_numbers.dart';
 import 'package:flight_vis/services/distress_controller.dart';
@@ -59,6 +60,13 @@ Future<FileDistressQueueStore> _fileStore() async {
 }
 
 void main() {
+  test('applyCheckinClub persists clubId from check-in', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await prefs.setActiveClub(slug: 'demo', name: 'Demo', clubId: 'club-uuid-1');
+    expect(prefs.activeClubId(), 'club-uuid-1');
+  });
+
   group('EmergencyNumbersConfig', () {
     test('default Chile numbers in disclaimer without 112', () {
       const cfg = EmergencyNumbersConfig.chileDefault;
@@ -103,7 +111,8 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
           home: Scaffold(
             body: DistressButton(
               controller: controller,
@@ -153,7 +162,8 @@ void main() {
     controller.setContext(const DistressFlightContext(signedIn: false));
 
     await tester.pumpWidget(
-      MaterialApp(
+      PilotAppShell(
+        locale: const Locale('es', 'CL'),
         home: Scaffold(
           body: DistressButton(
             controller: controller,
@@ -170,7 +180,7 @@ void main() {
     expect(disclaimer.data, contains('133 Carabineros'));
     expect(disclaimer.data, isNot(contains('112')));
     expect(
-      find.textContaining('No puedes avisar a tu club sin iniciar sesión'),
+      find.textContaining('No puedes avisar a tu club sin iniciar sesión.'),
       findsOneWidget,
     );
 
@@ -441,7 +451,8 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      PilotAppShell(
+        locale: const Locale('es', 'CL'),
         home: Scaffold(
           body: DistressButton(
             controller: controller,

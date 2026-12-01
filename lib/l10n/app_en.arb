@@ -422,5 +422,26 @@
   "map3dLoading": "Loading 3D map…",
   "map3dLoadFailed": "Couldn't load the 3D map. Showing 2D.",
   "map3dOffline": "Offline: the 3D map isn't available.",
-  "errorNotFoundOrForbidden": "We couldn't find that flight or you don't have permission to modify it."
+  "errorNotFoundOrForbidden": "We couldn't find that flight or you don't have permission to modify it.",
+  "distressSignedOutExplain": "You can't notify your club without signing in.",
+  "distressHoldHintSignedIn": "Press and hold for 3 s to send an emergency alert to your club.",
+  "distressHoldHintSignedOut": "Sign in to alert your club (hold 3 s).",
+  "distressSosLabel": "SOS",
+  "distressFirstUseTitle": "Important notice",
+  "distressConfirmTitle": "Confirm emergency alert",
+  "distressConfirmAction": "Activate alert",
+  "distressFirstUseAck": "I understand",
+  "distressActiveBannerTitle": "Emergency alert active",
+  "distressStatusSent": "Sent",
+  "distressStatusQueued": "Queued",
+  "distressStatusRetrying": "Retrying",
+  "distressCancelAlertAction": "Cancel alert",
+  "distressCancelDialogTitle": "Cancel alert?",
+  "distressCancelDialogBody": "Confirm you no longer need club assistance. If you are still in danger, use 121.5 MHz or emergency numbers.",
+  "distressResolvedByLine": "Resolved by: {name}",
+  "@distressResolvedByLine": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  }
 }

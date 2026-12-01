@@ -188,7 +188,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     _ownedDistressController!.setContext(
       DistressFlightContext(
         signedIn: widget.repo.client.hasAnySession,
-        clubId: widget.clubId,
+        clubId: widget.clubId ?? widget.repo.prefs.activeClubId(),
         flightId: widget.flightId,
         registration: widget.tail,
         flightMode: widget.flightMode,

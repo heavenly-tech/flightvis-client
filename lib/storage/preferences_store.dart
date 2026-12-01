@@ -109,6 +109,7 @@ class PreferencesStore {
   }
   static const activeClubSlugKey = 'fv_active_club_slug';
   static const activeClubNameKey = 'fv_active_club_name';
+  static const activeClubIdKey = 'fv_active_club_id';
   static const pendingCheckinSlugKey = 'fv_pending_checkin_slug';
   static const pendingCheckinTokenKey = 'fv_pending_checkin_token';
   static const cachedPilotProfileKey = 'fv_cached_pilot_profile';
@@ -287,6 +288,11 @@ class PreferencesStore {
 
   String? activeClubName() => _prefs.getString(activeClubNameKey);
 
+  String? activeClubId() {
+    final raw = _prefs.getString(activeClubIdKey)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
   String? pendingCheckinSlug() => _prefs.getString(pendingCheckinSlugKey);
 
   String? pendingCheckinToken() => _prefs.getString(pendingCheckinTokenKey);
@@ -306,9 +312,10 @@ class PreferencesStore {
 
   Future<void> clearPendingCheckin() => setPendingCheckin(slug: null, token: null);
 
-  Future<void> setActiveClub({String? slug, String? name}) async {
+  Future<void> setActiveClub({String? slug, String? name, String? clubId}) async {
     if (slug == null || slug.isEmpty) {
       await _prefs.remove(activeClubSlugKey);
+      await _prefs.remove(activeClubIdKey);
     } else {
       await _prefs.setString(activeClubSlugKey, slug);
     }
@@ -316,6 +323,14 @@ class PreferencesStore {
       await _prefs.remove(activeClubNameKey);
     } else {
       await _prefs.setString(activeClubNameKey, name);
+    }
+    final trimmedId = clubId?.trim();
+    if (trimmedId == null || trimmedId.isEmpty) {
+      if (slug == null || slug.isEmpty) {
+        await _prefs.remove(activeClubIdKey);
+      }
+    } else {
+      await _prefs.setString(activeClubIdKey, trimmedId);
     }
   }
 
