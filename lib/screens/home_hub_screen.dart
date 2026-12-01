@@ -51,6 +51,8 @@ class HomeHubScreen extends StatefulWidget {
     this.clubUnavailableNotice = false,
     this.magicLinkNotice,
     this.magicLinkNoticeIsError = false,
+    this.magicLinkNoticeActionLabel,
+    this.onMagicLinkNoticeAction,
     this.localFlightsRevision = 0,
     this.gpxUploadWorker,
     this.tileProvider,
@@ -94,6 +96,8 @@ class HomeHubScreen extends StatefulWidget {
   /// Optional status/error banner from an App Link magic-link attempt.
   final String? magicLinkNotice;
   final bool magicLinkNoticeIsError;
+  final String? magicLinkNoticeActionLabel;
+  final VoidCallback? onMagicLinkNoticeAction;
 
   /// Incremented by the app shell when local flights change outside this screen
   /// (e.g. moving guest flights on sign-in) so the count badge refreshes.
@@ -661,13 +665,30 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                   : theme.colorScheme.primaryContainer,
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text(
-                  widget.magicLinkNotice!,
-                  style: TextStyle(
-                    color: widget.magicLinkNoticeIsError
-                        ? theme.colorScheme.onErrorContainer
-                        : theme.colorScheme.onPrimaryContainer,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      widget.magicLinkNotice!,
+                      style: TextStyle(
+                        color: widget.magicLinkNoticeIsError
+                            ? theme.colorScheme.onErrorContainer
+                            : theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    if (widget.magicLinkNoticeActionLabel != null &&
+                        widget.onMagicLinkNoticeAction != null) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          key: FlightVisTestKeys.magicLinkRequestNew,
+                          onPressed: widget.onMagicLinkNoticeAction,
+                          child: Text(widget.magicLinkNoticeActionLabel!),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),

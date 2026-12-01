@@ -7,7 +7,6 @@ import 'api/flight_vis_client.dart';
 import 'app_config.dart';
 import 'app_shell.dart';
 import 'ci_test_keys.dart';
-import 'l10n/api_errors.dart';
 import 'l10n/pilot_l10n.dart';
 import 'models/local_flight.dart';
 import 'screens/checkin_screen.dart';
@@ -17,6 +16,10 @@ import 'screens/login_screen.dart';
 import 'screens/permissions_onboarding_screen.dart';
 import 'screens/tracking_screen.dart';
 import 'services/app_repository.dart';
+import 'services/fix_upload_clear.dart';
+import 'services/fix_upload_worker.dart';
+import 'services/magic_link_confirm_email.dart';
+import 'services/magic_link_errors.dart';
 import 'services/deep_link_dispatcher.dart';
 import 'services/device_location_provider.dart';
 import 'services/flight_permissions.dart';
@@ -59,6 +62,7 @@ class FlightVisApp extends StatefulWidget {
     this.localFlightStore,
     this.uploadQueue,
     this.gpxUploadQueue,
+    this.uploadWorker,
     this.tileProvider,
     this.enableMapPolling,
     this.profileRetryDelay = const Duration(seconds: 5),
@@ -95,6 +99,9 @@ class FlightVisApp extends StatefulWidget {
 
   /// Optional injectable GPX flight upload queue for tests.
   final GpxFlightUploadQueue? gpxUploadQueue;
+
+  /// Optional live upload worker coordinating queue clears (L-101).
+  final FixUploadWorker? uploadWorker;
 
   /// Optional injectable map tile provider for tests.
   final TileProvider? tileProvider;
@@ -135,6 +142,8 @@ class _FlightVisAppState extends State<FlightVisApp>
   bool _clubUnavailableNotice = false;
   String? _magicLinkNotice;
   bool _magicLinkNoticeIsError = false;
+  String? _magicLinkNoticeActionLabel;
+  VoidCallback? _magicLinkNoticeAction;
   bool _profileRetryPending = false;
   int _localFlightsRevision = 0;
   bool _migrationPromptOpen = false;
@@ -263,7 +272,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           if (me != null) pilot = me;
         } catch (_) {}
         await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
-        await widget.repo.prefs.clearPendingMagicLinkRequest();
+        await widget.repo.clearPendingMagicLinkRequest();
         await widget.repo.persistSession();
         await widget.repo.prefs.setCachedPilotProfile(pilot);
         await widget.repo.ensureDeviceRegistered(preferPilotRegistration: true);
@@ -295,16 +304,24 @@ class _FlightVisAppState extends State<FlightVisApp>
   }
 
   Future<void> _handleAccountMagicLink(AccountMagicLinkDeepLink link) async {
+    final now = _nowMs();
+    final pendingReq = await widget.repo.pendingMagicLinkRequest();
+    if (pendingReq == null || !pendingReq.isFresh(now)) {
+      return;
+    }
+    final completeReq = await widget.repo.pendingMagicLinkRequestForComplete(
+      emailHint: link.email,
+    );
+
     final isSignedIn =
         (_pilot != null && _pilot!.isApproved) ||
             widget.repo.client.hasAnySession;
     final isTracking = _flow == _Flow.tracking ||
         _flow == _Flow.localTracking ||
         widget.repo.prefs.activeFlightId() != null;
-    final pendingReq = widget.repo.prefs.pendingMagicLinkRequest();
     final autoComplete = shouldAutoCompleteAccountMagicLink(
       pendingRequest: pendingReq,
-      nowMs: _nowMs(),
+      nowMs: now,
       isSignedIn: isSignedIn,
       isTracking: isTracking,
     );
@@ -317,11 +334,19 @@ class _FlightVisAppState extends State<FlightVisApp>
         final ctx = await _waitForNavigatorContext();
         if (!mounted || ctx == null || !ctx.mounted) return;
         final l10n = ctx.pilotL10n;
-        // M-33: never use attacker-controlled link.email / JWT email for UI copy.
-        final confirmEmail = _magicLinkConfirmEmail();
-        final title = confirmEmail != null
-            ? l10n.magicLinkConfirmTitleWithEmail(confirmEmail)
-            : l10n.magicLinkConfirmTitleGeneric;
+        final confirmEmail = isSignedIn
+            ? null
+            : resolveMagicLinkConfirmTitleEmail(
+                pending: pendingReq,
+                account: _accountProfile,
+                pilot: _pilot,
+                link: link,
+              );
+        final title = isSignedIn
+            ? l10n.magicLinkConfirmTitleGeneric
+            : (confirmEmail != null
+                ? l10n.magicLinkConfirmTitleWithEmail(confirmEmail)
+                : l10n.magicLinkConfirmTitleGeneric);
         confirmed = await showDialog<bool>(
           context: ctx,
           barrierDismissible: true,
@@ -348,10 +373,14 @@ class _FlightVisAppState extends State<FlightVisApp>
       } finally {
         _magicConfirmOpen = false;
       }
-      if (confirmed != true || !mounted) return;
+      if (confirmed != true) {
+        if (confirmed == false) {
+          await widget.repo.clearPendingMagicLinkRequest();
+        }
+        return;
+      }
+      if (!mounted) return;
 
-      // M-30: if the pilot was tracking and explicitly confirmed switching
-      // accounts, stop tracking via the M-24 path BEFORE completing sign-in.
       if (_flow == _Flow.tracking ||
           widget.repo.prefs.activeFlightId() != null) {
         await _stopClubTrackingAndClearCheckin();
@@ -379,13 +408,18 @@ class _FlightVisAppState extends State<FlightVisApp>
       final prevClubSession = widget.repo.client.sessionId;
       final auth = await widget.repo.client.completeAccountMagicLink(
         link.token,
+        nonce: completeReq?.nonce ?? pendingReq.nonce,
         purpose: link.purpose,
         installId: installId,
         label: 'Android',
         model: model,
       );
-      await widget.repo.prefs.clearPendingMagicLinkRequest();
-      // M-31: clear personal device token whenever the signed-in account changes.
+      if (auth.nonceMatched != true) {
+        await _abortAccountMagicLinkAuth(serverLogout: true);
+        _setMagicLinkFailureNotice(generic: true);
+        return;
+      }
+      await widget.repo.clearPendingMagicLinkRequest();
       final accountChanged = await widget.repo
           .clearPersonalDeviceTokenIfAccountChanged(auth.profile.id);
       if (accountChanged && auth.profile.activeMembershipId == null) {
@@ -425,35 +459,122 @@ class _FlightVisAppState extends State<FlightVisApp>
       }
       pilot ??= account.toPersonalPilotProfile();
       await widget.repo.prefs.setCachedPilotProfile(pilot);
-      if (mounted) {
-        setState(() {
-          _accountProfile = account;
-          _pilot = pilot;
-          _sessionExpiredNotice = false;
-          _clubUnavailableNotice = false;
-          _profileRetryPending = false;
-          _magicLinkNotice = null;
-          _magicLinkNoticeIsError = false;
-        });
-        _profileRetryTimer?.cancel();
-        await _resumePendingCheckin();
-        if (_queuedCheckin == null) {
-          _goHub();
-          unawaited(_maybePromptLocalFlightsMigration());
-        }
+      if (!mounted) return;
+      final keepSignedIn = await _confirmMagicLinkIdentity(account.email);
+      if (!mounted) return;
+      if (!keepSignedIn) {
+        await _logout();
+        return;
+      }
+      setState(() {
+        _accountProfile = account;
+        _pilot = pilot;
+        _sessionExpiredNotice = false;
+        _clubUnavailableNotice = false;
+        _profileRetryPending = false;
+        _magicLinkNotice = null;
+        _magicLinkNoticeIsError = false;
+        _magicLinkNoticeAction = null;
+        _magicLinkNoticeActionLabel = null;
+      });
+      _profileRetryTimer?.cancel();
+      await _resumePendingCheckin();
+      if (_queuedCheckin == null) {
+        _goHub();
+        unawaited(_maybePromptLocalFlightsMigration());
       }
     } on FlightVisException catch (e) {
-      if (mounted) {
-        final ctx = _navigatorKey.currentContext;
-        final msg = (ctx != null && ctx.mounted)
-            ? localizeApiException(ctx.pilotL10n, e)
-            : e.message;
-        setState(() {
-          _magicLinkNotice = msg;
-          _magicLinkNoticeIsError = true;
-        });
+      final wrongNonce = isAccountMagicLinkWrongNonceError(e);
+      await _abortAccountMagicLinkAuth(clearPending: !wrongNonce);
+      if (isAccountMagicLinkConsumedError(e)) {
+        _setMagicLinkFailureNotice(consumed: true);
+      } else {
+        _setMagicLinkFailureNotice(generic: true);
       }
-    } catch (_) {}
+    } catch (_) {
+      await _abortAccountMagicLinkAuth();
+      _setMagicLinkFailureNotice(generic: true);
+    }
+  }
+
+  Future<void> _abortAccountMagicLinkAuth({
+    bool clearPending = true,
+    bool serverLogout = false,
+  }) async {
+    if (serverLogout) {
+      try {
+        await widget.repo.client.logout();
+      } catch (_) {}
+    }
+    widget.repo.client.setSessionId(null);
+    widget.repo.client.setAccountSessionId(null);
+    widget.repo.client.setDeviceToken(null);
+    await widget.repo.secure.clearSessionId();
+    await widget.repo.secure.clearAccountSessionId();
+    await widget.repo.clearPersonalDeviceToken();
+    if (clearPending) {
+      await widget.repo.clearPendingMagicLinkRequest();
+    }
+  }
+
+  Future<bool> _confirmMagicLinkIdentity(String email) async {
+    final ctx = await _waitForNavigatorContext();
+    if (!mounted || ctx == null || !ctx.mounted) return true;
+    final l10n = ctx.pilotL10n;
+    final result = await showDialog<bool>(
+      context: ctx,
+      barrierDismissible: true,
+      builder: (dialogCtx) => AlertDialog(
+        key: FlightVisTestKeys.magicLinkIdentityDialog,
+        title: Text(l10n.magicLinkSignedInAsTitle),
+        content: Text(l10n.magicLinkSignedInAsBody(email)),
+        actions: [
+          TextButton(
+            key: FlightVisTestKeys.magicLinkIdentityNotMe,
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(l10n.magicLinkNotMeAction),
+          ),
+          FilledButton(
+            key: FlightVisTestKeys.magicLinkIdentityContinue,
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text(l10n.magicLinkContinueAction),
+          ),
+        ],
+      ),
+    );
+    return result != false;
+  }
+
+  void _setMagicLinkFailureNotice({bool generic = false, bool consumed = false}) {
+    if (!mounted) return;
+    final ctx = _navigatorKey.currentContext;
+    final l10n = (ctx != null && ctx.mounted) ? ctx.pilotL10n : null;
+    setState(() {
+      if (consumed) {
+        _magicLinkNotice = l10n?.magicLinkUsedOrExpired ??
+            'Este enlace ya se usó o venció. Pide uno nuevo desde la app.';
+        _magicLinkNoticeActionLabel = l10n?.magicLinkRequestNewAction;
+        _magicLinkNoticeAction = _openLoginForNewMagicLink;
+      } else {
+        _magicLinkNotice = l10n?.magicLinkGenericFailure ??
+            'No pudimos verificar este enlace. Pide uno nuevo desde la app.';
+        _magicLinkNoticeAction = null;
+        _magicLinkNoticeActionLabel = null;
+      }
+      _magicLinkNoticeIsError = true;
+    });
+    _goHub();
+  }
+
+  void _openLoginForNewMagicLink() {
+    if (!mounted) return;
+    setState(() {
+      _magicLinkNotice = null;
+      _magicLinkNoticeIsError = false;
+      _magicLinkNoticeAction = null;
+      _magicLinkNoticeActionLabel = null;
+      _flow = _Flow.login;
+    });
   }
 
   Future<void> _rememberPendingCheckin(CheckinDeepLink link) async {
@@ -533,23 +654,15 @@ class _FlightVisAppState extends State<FlightVisApp>
     await _presentCheckinDeepLink(link);
   }
 
-  /// M-33: confirm-dialog title email from trusted local state only.
-  String? _magicLinkConfirmEmail() {
-    final pendingEmail = widget.repo.prefs.pendingMagicLinkRequest()?.email.trim();
-    if (pendingEmail != null && pendingEmail.isNotEmpty) return pendingEmail;
-    final accountEmail = widget.repo.prefs.cachedAccountProfile()?.email.trim();
-    if (accountEmail != null && accountEmail.isNotEmpty) return accountEmail;
-    final pilotEmail = widget.repo.prefs.cachedPilotProfile()?.email.trim();
-    if (pilotEmail != null && pilotEmail.isNotEmpty) return pilotEmail;
-    return null;
-  }
-
   /// L-93: purge native durable queue, active flight tag, and prior-account
   /// Dart upload queues on logout, session expiry, or account switch.
   Future<void> _clearL93AuthState() async {
     await _tracking.nativeFixQueue.clearAll();
     if (widget.uploadQueue != null) {
-      await widget.uploadQueue!.clear();
+      await clearFixUploadQueueCoordinated(
+        queue: widget.uploadQueue!,
+        worker: widget.uploadWorker,
+      );
       return;
     }
     try {
@@ -591,7 +704,7 @@ class _FlightVisAppState extends State<FlightVisApp>
       widget.repo.client.setDeviceToken(null);
     }
     await widget.repo.prefs.setLastSignedInAccountId(null);
-    await widget.repo.prefs.clearPendingMagicLinkRequest();
+    await widget.repo.clearPendingMagicLinkRequest();
     await widget.repo.prefs.setCachedPilotProfile(null);
     await widget.repo.prefs.setCachedAccountProfile(null);
     await widget.repo.prefs.setClubTrailMinutesDefault(null);
@@ -1369,7 +1482,7 @@ class _FlightVisAppState extends State<FlightVisApp>
     // M-31: always clear personal device token on logout.
     await widget.repo.clearPersonalDeviceToken();
     await widget.repo.prefs.setLastSignedInAccountId(null);
-    await widget.repo.prefs.clearPendingMagicLinkRequest();
+    await widget.repo.clearPendingMagicLinkRequest();
     await widget.repo.prefs.setCachedPilotProfile(null);
     await widget.repo.prefs.setCachedAccountProfile(null);
     await widget.repo.prefs.setClubTrailMinutesDefault(null);
@@ -1379,6 +1492,8 @@ class _FlightVisAppState extends State<FlightVisApp>
     _clubUnavailableNotice = false;
     _magicLinkNotice = null;
     _magicLinkNoticeIsError = false;
+    _magicLinkNoticeAction = null;
+    _magicLinkNoticeActionLabel = null;
     _profileRetryPending = false;
     _profileRetryTimer?.cancel();
     _profileRetryTimer = null;
@@ -1455,6 +1570,8 @@ class _FlightVisAppState extends State<FlightVisApp>
           clubUnavailableNotice: _clubUnavailableNotice,
           magicLinkNotice: _magicLinkNotice,
           magicLinkNoticeIsError: _magicLinkNoticeIsError,
+          magicLinkNoticeActionLabel: _magicLinkNoticeActionLabel,
+          onMagicLinkNoticeAction: _magicLinkNoticeAction,
           localFlightsRevision: _localFlightsRevision,
           gpxUploadWorker: _gpxUploadWorker,
           tileProvider: widget.tileProvider,

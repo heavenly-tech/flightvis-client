@@ -16,8 +16,10 @@ import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
 import 'package:flight_vis/main.dart';
 import 'package:flight_vis/map/map_tile_config.dart';
+import 'package:flight_vis/screens/home_hub_screen.dart';
 import 'package:flight_vis/screens/login_screen.dart';
 import 'package:flight_vis/screens/tracking_screen.dart';
+import 'package:flight_vis/services/magic_link_errors.dart';
 import 'package:flight_vis/services/app_repository.dart';
 import 'package:flight_vis/services/deep_link_dispatcher.dart';
 import 'package:flight_vis/services/fix_upload_worker.dart';
@@ -46,6 +48,7 @@ class _TestSecureStore extends SecureStore {
   String? accountSessionId;
   String? deviceToken;
   String? personalDeviceToken;
+  String? pendingMagicLinkJson;
 
   @override
   Future<String?> readDeviceToken() async => deviceToken;
@@ -79,11 +82,26 @@ class _TestSecureStore extends SecureStore {
   Future<void> clearAccountSessionId() async => accountSessionId = null;
 
   @override
+  Future<String?> readPendingMagicLinkRequestJson() async =>
+      pendingMagicLinkJson;
+
+  @override
+  Future<void> writePendingMagicLinkRequestJson(String json) async {
+    pendingMagicLinkJson = json;
+  }
+
+  @override
+  Future<void> clearPendingMagicLinkRequest() async {
+    pendingMagicLinkJson = null;
+  }
+
+  @override
   Future<void> clearAll() async {
     deviceToken = null;
     personalDeviceToken = null;
     sessionId = null;
     accountSessionId = null;
+    pendingMagicLinkJson = null;
   }
 }
 
@@ -992,7 +1010,7 @@ void main() {
       expect(opaque.email, isNull);
     });
 
-    testWidgets('LoginScreen records fresh 30-min marker on magic-link request and signup', (tester) async {
+    testWidgets('LoginScreen sends nonce on magic-link request and records 15-min marker', (tester) async {
       final fixedNow = DateTime.utc(2026, 11, 27, 15, 0, 0);
       SharedPreferences.setMockInitialValues({});
       final prefs = await PreferencesStore.open();
@@ -1000,9 +1018,15 @@ void main() {
         baseUrl: 'https://flight.heavenly.cl',
         httpClient: http_testing.MockClient((request) async {
           if (request.url.path == FlightVisApiPaths.accountMagicLink) {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['nonce'], isNotEmpty);
+            expect(body['email'], 'magic@example.cl');
             return http.Response(jsonEncode({'ok': true}), 200);
           }
           if (request.url.path == FlightVisApiPaths.accountSignup) {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['nonce'], isNotEmpty);
+            expect(body['email'], 'signup@example.cl');
             return http.Response(jsonEncode({'ok': true}), 201);
           }
           return http.Response('{}', 404);
@@ -1034,16 +1058,16 @@ void main() {
       await tester.tap(find.text('Enviar enlace mágico'));
       await tester.pumpAndSettle();
 
-      final magicMarker = prefs.pendingMagicLinkRequest();
+      final magicMarker = await repo.pendingMagicLinkRequest();
       expect(magicMarker, isNotNull);
       expect(magicMarker!.email, 'magic@example.cl');
       expect(magicMarker.nonce, isNotEmpty);
       expect(
         magicMarker.expiresAtMs,
-        fixedNow.add(const Duration(minutes: 30)).millisecondsSinceEpoch,
+        fixedNow.add(const Duration(minutes: 15)).millisecondsSinceEpoch,
       );
 
-      await prefs.clearPendingMagicLinkRequest();
+      await repo.clearPendingMagicLinkRequest();
       await tester.tap(find.byKey(FlightVisTestKeys.loginRegister));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -1053,7 +1077,7 @@ void main() {
       await tester.tap(find.byKey(FlightVisTestKeys.loginSignupSubmit));
       await tester.pumpAndSettle();
 
-      final signupMarker = prefs.pendingMagicLinkRequest();
+      final signupMarker = await repo.pendingMagicLinkRequest();
       expect(signupMarker, isNotNull);
       expect(signupMarker!.email, 'signup@example.cl');
       expect(signupMarker.isFresh(fixedNow.millisecondsSinceEpoch), isTrue);
@@ -1068,10 +1092,6 @@ void main() {
         PreferencesStore.permissionsOnboardingKey: true,
       });
       final prefs = await PreferencesStore.open();
-      await prefs.recordMagicLinkRequest(
-        email: 'fresh@example.cl',
-        nowMs: clockNow.millisecondsSinceEpoch,
-      );
       final secure = _TestSecureStore();
       var completeCalls = 0;
 
@@ -1083,6 +1103,7 @@ void main() {
             return http.Response(
               jsonEncode({
                 'ok': true,
+                'nonceMatched': true,
                 'account': {
                   'id': 'acct-fresh',
                   'email': 'fresh@example.cl',
@@ -1117,6 +1138,10 @@ void main() {
         deviceModelProvider: () async => 'Pixel Test',
         clock: () => clockNow,
       );
+      await repo.recordMagicLinkRequest(
+        email: 'fresh@example.cl',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
 
       await tester.pumpWidget(
         FlightVisApp(
@@ -1136,18 +1161,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await DeepLinkTestHooks.dispatch(
+      final handled = DeepLinkTestHooks.dispatch(
         const AccountMagicLinkDeepLink(token: 'tok_fresh'),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
 
       expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsNothing);
+      expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsOneWidget);
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityContinue));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await handled;
       expect(completeCalls, 1);
       expect(await secure.readAccountSessionId(), 'sess-fresh');
-      expect(prefs.pendingMagicLinkRequest(), isNull);
+      expect(await repo.pendingMagicLinkRequest(), isNull);
     });
 
-    testWidgets('no marker and expired marker show confirm dialog; Cancel skips complete, Confirm completes', (tester) async {
+    testWidgets('M-33 ignores deep links without a fresh pending nonce', (tester) async {
       tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
       var clockNow = DateTime.utc(2026, 11, 27, 16, 0, 0);
@@ -1225,48 +1256,26 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. No marker + opaque token (no email) -> generic confirm dialog, Cancel makes NO complete call.
-      final f1 = DeepLinkTestHooks.dispatch(
+      await DeepLinkTestHooks.dispatch(
         const AccountMagicLinkDeepLink(token: 'tok_unsolicited'),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
-      expect(find.text('¿Iniciar sesión con este enlace?'), findsOneWidget);
-      expect(completeCalls, 0);
-
-      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmCancel));
-      await tester.pumpAndSettle();
-      await f1;
+      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsNothing);
       expect(completeCalls, 0);
       expect(await secure.readAccountSessionId(), isNull);
 
-      // 2. Expired marker (31 min old) + link with email claim -> email confirm dialog, Confirm completes!
-      await prefs.recordMagicLinkRequest(
+      await repo.recordMagicLinkRequest(
         email: 'old@example.cl',
         nowMs: clockNow.millisecondsSinceEpoch,
       );
-      clockNow = clockNow.add(const Duration(minutes: 31));
+      clockNow = clockNow.add(const Duration(minutes: 16));
 
-      final jwtLink = FlightDeepLink.parseIncoming(
-        Uri.parse(
-          'https://flight.heavenly.cl/api/account/auth/magic?token=${_jwtWithEmail('confirmed@example.cl')}',
-        ),
-      )!;
-      final f2 = DeepLinkTestHooks.dispatch(jwtLink);
-      await tester.pumpAndSettle();
-      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
-      // M-33: JWT/query email must not drive the dialog title (stale request wins).
-      expect(
-        find.text('¿Iniciar sesión como old@example.cl?'),
-        findsOneWidget,
+      await DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(token: 'tok_expired'),
       );
-      expect(completeCalls, 0);
-
-      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
       await tester.pumpAndSettle();
-      await f2;
-      expect(completeCalls, 1);
-      expect(await secure.readAccountSessionId(), 'sess-confirmed');
+      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsNothing);
+      expect(completeCalls, 0);
     });
 
     testWidgets('already signed in requires confirmation even with fresh marker; Cancel keeps current user, Confirm switches', (tester) async {
@@ -1278,9 +1287,12 @@ void main() {
         PreferencesStore.permissionsOnboardingKey: true,
       });
       final prefs = await PreferencesStore.open();
-      await prefs.recordMagicLinkRequest(
-        email: 'userB@example.cl',
-        nowMs: clockNow.millisecondsSinceEpoch,
+      await prefs.setCachedAccountProfile(
+        const AccountProfile(
+          id: 'acct-A',
+          email: 'userA@example.cl',
+          emailVerified: true,
+        ),
       );
       final secure = _TestSecureStore(
         accountSessionId: 'sess-userA',
@@ -1314,6 +1326,7 @@ void main() {
             return http.Response(
               jsonEncode({
                 'ok': true,
+                'nonceMatched': true,
                 'account': {
                   'id': 'acct-B',
                   'email': 'userB@example.cl',
@@ -1337,6 +1350,7 @@ void main() {
         deviceModelProvider: () async => 'Pixel Test',
         clock: () => clockNow,
       );
+      client.setAccountSessionId('sess-userA');
 
       await tester.pumpWidget(
         FlightVisApp(
@@ -1354,7 +1368,13 @@ void main() {
           enableMapPolling: false,
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      await repo.recordMagicLinkRequest(
+        email: 'userB@example.cl',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
 
       const link = AccountMagicLinkDeepLink(
         token: 'tok_swap',
@@ -1365,7 +1385,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
-      expect(find.text('¿Iniciar sesión como userB@example.cl?'), findsOneWidget);
+      expect(find.text('¿Iniciar sesión con este enlace?'), findsOneWidget);
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmCancel));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -1373,13 +1393,35 @@ void main() {
       expect(completeCalls, 0);
       expect(await secure.readAccountSessionId(), 'sess-userA');
 
+      await repo.recordMagicLinkRequest(
+        email: 'userB@example.cl',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
+
       // Confirm -> completes and switches to userB (and M-31 clears userA's personal token!).
       final fConfirm = DeepLinkTestHooks.dispatch(link);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (completeCalls >= 1) break;
+      }
+      expect(completeCalls, 1);
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find
+            .byKey(FlightVisTestKeys.magicLinkIdentityDialog)
+            .evaluate()
+            .isNotEmpty) {
+          break;
+        }
+      }
+      expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsOneWidget);
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityContinue));
       await tester.pump();
-      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
       await fConfirm;
       expect(completeCalls, 1);
       expect(await secure.readAccountSessionId(), 'sess-userB');
@@ -1443,6 +1485,7 @@ void main() {
             return http.Response(
               jsonEncode({
                 'ok': true,
+                'nonceMatched': true,
                 'account': {
                   'id': 'acct-B',
                   'email': 'b@example.cl',
@@ -1465,6 +1508,10 @@ void main() {
         installIdProvider: () async => 'test-install-id',
         deviceModelProvider: () async => 'Pixel Test',
         clock: () => clockNow,
+      );
+      await repo.recordMagicLinkRequest(
+        email: 'b@example.cl',
+        nowMs: clockNow.millisecondsSinceEpoch,
       );
 
       await tester.pumpWidget(
@@ -1494,7 +1541,8 @@ void main() {
       final fCancel = DeepLinkTestHooks.dispatch(
         const AccountMagicLinkDeepLink(token: 'tok_midflight'),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
       expect(
         find.text(
@@ -1503,7 +1551,8 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmCancel));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await fCancel;
 
       expect(completeCalls, 0);
@@ -1512,14 +1561,24 @@ void main() {
       expect(prefs.activeFlightId(), 'flt-live-1');
       expect(find.byType(TrackingScreen), findsOneWidget);
 
+      await repo.recordMagicLinkRequest(
+        email: 'b@example.cl',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
+
       // Confirm -> stops tracking via M-24 path FIRST, THEN calls magic/complete!
       tracker.events.clear();
       final fConfirm = DeepLinkTestHooks.dispatch(
         const AccountMagicLinkDeepLink(token: 'tok_midflight'),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityContinue));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       await fConfirm;
 
       expect(completeCalls, 1);
@@ -1532,6 +1591,361 @@ void main() {
       final completeIdx = tracker.events.indexOf('magic.complete');
       expect(stopIdx, greaterThanOrEqualTo(0));
       expect(completeIdx, greaterThan(stopIdx));
+    });
+
+    test('maps 400 invalid magic complete to consumed error (browser-used link)', () {
+      expect(
+        isAccountMagicLinkConsumedError(
+          FlightVisException(
+            'bad',
+            statusCode: 400,
+            body: const {'error': 'invalid'},
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isAccountMagicLinkWrongNonceError(
+          FlightVisException(
+            'bad nonce',
+            statusCode: 400,
+            body: const {'error': 'invalid nonce'},
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isAccountMagicLinkConsumedError(
+          FlightVisException(
+            'bad nonce',
+            statusCode: 400,
+            body: const {'error': 'invalid nonce'},
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isAccountMagicLinkConsumedError(
+          FlightVisException('nope', statusCode: 401),
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('wrong-nonce 400 keeps pending marker (L-110)', (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 16, 0, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore();
+      var logoutCalls = 0;
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            return http.Response(
+              jsonEncode({'error': 'invalid nonce'}),
+              400,
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountLogout) {
+            logoutCalls++;
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'test-install-id',
+        deviceModelProvider: () async => 'Pixel Test',
+        clock: () => clockNow,
+      );
+      await repo.recordMagicLinkRequest(
+        email: 'keep@example.cl',
+        nonce: 'wrong_nonce_0123456789abcdef',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
+
+      await tester.pumpWidget(
+        FlightVisApp(
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final f = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(token: 'tok_wrong_nonce'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await f;
+
+      expect(await repo.pendingMagicLinkRequest(), isNotNull);
+      expect(logoutCalls, 0);
+    });
+
+    testWidgets('M-40 signup posts nonce then completes like magic-link sign-in',
+        (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 16, 30, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore();
+      Map<String, dynamic>? signupBody;
+      Map<String, dynamic>? completeBody;
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.accountSignup) {
+            signupBody = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(jsonEncode({'ok': true}), 201);
+          }
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            completeBody = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'nonceMatched': true,
+                'account': {
+                  'id': 'acct-signup-flow',
+                  'email': 'm40@example.cl',
+                  'emailVerified': true,
+                },
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+              headers: {'set-cookie': 'fv_account_session=sess-m40; Path=/'},
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountMe) {
+            return http.Response(
+              jsonEncode({
+                'account': {
+                  'id': 'acct-signup-flow',
+                  'email': 'm40@example.cl',
+                },
+                'email_verified': true,
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'install-m40',
+        deviceModelProvider: () async => 'Pixel',
+        clock: () => clockNow,
+      );
+
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: LoginScreen(
+            repo: repo,
+            onLoggedIn: () {},
+            signupAvailabilityProbe: (_) async => true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(FlightVisTestKeys.loginRegister));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(FlightVisTestKeys.loginSignupEmail),
+        'm40@example.cl',
+      );
+      await tester.tap(find.byKey(FlightVisTestKeys.loginSignupSubmit));
+      await tester.pumpAndSettle();
+
+      final marker = await repo.pendingMagicLinkRequest();
+      expect(marker, isNotNull);
+      expect(signupBody!['nonce'], marker!.nonce);
+      expect(signupBody!['email'], 'm40@example.cl');
+
+      await tester.pumpWidget(
+        FlightVisApp(
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final handled = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(
+          token: 'tok_signup_m40',
+          purpose: 'account_signup',
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityContinue));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await handled;
+
+      expect(completeBody!['nonce'], marker.nonce);
+      expect(await repo.pendingMagicLinkRequest(), isNull);
+      expect(await secure.readAccountSessionId(), 'sess-m40');
+    });
+
+    testWidgets('nonceMatched false calls account logout before abort (L-111)',
+        (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 17, 0, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore();
+      var logoutCalls = 0;
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'nonceMatched': false,
+                'account': {
+                  'id': 'acct-bad-nonce',
+                  'email': 'bad@example.cl',
+                  'emailVerified': true,
+                },
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+              headers: {'set-cookie': 'fv_account_session=ghost; Path=/'},
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountLogout) {
+            logoutCalls++;
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'test-install-id',
+        deviceModelProvider: () async => 'Pixel Test',
+        clock: () => clockNow,
+      );
+      await repo.recordMagicLinkRequest(
+        email: 'bad@example.cl',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
+
+      await tester.pumpWidget(
+        FlightVisApp(
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final f = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(token: 'tok_bad_nonce_match'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await f;
+
+      expect(logoutCalls, 1);
+      expect(await secure.readAccountSessionId(), isNull);
+    });
+
+    testWidgets('hub renders consumed magic-link banner with request-new action',
+        (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await PreferencesStore.open();
+      final repo = AppRepository(
+        secure: _TestSecureStore(),
+        prefs: prefs,
+        client: FlightVisClient(baseUrl: 'https://flight.heavenly.cl'),
+      );
+      var tapped = false;
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: HomeHubScreen(
+            repo: repo,
+            onStartFlight: (_, _) {},
+            onRequestLogin: () {},
+            onLogout: () {},
+            magicLinkNotice:
+                'Este enlace ya se usó o venció. Pide uno nuevo desde la app.',
+            magicLinkNoticeIsError: true,
+            magicLinkNoticeActionLabel: 'Pedir nuevo enlace',
+            onMagicLinkNoticeAction: () => tapped = true,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.text(
+          'Este enlace ya se usó o venció. Pide uno nuevo desde la app.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkRequestNew));
+      await tester.pump();
+      expect(tapped, isTrue);
     });
   });
 

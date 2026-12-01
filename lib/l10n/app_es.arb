@@ -428,6 +428,21 @@
   },
   "magicLinkConfirmTitleGeneric": "¿Iniciar sesión con este enlace?",
   "magicLinkConfirmTrackingWarning": "Tienes un vuelo en curso. Si continúas, se detendrá el seguimiento actual.",
+  "magicLinkGenericFailure": "No pudimos verificar este enlace. Pide uno nuevo desde la app.",
+  "magicLinkUsedOrExpired": "Este enlace ya se usó o venció. Pide uno nuevo desde la app.",
+  "magicLinkRequestNewAction": "Pedir nuevo enlace",
+  "magicLinkSignedInAsTitle": "Iniciaste sesión",
+  "magicLinkSignedInAsBody": "Tu cuenta es {email}.",
+  "@magicLinkSignedInAsBody": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkNotMeAction": "No soy yo",
+  "magicLinkContinueAction": "Continuar",
+  "globeExternalLinkTitle": "Abrir enlace externo",
+  "globeExternalLinkBody": "¿Quieres abrir esta página de créditos en tu navegador?",
+  "globeExternalLinkOpen": "Abrir",
   "mapViewModeLabel": "Vista del mapa",
   "mapViewMode2d": "2D",
   "mapViewMode3d": "3D",
