@@ -7,6 +7,7 @@ import '../api/flight_vis_client.dart';
 import '../models/import_flight_result.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
+import '../storage/gpx_flight_codec.dart';
 import '../storage/gpx_flight_upload_queue.dart';
 import '../storage/local_flight_store.dart';
 import 'fix_upload_worker.dart';
@@ -221,11 +222,12 @@ class GpxFlightUploadWorker {
       await flightStore.save(uploading, bucket: next.storageBucket);
       onFlightUpdated?.call(uploading, next.storageBucket);
 
-      final gpx = await flightStore.readGpxXml(
-        next.localFlightId,
-        bucket: next.storageBucket,
+      final gpx = GpxFlightCodec.encode(
+        flight,
+        accountBucket: next.storageBucket,
+        maxTrackPoints: LocalFlight.maxCloudImportTrackPoints,
       );
-      if (gpx == null || gpx.isEmpty) {
+      if (gpx.isEmpty) {
         await _markRetryableFailed(
           flight,
           next.storageBucket,

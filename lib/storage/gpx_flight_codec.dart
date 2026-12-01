@@ -18,9 +18,26 @@ abstract final class GpxFlightCodec {
         '${two(dt.hour)}:${two(dt.minute)}';
   }
 
-  static String encode(LocalFlight flight, {String? accountBucket}) {
-    final started = _utcIso(flight.startedAtMs);
-    final trackName = _xmlText(humanTrackName(flight));
+  /// Serializes [flight] to GPX 1.1 XML.
+  ///
+  /// Pass [maxTrackPoints] only for cloud import payloads (see
+  /// [LocalFlight.maxCloudImportTrackPoints]); on-device `.gpx` files must omit
+  /// it so every fix is retained.
+  static String encode(
+    LocalFlight flight, {
+    String? accountBucket,
+    int? maxTrackPoints,
+  }) {
+    final fixes = maxTrackPoints == null
+        ? flight.fixes
+        : LocalFlight.decimateFixes(
+            flight.fixes,
+            maxPoints: maxTrackPoints,
+          );
+    final payload =
+        identical(fixes, flight.fixes) ? flight : flight.copyWith(fixes: fixes);
+    final started = _utcIso(payload.startedAtMs);
+    final trackName = _xmlText(humanTrackName(payload));
     final buf = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
       ..writeln(
@@ -31,41 +48,41 @@ abstract final class GpxFlightCodec {
       ..writeln('    <time>$started</time>')
       ..writeln('    <extensions>')
       ..writeln('      <fv:flight')
-      ..write(' id="${_xmlAttr(flight.id)}"')
-      ..write(' flightUuid="${_xmlAttr(flight.flightUuid)}"')
-      ..write(' startedAtMs="${flight.startedAtMs}"')
-      ..write(' endedAtMs="${flight.endedAtMs}"')
-      ..write(' syncState="${_xmlAttr(cloudSyncStateToStorage(flight.cloudSyncState))}"');
-    if (flight.tail != null) {
-      buf.write(' tail="${_xmlAttr(flight.tail!)}"');
+      ..write(' id="${_xmlAttr(payload.id)}"')
+      ..write(' flightUuid="${_xmlAttr(payload.flightUuid)}"')
+      ..write(' startedAtMs="${payload.startedAtMs}"')
+      ..write(' endedAtMs="${payload.endedAtMs}"')
+      ..write(' syncState="${_xmlAttr(cloudSyncStateToStorage(payload.cloudSyncState))}"');
+    if (payload.tail != null) {
+      buf.write(' tail="${_xmlAttr(payload.tail!)}"');
     }
-    if (flight.remoteFlightId != null) {
-      buf.write(' remoteFlightId="${_xmlAttr(flight.remoteFlightId!)}"');
+    if (payload.remoteFlightId != null) {
+      buf.write(' remoteFlightId="${_xmlAttr(payload.remoteFlightId!)}"');
     }
-    if (flight.serverFlightId != null) {
-      buf.write(' serverFlightId="${_xmlAttr(flight.serverFlightId!)}"');
+    if (payload.serverFlightId != null) {
+      buf.write(' serverFlightId="${_xmlAttr(payload.serverFlightId!)}"');
     }
-    if (flight.boundAccountBucket != null) {
-      buf.write(' boundAccountBucket="${_xmlAttr(flight.boundAccountBucket!)}"');
+    if (payload.boundAccountBucket != null) {
+      buf.write(' boundAccountBucket="${_xmlAttr(payload.boundAccountBucket!)}"');
     }
     if (accountBucket != null) {
       buf.write(' storageBucket="${_xmlAttr(accountBucket)}"');
     }
-    if (flight.clubId != null) {
-      buf.write(' clubId="${_xmlAttr(flight.clubId!)}"');
+    if (payload.clubId != null) {
+      buf.write(' clubId="${_xmlAttr(payload.clubId!)}"');
     }
-    if (flight.cloudUploadPermanentFailure) {
+    if (payload.cloudUploadPermanentFailure) {
       buf.write(' uploadPermanentFailure="true"');
     }
-    if (flight.lastUploadRejectReason != null) {
+    if (payload.lastUploadRejectReason != null) {
       buf.write(
-        ' uploadRejectReason="${_xmlAttr(flight.lastUploadRejectReason!)}"',
+        ' uploadRejectReason="${_xmlAttr(payload.lastUploadRejectReason!)}"',
       );
     }
-    buf.writeln(' uploaded="${flight.uploaded ? 'true' : 'false'}"/>');
-    if (flight.tail != null) {
+    buf.writeln(' uploaded="${payload.uploaded ? 'true' : 'false'}"/>');
+    if (payload.tail != null) {
       buf.writeln(
-        '      <fv:aircraftId>${_xmlText(flight.tail!)}</fv:aircraftId>',
+        '      <fv:aircraftId>${_xmlText(payload.tail!)}</fv:aircraftId>',
       );
     }
     buf
@@ -74,7 +91,7 @@ abstract final class GpxFlightCodec {
       ..writeln('  <trk>')
       ..writeln('    <name>$trackName</name>')
       ..writeln('    <trkseg>');
-    for (final fix in flight.fixes) {
+    for (final fix in payload.fixes) {
       buf.writeln(
         '      <trkpt lat="${_coord(fix.latitude)}" lon="${_coord(fix.longitude)}">',
       );
@@ -287,14 +304,36 @@ abstract final class GpxFlightCodec {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
 
-  /// GPX coordinates must not use scientific notation (e.g. `1e-7`).
+  /// Decimal serialization with shortest exact round-trip (no exponent form).
   static String _coord(double v) {
-    var s = v.toStringAsFixed(7);
-    if (s.contains('.')) {
-      s = s.replaceFirst(RegExp(r'0+$'), '');
-      s = s.replaceFirst(RegExp(r'\.$'), '');
+    if (!v.isFinite) return '0';
+    final shortest = _shortestExactDecimal(v);
+    assert(!shortest.contains('e') && !shortest.contains('E'));
+    return shortest;
+  }
+
+  static String _shortestExactDecimal(double v) {
+    final plain = v.toString();
+    if (_isPlainDecimal(plain) && double.parse(plain) == v) {
+      return _trimTrailingZeros(plain);
     }
-    return s;
+    for (var digits = 1; digits <= 17; digits++) {
+      final candidate = v.toStringAsFixed(digits);
+      if (double.parse(candidate) == v) {
+        return _trimTrailingZeros(candidate);
+      }
+    }
+    return _trimTrailingZeros(v.toStringAsFixed(17));
+  }
+
+  static bool _isPlainDecimal(String s) =>
+      !s.contains('e') && !s.contains('E');
+
+  static String _trimTrailingZeros(String s) {
+    if (!s.contains('.')) return s;
+    var out = s.replaceFirst(RegExp(r'0+$'), '');
+    out = out.replaceFirst(RegExp(r'\.$'), '');
+    return out;
   }
 
   static String _utcIso(int epochMs) =>

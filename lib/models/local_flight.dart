@@ -22,7 +22,15 @@ class LocalFlight {
   });
 
   static const int maxTailLength = 16;
-  static const int maxFixesPerFlight = 20000;
+
+  /// Cap applied only when building a cloud-import GPX payload (not on-disk GPX).
+  ///
+  /// [GpxFlightCodec.encode] uses [decimateFixes] with this limit when
+  /// `maxTrackPoints` is set. Local `.gpx` files always store every fix.
+  static const int maxCloudImportTrackPoints = 20000;
+
+  @Deprecated('Use maxCloudImportTrackPoints for import decimation only')
+  static const int maxFixesPerFlight = maxCloudImportTrackPoints;
 
   final String id;
 
@@ -84,10 +92,10 @@ class LocalFlight {
     );
   }
 
-  /// Even decimation for oversized in-memory trails (keeps first and last fix).
+  /// Even decimation for oversized cloud-import GPX (keeps first and last fix).
   static List<LocalFix> decimateFixes(
     List<LocalFix> fixes, {
-    int maxPoints = maxFixesPerFlight,
+    int maxPoints = maxCloudImportTrackPoints,
   }) {
     final valid = fixes.where((f) => f.hasValidCoordinates).toList();
     if (valid.length <= maxPoints) {
