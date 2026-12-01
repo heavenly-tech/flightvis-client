@@ -14,6 +14,7 @@ import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_permissions.dart';
 import '../services/flight_start_mode.dart';
+import '../services/gpx_flight_upload_worker.dart';
 import '../services/local_flight_recorder.dart';
 import '../state/checkin_gate.dart';
 import '../storage/local_flight_store.dart';
@@ -50,7 +51,10 @@ class HomeHubScreen extends StatefulWidget {
     this.clubUnavailableNotice = false,
     this.magicLinkNotice,
     this.magicLinkNoticeIsError = false,
+    this.magicLinkNoticeActionLabel,
+    this.onMagicLinkNoticeAction,
     this.localFlightsRevision = 0,
+    this.gpxUploadWorker,
     this.tileProvider,
     this.enableMapPolling,
     this.initialPermissionHintGap,
@@ -92,10 +96,13 @@ class HomeHubScreen extends StatefulWidget {
   /// Optional status/error banner from an App Link magic-link attempt.
   final String? magicLinkNotice;
   final bool magicLinkNoticeIsError;
+  final String? magicLinkNoticeActionLabel;
+  final VoidCallback? onMagicLinkNoticeAction;
 
   /// Incremented by the app shell when local flights change outside this screen
   /// (e.g. moving guest flights on sign-in) so the count badge refreshes.
   final int localFlightsRevision;
+  final GpxFlightUploadWorker? gpxUploadWorker;
 
   final TileProvider? tileProvider;
   final bool? enableMapPolling;
@@ -658,13 +665,30 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                   : theme.colorScheme.primaryContainer,
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text(
-                  widget.magicLinkNotice!,
-                  style: TextStyle(
-                    color: widget.magicLinkNoticeIsError
-                        ? theme.colorScheme.onErrorContainer
-                        : theme.colorScheme.onPrimaryContainer,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      widget.magicLinkNotice!,
+                      style: TextStyle(
+                        color: widget.magicLinkNoticeIsError
+                            ? theme.colorScheme.onErrorContainer
+                            : theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    if (widget.magicLinkNoticeActionLabel != null &&
+                        widget.onMagicLinkNoticeAction != null) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          key: FlightVisTestKeys.magicLinkRequestNew,
+                          onPressed: widget.onMagicLinkNoticeAction,
+                          child: Text(widget.magicLinkNoticeActionLabel!),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -794,6 +818,7 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                   store: _localFlightStore,
                   accountBucket: _accountBucket,
                   tileProvider: widget.tileProvider,
+                  gpxUploadWorker: widget.gpxUploadWorker,
                 ),
               ),
             ).then((_) => _refreshLocalFlightCount()),

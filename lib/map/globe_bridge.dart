@@ -84,6 +84,34 @@ Uri? buildGlobeEmbedUri(
   );
 }
 
+/// Attribution / credit `https` hosts the 3D embed may link to (L-99).
+bool isAllowedGlobeExternalCreditUri(Uri uri) {
+  if (uri.scheme.toLowerCase() != 'https') return false;
+  if (uri.userInfo.isNotEmpty) return false;
+  final host = uri.host.toLowerCase();
+  if (host.isEmpty) return false;
+  const exactHosts = <String>{
+    'openstreetmap.org',
+    'www.openstreetmap.org',
+    'cesium.com',
+    'www.cesium.com',
+    'esri.com',
+    'www.esri.com',
+    'arcgis.com',
+    'www.arcgis.com',
+    'developers.arcgis.com',
+    'assets.ion.cesium.com',
+  };
+  if (exactHosts.contains(host)) return true;
+  const suffixes = <String>[
+    '.openstreetmap.org',
+    '.cesium.com',
+    '.esri.com',
+    '.arcgis.com',
+  ];
+  return suffixes.any(host.endsWith);
+}
+
 /// Action taken by the 3D WebView `NavigationDelegate` for a requested URL.
 enum GlobeNavigationAction {
   /// Exact embed origin + `/embed/3d` path: permit in WebView.
@@ -133,7 +161,10 @@ GlobeNavigationAction decideGlobeNavigation(
       target.scheme.toLowerCase() == 'https' &&
       target.host.isNotEmpty &&
       target.host.toLowerCase() != allowedEmbedUri.host.toLowerCase()) {
-    return GlobeNavigationAction.preventAndOpenExternal;
+    if (isAllowedGlobeExternalCreditUri(target)) {
+      return GlobeNavigationAction.preventAndOpenExternal;
+    }
+    return GlobeNavigationAction.prevent;
   }
   return GlobeNavigationAction.prevent;
 }

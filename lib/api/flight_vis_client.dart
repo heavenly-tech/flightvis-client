@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 
 import '../app_config.dart';
 import '../map/trail_styles.dart';
+import '../models/import_flight_result.dart';
+import '../models/local_flight.dart';
 import 'flight_vis_api_paths.dart';
 
 class FlightVisException implements Exception {
@@ -350,10 +352,18 @@ class AccountProfile {
 
 /// Result of `POST /api/account/login` or `POST /api/account/auth/magic/complete`.
 class AccountAuthResult {
-  const AccountAuthResult({required this.profile, this.device});
+  const AccountAuthResult({
+    required this.profile,
+    this.device,
+    this.nonceMatched,
+  });
 
   final AccountProfile profile;
   final DeviceRegistration? device;
+
+  /// Present when `POST /api/account/auth/magic/complete` bound the token to a
+  /// client nonce (`nonceMatched` from server JSON).
+  final bool? nonceMatched;
 }
 
 /// Result of `POST /api/account/switch-club`.
@@ -976,15 +986,18 @@ class FlightVisClient {
   /// Omit [clubSlug] for a club-less ("Piloto público") account.
   Future<void> accountSignup({
     required String email,
+    required String nonce,
     String? password,
     String? clubSlug,
   }) async {
     final trimmedSlug = clubSlug?.trim();
+    final trimmedNonce = nonce.trim();
     final response = await _http.post(
       _uri(FlightVisApiPaths.accountSignup),
       headers: _headers(jsonBody: true, acceptJson: true),
       body: jsonEncode({
         'email': email.trim(),
+        'nonce': trimmedNonce,
         if (password != null && password.isNotEmpty) 'password': password,
         if (trimmedSlug != null && trimmedSlug.isNotEmpty)
           'clubSlug': trimmedSlug,
@@ -993,18 +1006,21 @@ class FlightVisClient {
     if (response.statusCode != 200 && response.statusCode != 201) {
       _throwForError(response);
     }
-    final nonce =
-        _cookieFromResponse(response, '__Host-fv_account_signup_nonce');
-    if (nonce != null) _signupNonce = nonce;
   }
 
   /// Sends a global account magic link (`POST /api/account/magic-link`, `account_routes.rs:386`).
-  Future<void> sendAccountMagicLink(String email, {String? locale}) async {
+  Future<void> sendAccountMagicLink(
+    String email, {
+    required String nonce,
+    String? locale,
+  }) async {
+    final trimmedNonce = nonce.trim();
     final response = await _http.post(
       _uri(FlightVisApiPaths.accountMagicLink),
       headers: _headers(jsonBody: true, acceptJson: true),
       body: jsonEncode({
         'email': email.trim(),
+        'nonce': trimmedNonce,
         if (locale != null && locale.isNotEmpty) 'locale': locale,
       }),
     );
@@ -1046,6 +1062,7 @@ class FlightVisClient {
   /// `account_routes.rs:1102`).
   Future<AccountAuthResult> completeAccountMagicLink(
     String token, {
+    String? nonce,
     String? purpose,
     String? installId,
     String? label,
@@ -1055,6 +1072,7 @@ class FlightVisClient {
     final trimmedInstallId = installId?.trim();
     final trimmedLabel = label?.trim();
     final trimmedModel = model?.trim();
+    final trimmedNonce = nonce?.trim();
     final response = await _http.post(
       _uri(FlightVisApiPaths.accountAuthMagicComplete),
       headers: _headers(
@@ -1065,6 +1083,8 @@ class FlightVisClient {
       ),
       body: jsonEncode({
         'token': token.trim(),
+        if (trimmedNonce != null && trimmedNonce.isNotEmpty)
+          'nonce': trimmedNonce,
         if (trimmedPurpose != null && trimmedPurpose.isNotEmpty)
           'purpose': trimmedPurpose,
         if (trimmedInstallId != null && trimmedInstallId.isNotEmpty)
@@ -1086,6 +1106,8 @@ class FlightVisClient {
     final clubSession = _sessionFromResponse(response);
     if (clubSession != null) _sessionId = clubSession;
     final body = _decodeJson(response);
+    final nonceMatchedRaw = body['nonceMatched'];
+    final nonceMatched = nonceMatchedRaw is bool ? nonceMatchedRaw : null;
     final profile = AccountProfile.fromJson(body);
     DeviceRegistration? device;
     final rawDevice = body['device'];
@@ -1099,7 +1121,11 @@ class FlightVisClient {
         }
       } catch (_) {}
     }
-    return AccountAuthResult(profile: profile, device: device);
+    return AccountAuthResult(
+      profile: profile,
+      device: device,
+      nonceMatched: nonceMatched,
+    );
   }
 
   /// Mints or rotates a device token for the account (`POST /api/account/devices`,
@@ -1431,6 +1457,37 @@ class FlightVisClient {
         .cast<Map<String, dynamic>>()
         .map(MyFlightSummary.fromJson)
         .toList();
+  }
+
+  /// Imports a completed local GPX flight into the signed-in pilot library.
+  ///
+  /// Sends raw GPX bytes with `Authorization` only (never embeds tokens in the URL
+  /// or GPX body).
+  Future<ImportFlightResult> importMeFlight({
+    required String gpxBody,
+    required String flightUuid,
+    String? clubId,
+    String? tail,
+  }) async {
+    final headers = _headers();
+    headers['Content-Type'] = 'application/gpx+xml';
+    headers['X-Flight-Uuid'] = flightUuid.trim();
+    final sanitizedTail = LocalFlight.sanitizeTail(tail);
+    if (sanitizedTail != null) {
+      headers['X-Flight-Tail'] = sanitizedTail;
+    }
+    if (clubId != null && clubId.trim().isNotEmpty) {
+      headers['X-Club-Id'] = clubId.trim();
+    }
+    final response = await _http.post(
+      _uri(FlightVisApiPaths.meFlightsImport),
+      headers: headers,
+      body: gpxBody,
+    );
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      _throwForError(response);
+    }
+    return ImportFlightResult.fromJson(_decodeJson(response));
   }
 
   /// Returns true if [flightId] is still `active` on the server (session or bearer required).

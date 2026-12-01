@@ -323,7 +323,23 @@
       "minutes": {"type": "int"}
     }
   },
-  "localFlightUploadSoon": "Saved locally. Uploading to the server will be available soon.",
+  "localFlightUploadSoon": "Saved locally as GPX on your phone.",
+  "localFlightSyncLocalOnly": "On phone only",
+  "localFlightSyncPending": "Pending",
+  "localFlightSyncUploading": "Uploading",
+  "localFlightSyncCloudSaved": "Saved to cloud",
+  "localFlightSyncFailed": "Error",
+  "localFlightSyncRetry": "Retry",
+  "localFlightUploadToAccount": "Upload to my account",
+  "localFlightShareAction": "Share",
+  "localFlightSaveDownloadsAction": "Save to Downloads",
+  "localFlightExportOk": "File saved: {fileName}",
+  "@localFlightExportOk": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+  "localFlightExportFailed": "Could not save the GPX file.",
   "pilotPublicRequiresVerifiedEmail": "Verify your email to broadcast publicly.",
   "clubUnavailableNotice": "Your club is unavailable right now. Contact your club.",
   "errorEmailNotVerified": "Verify your email to share flights publicly.",
@@ -412,6 +428,21 @@
   },
   "magicLinkConfirmTitleGeneric": "Sign in with this link?",
   "magicLinkConfirmTrackingWarning": "You have a flight in progress. Continuing will stop the current tracking.",
+  "magicLinkGenericFailure": "We couldn't verify this link. Request a new one from the app.",
+  "magicLinkUsedOrExpired": "This link was already used or expired. Request a new one from the app.",
+  "magicLinkRequestNewAction": "Request new link",
+  "magicLinkSignedInAsTitle": "Signed in",
+  "magicLinkSignedInAsBody": "Your account is {email}.",
+  "@magicLinkSignedInAsBody": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkNotMeAction": "Not me",
+  "magicLinkContinueAction": "Continue",
+  "globeExternalLinkTitle": "Open external link",
+  "globeExternalLinkBody": "Open this attribution page in your browser?",
+  "globeExternalLinkOpen": "Open",
   "mapViewModeLabel": "Map view",
   "mapViewMode2d": "2D",
   "mapViewMode3d": "3D",

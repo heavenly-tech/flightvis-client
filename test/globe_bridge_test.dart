@@ -34,28 +34,45 @@ void main() {
       );
     });
 
-    test('opens external https credit links in browser', () {
+    test('opens allowlisted https credit links externally (L-99)', () {
       final credits = Uri.parse('https://cesium.com/attribution');
       expect(
         decideGlobeNavigation(credits, embed, isMainFrame: true),
         GlobeNavigationAction.preventAndOpenExternal,
       );
+      final osm = Uri.parse('https://www.openstreetmap.org/copyright');
+      expect(
+        decideGlobeNavigation(osm, embed, isMainFrame: true),
+        GlobeNavigationAction.preventAndOpenExternal,
+      );
+    });
+
+    test('blocks non-allowlisted external https navigation (L-99)', () {
+      final evil = Uri.parse('https://evil.example/phish');
+      expect(
+        decideGlobeNavigation(evil, embed, isMainFrame: true),
+        GlobeNavigationAction.prevent,
+      );
     });
   });
 
   group('GlobeBridgeEncoder', () {
-    test('wraps payloads without session secrets', () {
-      const session = 'super-session-token-abc';
-      const device = '01234567890123456789012345678901';
-      final js = GlobeBridgeEncoder.toReceiveJavaScript(<String, dynamic>{
-        'type': 'init',
-        'protocol': 1,
-        'lang': 'es',
-        'ownFlightId': 'flt-1',
-      });
+    test('wraps payloads without session secrets (incl. U+2028/U+2029)', () {
+      final state = _GlobeBridgeSecretsAppState(
+        session: 'super-session-token-abc',
+        deviceToken: '01234567890123456789012345678901',
+        magicLinkNonce: 'nonce_example_0123456789abcdef',
+        accountEmail: 'pilot@example.cl',
+        ownFlightId: 'flt-1',
+        lang: 'es',
+      );
+      final js = GlobeBridgeEncoder.toReceiveJavaScript(state.buildInitPayload());
       expect(js, contains('window.fvBridge.receive'));
-      expect(js, isNot(contains(session)));
-      expect(js, isNot(contains(device)));
+      for (final secret in state.secretValues) {
+        expect(js, isNot(contains(secret)));
+      }
+      expect(js, isNot(contains('\u2028')));
+      expect(js, isNot(contains('\u2029')));
     });
 
     test('init + flights shapes respect caps and altitude meters', () {
@@ -201,4 +218,33 @@ void main() {
       );
     });
   });
+}
+
+/// Holds sensitive auth markers like production app state; only safe fields
+/// cross into the WebView bridge payload.
+class _GlobeBridgeSecretsAppState {
+  _GlobeBridgeSecretsAppState({
+    required this.session,
+    required this.deviceToken,
+    required this.magicLinkNonce,
+    required this.accountEmail,
+    required this.ownFlightId,
+    required this.lang,
+  });
+
+  final String session;
+  final String deviceToken;
+  final String magicLinkNonce;
+  final String accountEmail;
+  final String ownFlightId;
+  final String lang;
+
+  List<String> get secretValues => [session, deviceToken, magicLinkNonce, accountEmail];
+
+  Map<String, dynamic> buildInitPayload() {
+    return GlobeBridgeEncoder.init(
+      lang: lang,
+      ownFlightId: ownFlightId,
+    );
+  }
 }

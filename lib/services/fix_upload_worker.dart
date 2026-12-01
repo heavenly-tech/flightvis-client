@@ -206,6 +206,29 @@ class FixUploadWorker {
   ///
   /// Clears stale transient network/5xx backoff on foreground resume while
   /// strictly preserving server-requested HTTP 429 `Retry-After` deadlines.
+  /// Waits until no drain loop is in flight (L-101 coordinated clears).
+  Future<void> awaitIdleDrain() async {
+    final ongoing = _activeDrainFuture;
+    if (ongoing != null) {
+      try {
+        await ongoing;
+      } catch (_) {}
+    }
+  }
+
+  /// Pauses, waits for drains, clears the store, and resumes (L-101).
+  Future<void> clearStoreCoordinated({String? flightId}) async {
+    pause();
+    try {
+      await awaitIdleDrain();
+      await queue.clear(flightId: flightId);
+      _pendingCount = 0;
+      _notify();
+    } finally {
+      await resume();
+    }
+  }
+
   Future<void> resume() async {
     if (_disposed) return;
     _paused = false;

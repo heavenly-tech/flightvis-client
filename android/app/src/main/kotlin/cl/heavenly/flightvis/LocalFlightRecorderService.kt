@@ -262,8 +262,6 @@ class LocalFlightRecorderService : Service() {
         private const val GPS_MIN_DISTANCE_M = 0f
         private const val NETWORK_MIN_TIME_MS = 5000L
         private const val NETWORK_MIN_DISTANCE_M = 10f
-        private const val MAX_FLIGHT_FIXES = 20_000
-
         const val ACTION_START = "cl.heavenly.flightvis.ACTION_START_LOCAL_FLIGHT"
         const val ACTION_STOP = "cl.heavenly.flightvis.ACTION_STOP_LOCAL_FLIGHT"
 
@@ -310,9 +308,6 @@ class LocalFlightRecorderService : Service() {
                         "speed" to speed,
                     ),
                 )
-                while (flightFixes.size > MAX_FLIGHT_FIXES) {
-                    flightFixes.removeFirst()
-                }
             }
         }
 

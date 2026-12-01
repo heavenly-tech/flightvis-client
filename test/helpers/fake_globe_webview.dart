@@ -53,6 +53,11 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
   }
 
   @override
+  Future<void> applyPlatformSecuritySettings() async {}
+
+  bool androidFileAccessDenied = false;
+
+  @override
   Future<void> setJavaScriptMode(JavaScriptMode mode) async {}
 
   @override

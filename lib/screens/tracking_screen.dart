@@ -24,6 +24,7 @@ import '../services/tracking_lifecycle.dart';
 import '../services/tracking_service.dart';
 import '../storage/fix_upload_queue.dart';
 import '../storage/local_flight_store.dart';
+import '../services/tracked_flight_gpx_recorder.dart';
 import '../widgets/globe_view.dart';
 import '../widgets/in_flight_map_view.dart';
 import '../widgets/trail_length_chips.dart';
@@ -54,6 +55,8 @@ class TrackingScreen extends StatefulWidget {
     this.globeReadyTimeout = globeBridgeReadyTimeout,
     this.globeThrottleInterval = globeBridgeThrottleInterval,
     this.externalUrlLauncher,
+    this.localFlightStore,
+    this.trackedGpxRecorder,
   });
 
   final AppRepository repo;
@@ -92,6 +95,11 @@ class TrackingScreen extends StatefulWidget {
   final Duration globeThrottleInterval;
   final GlobeExternalUrlLauncher? externalUrlLauncher;
 
+  final LocalFlightStore? localFlightStore;
+
+  /// Optional injectable GPX recorder for tests.
+  final TrackedFlightGpxRecorder? trackedGpxRecorder;
+
   @override
   State<TrackingScreen> createState() => _TrackingScreenState();
 }
@@ -115,6 +123,7 @@ class _TrackingScreenState extends State<TrackingScreen>
   StreamSubscription<LocalFix>? _fixSub;
   late final ForkedLocalFixSource _mapFixFork;
   final List<LocalFix> _unconfirmedLiveFixes = [];
+  TrackedFlightGpxRecorder? _ownedGpxRecorder;
   bool _traccarDegraded = false;
   bool _traccarRateLimited = false;
   String? _activeDeviceToken;
@@ -123,6 +132,9 @@ class _TrackingScreenState extends State<TrackingScreen>
 
   FixUploadWorker? get _uploadWorker =>
       widget.uploadWorker ?? _ownedUploadWorker;
+
+  TrackedFlightGpxRecorder? get _gpxRecorder =>
+      widget.trackedGpxRecorder ?? _ownedGpxRecorder;
 
   LocalFixSource get _upstreamFixSource =>
       widget.fixSource ?? widget.tracking.fixSource;
@@ -225,6 +237,7 @@ class _TrackingScreenState extends State<TrackingScreen>
   }
 
   void _onLiveFixCaptured(LocalFix fix) {
+    unawaited(_gpxRecorder?.appendFix(fix));
     final input = _queuedFixFromLocal(fix);
     if (input == null) return;
     if (_traccarDegraded) {
@@ -398,6 +411,20 @@ class _TrackingScreenState extends State<TrackingScreen>
       if (!mounted) return;
       if (started) {
         setState(() => _active = true);
+        final store = widget.localFlightStore;
+        if (store != null && widget.trackedGpxRecorder == null) {
+          _ownedGpxRecorder = TrackedFlightGpxRecorder(store: store);
+        }
+        final bucket = LocalFlightStore.sanitizeBucket(widget.accountBucket);
+        final bound = bucket == LocalFlightStore.guestBucket ? null : bucket;
+        await _gpxRecorder?.start(
+          serverFlightId: widget.flightId,
+          tail: widget.tail,
+          storageBucket: bucket,
+          boundAccountBucket: bound,
+          clubId: widget.repo.client.clubSlug,
+          startedAtMs: _flightStartedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+        );
         await _syncNativeQueueAndPrune(triggerDrain: false);
         unawaited(_uploadWorker?.resume());
       } else {
@@ -531,6 +558,14 @@ class _TrackingScreenState extends State<TrackingScreen>
       } on http.ClientException {
         // Network error: finish locally anyway.
       }
+      if (_traccarDegraded) {
+        await _gpxRecorder?.appendFixes(_unconfirmedLiveFixes);
+      }
+      try {
+        final recent = await _upstreamFixSource.getRecentFixes();
+        await _gpxRecorder?.appendFixes(recent);
+      } catch (_) {}
+      await _gpxRecorder?.finish();
       await widget.repo.prefs.setActiveFlightId(null);
       if (mounted) {
         setState(() {

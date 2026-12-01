@@ -2,10 +2,12 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/widgets.dart';
 
 import '../api/flight_vis_client.dart';
+import '../util/magic_link_nonce.dart';
 import 'device_install_id.dart';
 import '../services/locale_preferences.dart';
 import '../storage/fix_upload_queue.dart';
 import '../storage/local_flight_store.dart';
+import '../storage/pending_magic_link_markers.dart';
 import '../storage/preferences_store.dart';
 import '../storage/secure_store.dart';
 
@@ -327,6 +329,111 @@ class AppRepository {
     await prefs.setCheckinExpiresAtMs(expiresMs);
     await applyCheckinClub(result, fallbackSlug: clubSlug);
     return result;
+  }
+
+  Future<List<PendingMagicLinkRequest>> _readPendingMagicLinkMarkers() async {
+    final raw = await secure.readPendingMagicLinkRequestJson();
+    if (raw == null || raw.isEmpty) return const [];
+    return decodePendingMagicLinkMarkers(raw);
+  }
+
+  Future<void> _writePendingMagicLinkMarkers(
+    List<PendingMagicLinkRequest> markers,
+  ) async {
+    if (markers.isEmpty) {
+      await secure.clearPendingMagicLinkRequest();
+      return;
+    }
+    await secure.writePendingMagicLinkRequestJson(
+      encodePendingMagicLinkMarkers(markers),
+    );
+  }
+
+  /// Reads the device-bound magic-link pending marker (nonce + email in secure
+  /// storage only — M-33).
+  Future<PendingMagicLinkRequest?> pendingMagicLinkRequest() async {
+    final now = nowMs();
+    return pickNewestFreshPendingMarker(
+      await _readPendingMagicLinkMarkers(),
+      now,
+    );
+  }
+
+  /// Pending marker whose nonce should be sent on `magic/complete` (L-110).
+  Future<PendingMagicLinkRequest?> pendingMagicLinkRequestForComplete({
+    String? emailHint,
+  }) async {
+    final now = nowMs();
+    return pickPendingMarkerForComplete(
+      await _readPendingMagicLinkMarkers(),
+      now,
+      emailHint: emailHint,
+    );
+  }
+
+  Future<void> clearPendingMagicLinkRequest() async {
+    await secure.clearPendingMagicLinkRequest();
+  }
+
+  Future<PendingMagicLinkRequest> recordMagicLinkRequest({
+    required String email,
+    int? nowMs,
+    Duration ttl = PreferencesStore.magicLinkRequestTtl,
+    String? nonce,
+  }) async {
+    final effectiveNow = nowMs ?? this.nowMs();
+    final effectiveNonce = (nonce != null && nonce.trim().isNotEmpty)
+        ? nonce.trim()
+        : generateMagicLinkRequestNonce();
+    final marker = PendingMagicLinkRequest(
+      nonce: effectiveNonce,
+      email: email.trim(),
+      expiresAtMs: effectiveNow + ttl.inMilliseconds,
+    );
+    final existing = await _readPendingMagicLinkMarkers();
+    final withoutDup = [
+      for (final m in existing)
+        if (m.nonce != marker.nonce) m,
+      marker,
+    ];
+    final trimmed = trimPendingMagicLinkMarkers(
+      withoutDup,
+      effectiveNow,
+    );
+    await _writePendingMagicLinkMarkers(trimmed);
+    return marker;
+  }
+
+  /// Sends `POST /api/account/magic-link` with a fresh CSPRNG nonce and records
+  /// the pending marker on this device (M-33).
+  Future<PendingMagicLinkRequest> requestAccountMagicLink(String email) async {
+    final nonce = generateMagicLinkRequestNonce();
+    final marker = await recordMagicLinkRequest(email: email, nonce: nonce);
+    refreshBaseUrl();
+    await client.sendAccountMagicLink(
+      email,
+      nonce: nonce,
+      locale: client.acceptLanguage,
+    );
+    return marker;
+  }
+
+  /// In-app signup with device-bound nonce (M-40): record marker, then POST signup.
+  Future<PendingMagicLinkRequest> requestAccountSignup({
+    required String email,
+    String? password,
+    String? clubSlug,
+  }) async {
+    final nonce = generateMagicLinkRequestNonce();
+    final marker = await recordMagicLinkRequest(email: email, nonce: nonce);
+    refreshBaseUrl();
+    await client.accountSignup(
+      email: email,
+      nonce: nonce,
+      password: password,
+      clubSlug: clubSlug,
+    );
+    return marker;
   }
 
   Future<void> applyCheckinClub(CheckinResult result, {String? fallbackSlug}) async {

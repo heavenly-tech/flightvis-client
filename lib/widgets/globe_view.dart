@@ -33,6 +33,8 @@ typedef GlobeConnectivityCheck = Future<bool> Function();
 /// so widget and golden tests can inject deterministic fakes without a real
 /// platform WebView.
 abstract class GlobeWebViewController {
+  /// L-100: platform WebView hardening (Android file/content access off).
+  Future<void> applyPlatformSecuritySettings() async {}
   Future<void> setJavaScriptMode(JavaScriptMode mode);
 
   Future<void> setBackgroundColor(Color color);
@@ -79,9 +81,30 @@ class WebViewFlutterGlobeController implements GlobeWebViewController {
   WebViewFlutterGlobeController({WebViewController? controller})
       : _controller = controller ?? WebViewController();
 
+  /// Test hook to assert L-100 without a device WebView.
+  @visibleForTesting
+  static Future<void> Function(Object platform)? platformSecurityHook;
+
   final WebViewController _controller;
   String? _channelName;
   bool _disposed = false;
+
+  @override
+  Future<void> applyPlatformSecuritySettings() async {
+    final platform = _controller.platform;
+    final hook = platformSecurityHook;
+    if (hook != null) {
+      await hook(platform);
+      return;
+    }
+    if (platform.runtimeType.toString().contains('Android')) {
+      final dyn = platform as dynamic;
+      try {
+        await dyn.setAllowFileAccess(false);
+        await dyn.setAllowContentAccess(false);
+      } catch (_) {}
+    }
+  }
 
   @override
   Future<void> setJavaScriptMode(JavaScriptMode mode) {
@@ -277,6 +300,7 @@ class _GlobeViewState extends State<GlobeView> {
   late bool _followOn;
   bool _fellBack = false;
   bool _disposed = false;
+  bool _externalPromptOpen = false;
 
   late final Set<Factory<OneSequenceGestureRecognizer>> _gestureRecognizers = {
     Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer()),
@@ -305,6 +329,7 @@ class _GlobeViewState extends State<GlobeView> {
     });
 
     try {
+      await _controller.applyPlatformSecuritySettings();
       await _controller.setBackgroundColor(_globeBgColor);
       await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await _controller.addJavaScriptChannel(
@@ -377,9 +402,47 @@ class _GlobeViewState extends State<GlobeView> {
         return NavigationDecision.prevent;
       case GlobeNavigationAction.preventAndOpenExternal:
         if (target != null) {
-          unawaited(_openExternalHttpsLink(target));
+          unawaited(_promptExternalHttpsLink(target));
         }
         return NavigationDecision.prevent;
+    }
+  }
+
+  Future<void> _promptExternalHttpsLink(Uri uri) async {
+    if (_disposed || !mounted || _externalPromptOpen) return;
+  if (uri.scheme.toLowerCase() != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+      return;
+    }
+    if (!isAllowedGlobeExternalCreditUri(uri)) return;
+    _externalPromptOpen = true;
+    try {
+      final l10n = context.pilotL10n;
+      final open = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: FlightVisTestKeys.globeExternalLinkDialog,
+          title: Text(l10n.globeExternalLinkTitle),
+          content: Text(l10n.globeExternalLinkBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(l10n.cancelButton),
+            ),
+            FilledButton(
+              key: FlightVisTestKeys.globeExternalLinkOpen,
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.globeExternalLinkOpen),
+            ),
+          ],
+        ),
+      );
+      if (open == true) {
+        await _openExternalHttpsLink(uri);
+      }
+    } finally {
+      _externalPromptOpen = false;
     }
   }
 

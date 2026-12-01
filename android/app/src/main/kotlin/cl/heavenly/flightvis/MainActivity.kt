@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
@@ -145,6 +147,28 @@ class MainActivity : FlutterActivity() {
                     }
                     "getLocalFlightPositions" -> {
                         result.success(LocalFlightRecorderService.snapshotFixes())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cl.heavenly.flightvis/gpx_export")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "saveGpxToDownloads" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val fileName = args?.get("fileName") as? String
+                        val gpxXml = args?.get("gpxXml") as? String
+                        if (fileName.isNullOrBlank() || gpxXml == null) {
+                            result.error("invalid_args", "Missing fileName or gpxXml", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val name = saveGpxToDownloads(fileName, gpxXml)
+                            result.success(name)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "saveGpxToDownloads failed", e)
+                            result.error("save_failed", e.message, null)
+                        }
                     }
                     else -> result.notImplemented()
                 }
@@ -385,6 +409,35 @@ class MainActivity : FlutterActivity() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         alarmManager.cancel(pending)
+    }
+
+    private fun saveGpxToDownloads(fileName: String, gpxXml: String): String {
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val values =
+            ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/gpx+xml")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/FlightVis")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+            }
+        val resolver = applicationContext.contentResolver
+        val uri =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            } else {
+                resolver.insert(MediaStore.Files.getContentUri("external"), values)
+            }
+                ?: throw IllegalStateException("MediaStore insert failed")
+        resolver.openOutputStream(uri)?.use { it.write(gpxXml.toByteArray(Charsets.UTF_8)) }
+            ?: throw IllegalStateException("MediaStore openOutputStream failed")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        return safeName
     }
 
     private fun captureLaunchIntent(intent: Intent?) {
