@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- FlightVis launcher master: top-down high-wing aircraft on brand blue (#1B4D89).
+     Safe zone: 66dp circle centered in 108dp adaptive canvas. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="FlightVis">
+  <rect width="108" height="108" fill="#1B4D89"/>
+  <g fill="#FFFFFF">
+  <!-- wings -->
+  <path d="M 22 47 H 86 V 58 H 22 Z"/>
+  <!-- fuselage -->
+  <path d="M 47 30 H 61 V 74 H 47 Z"/>
+  <!-- tail plane -->
+  <path d="M 38 66 H 70 V 74 H 38 Z"/>
+  </g>
+</svg>
