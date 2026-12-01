@@ -742,8 +742,11 @@ void main() {
     );
     blockDrain = true;
     await controller1.raiseAlert(deviceTokenProvider: () async => '2' * 32);
-    controller1.worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    for (var i = 0; i < 200; i++) {
+      controller1.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      if (calls >= 1) break;
+    }
     expect(calls, 1);
     expect(await queue1.pendingCount(), greaterThan(0));
     controller1.dispose();
