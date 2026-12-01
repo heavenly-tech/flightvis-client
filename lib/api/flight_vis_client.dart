@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../app_config.dart';
 import '../map/trail_styles.dart';
+import '../models/import_flight_result.dart';
 import 'flight_vis_api_paths.dart';
 
 class FlightVisException implements Exception {
@@ -1431,6 +1432,32 @@ class FlightVisClient {
         .cast<Map<String, dynamic>>()
         .map(MyFlightSummary.fromJson)
         .toList();
+  }
+
+  /// Imports a completed local GPX flight into the signed-in pilot library.
+  ///
+  /// Sends raw GPX bytes with `Authorization` only (never embeds tokens in the URL
+  /// or GPX body).
+  Future<ImportFlightResult> importMeFlight({
+    required String gpxBody,
+    required String flightUuid,
+    String? clubId,
+  }) async {
+    final headers = _headers();
+    headers['Content-Type'] = 'application/gpx+xml';
+    headers['X-Flight-Uuid'] = flightUuid.trim();
+    if (clubId != null && clubId.trim().isNotEmpty) {
+      headers['X-Club-Id'] = clubId.trim();
+    }
+    final response = await _http.post(
+      _uri(FlightVisApiPaths.meFlightsImport),
+      headers: headers,
+      body: gpxBody,
+    );
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      _throwForError(response);
+    }
+    return ImportFlightResult.fromJson(_decodeJson(response));
   }
 
   /// Returns true if [flightId] is still `active` on the server (session or bearer required).

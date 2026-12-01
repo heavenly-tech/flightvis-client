@@ -30,6 +30,7 @@ abstract final class FlightVisApiPaths {
   static const meTails = '/api/me/tails';
   static const meDevices = '/api/me/devices';
   static const meFlights = '/api/me/flights';
+  static const meFlightsImport = '/api/me/flights/import';
   static const meLiveTrails = '/api/me/live-trails';
   static const publicLiveTrails = '/api/public/live-trails';
   static const flights = '/api/flights';

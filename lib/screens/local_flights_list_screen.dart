@@ -5,6 +5,9 @@ import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
 import '../map/live_trails_source.dart';
 import '../models/local_flight.dart';
+import '../models/local_flight_cloud_sync.dart';
+import '../services/gpx_flight_upload_worker.dart';
+import '../util/local_flight_sync_labels.dart';
 import '../services/app_repository.dart';
 import '../storage/local_flight_migration.dart';
 import '../storage/local_flight_store.dart';
@@ -24,12 +27,14 @@ class LocalFlightsListScreen extends StatefulWidget {
     required this.store,
     this.accountBucket = LocalFlightStore.guestBucket,
     this.tileProvider,
+    this.gpxUploadWorker,
   });
 
   final AppRepository repo;
   final LocalFlightStore store;
   final String accountBucket;
   final TileProvider? tileProvider;
+  final GpxFlightUploadWorker? gpxUploadWorker;
 
   @override
   State<LocalFlightsListScreen> createState() => _LocalFlightsListScreenState();
@@ -386,11 +391,40 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                             leading: const Icon(Icons.route),
                             title: Text(flight.tail ?? l10n.localFlightNoTail),
                             subtitle: Text(
-                              '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)}',
+                              '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)} · ${flight.syncStatusLabel(l10n)}',
                             ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (flight.cloudSyncState ==
+                                        LocalFlightCloudSyncState.failed &&
+                                    widget.gpxUploadWorker != null)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => widget.gpxUploadWorker!
+                                            .retryFlight(
+                                              flight,
+                                              widget.accountBucket,
+                                            )
+                                            .then((_) => _load()),
+                                    child: Text(l10n.localFlightSyncRetry),
+                                  ),
+                                if (_isSignedInBucket &&
+                                    flight.cloudSyncState ==
+                                        LocalFlightCloudSyncState.localOnly &&
+                                    widget.gpxUploadWorker != null)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => widget.gpxUploadWorker!
+                                            .enqueueManual(
+                                              flight,
+                                              widget.accountBucket,
+                                            )
+                                            .then((_) => _load()),
+                                    child: Text(l10n.localFlightUploadToAccount),
+                                  ),
                                 IconButton(
                                   key: FlightVisTestKeys.localFlightDelete(
                                     flight.id,

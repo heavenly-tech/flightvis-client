@@ -14,6 +14,7 @@ import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_permissions.dart';
 import '../services/flight_start_mode.dart';
+import '../services/gpx_flight_upload_worker.dart';
 import '../services/local_flight_recorder.dart';
 import '../state/checkin_gate.dart';
 import '../storage/local_flight_store.dart';
@@ -51,6 +52,7 @@ class HomeHubScreen extends StatefulWidget {
     this.magicLinkNotice,
     this.magicLinkNoticeIsError = false,
     this.localFlightsRevision = 0,
+    this.gpxUploadWorker,
     this.tileProvider,
     this.enableMapPolling,
     this.initialPermissionHintGap,
@@ -96,6 +98,7 @@ class HomeHubScreen extends StatefulWidget {
   /// Incremented by the app shell when local flights change outside this screen
   /// (e.g. moving guest flights on sign-in) so the count badge refreshes.
   final int localFlightsRevision;
+  final GpxFlightUploadWorker? gpxUploadWorker;
 
   final TileProvider? tileProvider;
   final bool? enableMapPolling;
@@ -794,6 +797,7 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                   store: _localFlightStore,
                   accountBucket: _accountBucket,
                   tileProvider: widget.tileProvider,
+                  gpxUploadWorker: widget.gpxUploadWorker,
                 ),
               ),
             ).then((_) => _refreshLocalFlightCount()),

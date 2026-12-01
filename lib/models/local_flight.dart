@@ -1,21 +1,32 @@
 import '../map/own_trail_buffer.dart';
+import 'local_flight_cloud_sync.dart';
 
-/// On-device recorded flight ready for future upload (no upload network call
-/// is made in 1.4.0).
+/// On-device recorded flight persisted as GPX and optionally synced to the
+/// pilot library on flight.heavenly.cl.
 class LocalFlight {
   const LocalFlight({
     required this.id,
+    required this.flightUuid,
     required this.startedAtMs,
     required this.endedAtMs,
     this.tail,
     required this.fixes,
     this.uploaded = false,
+    this.cloudSyncState = LocalFlightCloudSyncState.localOnly,
+    this.remoteFlightId,
+    this.boundAccountBucket,
+    this.clubId,
+    this.serverFlightId,
   });
 
   static const int maxTailLength = 16;
   static const int maxFixesPerFlight = 20000;
 
   final String id;
+
+  /// Stable server idempotency key (`X-Flight-Uuid`), generated once at recording start.
+  final String flightUuid;
+
   final int startedAtMs;
   final int endedAtMs;
 
@@ -26,8 +37,22 @@ class LocalFlight {
   /// [maxFixesPerFlight].
   final List<LocalFix> fixes;
 
-  /// Reserved hook for a future upload PR (`club-less app F`).
+  /// True when [cloudSyncState] is [LocalFlightCloudSyncState.cloudSaved].
   final bool uploaded;
+
+  final LocalFlightCloudSyncState cloudSyncState;
+
+  /// Server flight id after successful `POST /api/me/flights/import`.
+  final String? remoteFlightId;
+
+  /// Account bucket the flight was recorded under; `null` when signed out.
+  final String? boundAccountBucket;
+
+  /// Optional club context for `X-Club-Id` on import.
+  final String? clubId;
+
+  /// Live-tracked flight id from `POST /api/flights` (skip GPX cloud import).
+  final String? serverFlightId;
 
   Duration get duration {
     final diff = endedAtMs - startedAtMs;
@@ -57,22 +82,85 @@ class LocalFlight {
     );
   }
 
+  LocalFlight copyWith({
+    String? id,
+    String? flightUuid,
+    int? startedAtMs,
+    int? endedAtMs,
+    String? tail,
+    List<LocalFix>? fixes,
+    bool? uploaded,
+    LocalFlightCloudSyncState? cloudSyncState,
+    String? remoteFlightId,
+    String? boundAccountBucket,
+    String? clubId,
+    bool clearRemoteFlightId = false,
+    bool clearBoundAccountBucket = false,
+    bool clearClubId = false,
+    String? serverFlightId,
+    bool clearServerFlightId = false,
+  }) =>
+      LocalFlight(
+        id: id ?? this.id,
+        flightUuid: flightUuid ?? this.flightUuid,
+        startedAtMs: startedAtMs ?? this.startedAtMs,
+        endedAtMs: endedAtMs ?? this.endedAtMs,
+        tail: tail ?? this.tail,
+        fixes: fixes ?? this.fixes,
+        uploaded: uploaded ?? this.uploaded,
+        cloudSyncState: cloudSyncState ?? this.cloudSyncState,
+        remoteFlightId:
+            clearRemoteFlightId ? null : (remoteFlightId ?? this.remoteFlightId),
+        boundAccountBucket: clearBoundAccountBucket
+            ? null
+            : (boundAccountBucket ?? this.boundAccountBucket),
+        clubId: clearClubId ? null : (clubId ?? this.clubId),
+        serverFlightId: clearServerFlightId
+            ? null
+            : (serverFlightId ?? this.serverFlightId),
+      );
+
+  bool get skipCloudImport =>
+      serverFlightId != null &&
+      serverFlightId!.isNotEmpty &&
+      cloudSyncState == LocalFlightCloudSyncState.cloudSaved;
+
   Map<String, dynamic> toJson() => {
         'id': id,
+        'flightUuid': flightUuid,
         'startedAtMs': startedAtMs,
         'endedAtMs': endedAtMs,
         if (tail != null) 'tail': tail,
         'uploaded': uploaded,
+        'cloudSyncState': cloudSyncStateToStorage(cloudSyncState),
+        if (remoteFlightId != null) 'remoteFlightId': remoteFlightId,
+        if (boundAccountBucket != null) 'boundAccountBucket': boundAccountBucket,
+        if (clubId != null) 'clubId': clubId,
+        if (serverFlightId != null) 'serverFlightId': serverFlightId,
         'fixes': [
-          for (final f in fixes) [f.timeMs, f.latitude, f.longitude, f.altitude],
+          for (final f in fixes)
+            [
+              f.timeMs,
+              f.latitude,
+              f.longitude,
+              f.altitude,
+              if (f.speed != null) f.speed,
+              if (f.bearing != null) f.bearing,
+            ],
         ],
       };
 
   static LocalFlight? fromJson(Map<String, dynamic> json) {
     final id = (json['id'] as String?)?.trim();
+    final flightUuid = (json['flightUuid'] as String?)?.trim();
     final startedAt = (json['startedAtMs'] as num?)?.toInt();
     final endedAt = (json['endedAtMs'] as num?)?.toInt();
-    if (id == null || id.isEmpty || startedAt == null || endedAt == null) {
+    if (id == null ||
+        id.isEmpty ||
+        flightUuid == null ||
+        flightUuid.isEmpty ||
+        startedAt == null ||
+        endedAt == null) {
       return null;
     }
     final rawFixes = json['fixes'] as List<dynamic>? ?? const [];
@@ -96,16 +184,23 @@ class LocalFlight {
         }
       }
     }
+    final sync =
+        cloudSyncStateFromStorage(json['cloudSyncState'] as String?);
+    final uploaded =
+        json['uploaded'] == true || sync == LocalFlightCloudSyncState.cloudSaved;
     return LocalFlight(
       id: id,
+      flightUuid: flightUuid,
       startedAtMs: startedAt,
       endedAtMs: endedAt,
       tail: sanitizeTail(json['tail'] as String?),
       fixes: capFixes(parsedFixes),
-      uploaded: json['uploaded'] == true,
+      uploaded: uploaded,
+      cloudSyncState: sync,
+      remoteFlightId: (json['remoteFlightId'] as String?)?.trim(),
+      boundAccountBucket: (json['boundAccountBucket'] as String?)?.trim(),
+      clubId: (json['clubId'] as String?)?.trim(),
+      serverFlightId: (json['serverFlightId'] as String?)?.trim(),
     );
   }
-
-  // TODO(club-less-app-f): Add upload serializer/hook once server non-club
-  // flight upload API is implemented.
 }

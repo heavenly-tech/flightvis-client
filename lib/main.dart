@@ -24,7 +24,9 @@ import 'services/flight_start_mode.dart';
 import 'services/local_flight_recorder.dart';
 import 'services/tracking_lifecycle.dart';
 import 'services/tracking_service.dart';
+import 'services/gpx_flight_upload_worker.dart';
 import 'storage/fix_upload_queue.dart';
+import 'storage/gpx_flight_upload_queue.dart';
 import 'storage/local_flight_migration.dart';
 import 'storage/local_flight_store.dart';
 import 'storage/preferences_store.dart';
@@ -56,6 +58,7 @@ class FlightVisApp extends StatefulWidget {
     this.localRecorder,
     this.localFlightStore,
     this.uploadQueue,
+    this.gpxUploadQueue,
     this.tileProvider,
     this.enableMapPolling,
     this.profileRetryDelay = const Duration(seconds: 5),
@@ -90,6 +93,9 @@ class FlightVisApp extends StatefulWidget {
   /// Optional injectable store-and-forward upload queue for tests.
   final FixUploadQueueStore? uploadQueue;
 
+  /// Optional injectable GPX flight upload queue for tests.
+  final GpxFlightUploadQueue? gpxUploadQueue;
+
   /// Optional injectable map tile provider for tests.
   final TileProvider? tileProvider;
 
@@ -113,6 +119,8 @@ class _FlightVisAppState extends State<FlightVisApp>
   final _navigatorKey = GlobalKey<NavigatorState>();
   late final LocalFlightRecorder _defaultLocalRecorder;
   late final LocalFlightStore _defaultLocalFlightStore;
+  late final GpxFlightUploadQueue _defaultGpxUploadQueue;
+  GpxFlightUploadWorker? _gpxUploadWorker;
 
   _Flow _flow = _Flow.loading;
   PilotProfile? _pilot;
@@ -156,6 +164,30 @@ class _FlightVisAppState extends State<FlightVisApp>
     _defaultTracking = TrackingService();
     _defaultLocalRecorder = PlatformLocalFlightRecorder();
     _defaultLocalFlightStore = FileLocalFlightStore();
+    _defaultGpxUploadQueue =
+        widget.gpxUploadQueue ?? FileGpxFlightUploadQueue();
+  _gpxUploadWorker = GpxFlightUploadWorker(
+      queue: _defaultGpxUploadQueue,
+      flightStore: _localFlightStore,
+      importFlight: ({
+        required String gpxBody,
+        required String flightUuid,
+        String? clubId,
+      }) =>
+          widget.repo.client.importMeFlight(
+            gpxBody: gpxBody,
+            flightUuid: flightUuid,
+            clubId: clubId,
+          ),
+      currentAccountBucket: () {
+        final bucket = _currentFlightBucket;
+        return bucket == LocalFlightStore.guestBucket ? null : bucket;
+      },
+      hasAuth: () => widget.repo.client.hasAnySession,
+      onFlightUpdated: (_, __) {
+        if (mounted) setState(() => _localFlightsRevision++);
+      },
+    );
     WidgetsBinding.instance.addObserver(this);
     final device = WidgetsBinding.instance.platformDispatcher.locale;
     _locale = widget.repo.localePrefs.resolveLocale(device);
@@ -186,9 +218,20 @@ class _FlightVisAppState extends State<FlightVisApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _profileRetryPending) {
-      unawaited(_retryProfileRefresh());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_gpxUploadWorker?.onAppResume());
+      if (_profileRetryPending) {
+        unawaited(_retryProfileRefresh());
+      }
     }
+  }
+
+  Future<void> _onLocalFlightSaved(
+    LocalFlight flight,
+    String storageBucket,
+  ) async {
+    setState(() => _localFlightsRevision++);
+    await _gpxUploadWorker?.enqueueAfterLocalSave(flight, storageBucket);
   }
 
   Future<void> _onDeepLink(ParsedDeepLink link) async {
@@ -995,6 +1038,7 @@ class _FlightVisAppState extends State<FlightVisApp>
     _sessionExpiredNotice = false;
     _clubUnavailableNotice = false;
     await _restore();
+    _gpxUploadWorker?.onSignedIn();
   }
 
   Future<BuildContext?> _waitForNavigatorContext() async {
@@ -1308,6 +1352,7 @@ class _FlightVisAppState extends State<FlightVisApp>
       _localTail = null;
       _flow = _Flow.hub;
     });
+    unawaited(_gpxUploadWorker?.drain());
   }
 
   Future<void> _logout() async {
@@ -1336,6 +1381,7 @@ class _FlightVisAppState extends State<FlightVisApp>
     _profileRetryTimer?.cancel();
     _profileRetryTimer = null;
     await _clearL93AuthState();
+    _gpxUploadWorker?.onSignedOut();
     await _restore();
   }
 
@@ -1408,6 +1454,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           magicLinkNotice: _magicLinkNotice,
           magicLinkNoticeIsError: _magicLinkNoticeIsError,
           localFlightsRevision: _localFlightsRevision,
+          gpxUploadWorker: _gpxUploadWorker,
           tileProvider: widget.tileProvider,
           enableMapPolling: widget.enableMapPolling,
         ),
@@ -1420,6 +1467,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           accountBucket: _currentFlightBucket,
           tracking: _tracking,
           uploadQueue: widget.uploadQueue,
+          localFlightStore: _localFlightStore,
           onStopped: _stopped,
           onSessionExpired: _openSignInFromActiveFlight,
           deviceLocationProvider: widget.deviceLocationProvider,
@@ -1434,6 +1482,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           localReason: _localReason,
           tail: _localTail,
           onStopped: _localStopped,
+          onFlightSaved: _onLocalFlightSaved,
           onSessionExpired: _openSignInFromActiveFlight,
           deviceLocationProvider: widget.deviceLocationProvider,
           tileProvider: widget.tileProvider,
