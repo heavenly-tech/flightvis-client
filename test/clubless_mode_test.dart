@@ -486,7 +486,8 @@ void main() {
       await tester.tap(find.byKey(FlightVisTestKeys.loginSignupSubmit));
       await tester.pumpAndSettle();
 
-      expect(signupBody, {'email': 'nuevo@example.cl'});
+      expect(signupBody!['email'], 'nuevo@example.cl');
+      expect(signupBody!['nonce'], isNotEmpty);
       expect(signupBody!.containsKey('clubSlug'), isFalse);
       expect(
         find.text(

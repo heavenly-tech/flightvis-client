@@ -259,11 +259,14 @@ class _FlightVisAppState extends State<FlightVisApp>
   }
 
   Future<void> _handleAccountMagicLink(AccountMagicLinkDeepLink link) async {
-    final pendingReq = await widget.repo.pendingMagicLinkRequest();
     final now = _nowMs();
+    final pendingReq = await widget.repo.pendingMagicLinkRequest();
     if (pendingReq == null || !pendingReq.isFresh(now)) {
       return;
     }
+    final completeReq = await widget.repo.pendingMagicLinkRequestForComplete(
+      emailHint: link.email,
+    );
 
     final isSignedIn =
         (_pilot != null && _pilot!.isApproved) ||
@@ -360,14 +363,14 @@ class _FlightVisAppState extends State<FlightVisApp>
       final prevClubSession = widget.repo.client.sessionId;
       final auth = await widget.repo.client.completeAccountMagicLink(
         link.token,
-        nonce: pendingReq.nonce,
+        nonce: completeReq?.nonce ?? pendingReq.nonce,
         purpose: link.purpose,
         installId: installId,
         label: 'Android',
         model: model,
       );
       if (auth.nonceMatched != true) {
-        await _abortAccountMagicLinkAuth();
+        await _abortAccountMagicLinkAuth(serverLogout: true);
         _setMagicLinkFailureNotice(generic: true);
         return;
       }
@@ -436,7 +439,8 @@ class _FlightVisAppState extends State<FlightVisApp>
         unawaited(_maybePromptLocalFlightsMigration());
       }
     } on FlightVisException catch (e) {
-      await _abortAccountMagicLinkAuth();
+      final wrongNonce = isAccountMagicLinkWrongNonceError(e);
+      await _abortAccountMagicLinkAuth(clearPending: !wrongNonce);
       if (isAccountMagicLinkConsumedError(e)) {
         _setMagicLinkFailureNotice(consumed: true);
       } else {
@@ -448,14 +452,24 @@ class _FlightVisAppState extends State<FlightVisApp>
     }
   }
 
-  Future<void> _abortAccountMagicLinkAuth() async {
+  Future<void> _abortAccountMagicLinkAuth({
+    bool clearPending = true,
+    bool serverLogout = false,
+  }) async {
+    if (serverLogout) {
+      try {
+        await widget.repo.client.logout();
+      } catch (_) {}
+    }
     widget.repo.client.setSessionId(null);
     widget.repo.client.setAccountSessionId(null);
     widget.repo.client.setDeviceToken(null);
     await widget.repo.secure.clearSessionId();
     await widget.repo.secure.clearAccountSessionId();
     await widget.repo.clearPersonalDeviceToken();
-    await widget.repo.clearPendingMagicLinkRequest();
+    if (clearPending) {
+      await widget.repo.clearPendingMagicLinkRequest();
+    }
   }
 
   Future<bool> _confirmMagicLinkIdentity(String email) async {

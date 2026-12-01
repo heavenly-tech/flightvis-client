@@ -984,15 +984,18 @@ class FlightVisClient {
   /// Omit [clubSlug] for a club-less ("Piloto público") account.
   Future<void> accountSignup({
     required String email,
+    required String nonce,
     String? password,
     String? clubSlug,
   }) async {
     final trimmedSlug = clubSlug?.trim();
+    final trimmedNonce = nonce.trim();
     final response = await _http.post(
       _uri(FlightVisApiPaths.accountSignup),
       headers: _headers(jsonBody: true, acceptJson: true),
       body: jsonEncode({
         'email': email.trim(),
+        'nonce': trimmedNonce,
         if (password != null && password.isNotEmpty) 'password': password,
         if (trimmedSlug != null && trimmedSlug.isNotEmpty)
           'clubSlug': trimmedSlug,
@@ -1001,9 +1004,6 @@ class FlightVisClient {
     if (response.statusCode != 200 && response.statusCode != 201) {
       _throwForError(response);
     }
-    final nonce =
-        _cookieFromResponse(response, '__Host-fv_account_signup_nonce');
-    if (nonce != null) _signupNonce = nonce;
   }
 
   /// Sends a global account magic link (`POST /api/account/magic-link`, `account_routes.rs:386`).

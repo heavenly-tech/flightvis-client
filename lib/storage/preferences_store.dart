@@ -126,8 +126,13 @@ class PreferencesStore {
 
   LocalePreferences get locale => LocalePreferences(_prefs);
 
+  /// Legacy M-30 marker key before secure-storage migration (L-112).
+  static const legacyPendingMagicLinkRequestKey = 'fv_pending_magic_link_request';
+
   static Future<PreferencesStore> open() async {
     final prefs = await SharedPreferences.getInstance();
+    // Older builds stored the pending magic-link marker in SharedPreferences.
+    await prefs.remove(legacyPendingMagicLinkRequestKey);
     return PreferencesStore(prefs);
   }
 

@@ -444,12 +444,10 @@ class _AccountSignupDialogState extends State<_AccountSignupDialog> {
       _error = null;
     });
     try {
-      widget.repo.refreshBaseUrl();
-      await widget.repo.client.accountSignup(
+      await widget.repo.requestAccountSignup(
         email: email,
         password: password.isEmpty ? null : password,
       );
-      await widget.repo.recordMagicLinkRequest(email: email);
       if (mounted) Navigator.pop(context, true);
     } on FlightVisException catch (e) {
       if (!mounted) return;

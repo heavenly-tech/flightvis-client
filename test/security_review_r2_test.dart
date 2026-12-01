@@ -1024,6 +1024,9 @@ void main() {
             return http.Response(jsonEncode({'ok': true}), 200);
           }
           if (request.url.path == FlightVisApiPaths.accountSignup) {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(body['nonce'], isNotEmpty);
+            expect(body['email'], 'signup@example.cl');
             return http.Response(jsonEncode({'ok': true}), 201);
           }
           return http.Response('{}', 404);
@@ -1602,11 +1605,307 @@ void main() {
         isTrue,
       );
       expect(
+        isAccountMagicLinkWrongNonceError(
+          FlightVisException(
+            'bad nonce',
+            statusCode: 400,
+            body: const {'error': 'invalid nonce'},
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isAccountMagicLinkConsumedError(
+          FlightVisException(
+            'bad nonce',
+            statusCode: 400,
+            body: const {'error': 'invalid nonce'},
+          ),
+        ),
+        isFalse,
+      );
+      expect(
         isAccountMagicLinkConsumedError(
           FlightVisException('nope', statusCode: 401),
         ),
         isFalse,
       );
+    });
+
+    testWidgets('wrong-nonce 400 keeps pending marker (L-110)', (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 16, 0, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore();
+      var logoutCalls = 0;
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            return http.Response(
+              jsonEncode({'error': 'invalid nonce'}),
+              400,
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountLogout) {
+            logoutCalls++;
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'test-install-id',
+        deviceModelProvider: () async => 'Pixel Test',
+        clock: () => clockNow,
+      );
+      await repo.recordMagicLinkRequest(
+        email: 'keep@example.cl',
+        nonce: 'wrong_nonce_0123456789abcdef',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
+
+      await tester.pumpWidget(
+        FlightVisApp(
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final f = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(token: 'tok_wrong_nonce'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await f;
+
+      expect(await repo.pendingMagicLinkRequest(), isNotNull);
+      expect(logoutCalls, 0);
+    });
+
+    testWidgets('M-40 signup posts nonce then completes like magic-link sign-in',
+        (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 16, 30, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore();
+      Map<String, dynamic>? signupBody;
+      Map<String, dynamic>? completeBody;
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.accountSignup) {
+            signupBody = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(jsonEncode({'ok': true}), 201);
+          }
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            completeBody = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'nonceMatched': true,
+                'account': {
+                  'id': 'acct-signup-flow',
+                  'email': 'm40@example.cl',
+                  'emailVerified': true,
+                },
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+              headers: {'set-cookie': 'fv_account_session=sess-m40; Path=/'},
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountMe) {
+            return http.Response(
+              jsonEncode({
+                'account': {
+                  'id': 'acct-signup-flow',
+                  'email': 'm40@example.cl',
+                },
+                'email_verified': true,
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'install-m40',
+        deviceModelProvider: () async => 'Pixel',
+        clock: () => clockNow,
+      );
+
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: LoginScreen(
+            repo: repo,
+            onLoggedIn: () {},
+            signupAvailabilityProbe: (_) async => true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(FlightVisTestKeys.loginRegister));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(FlightVisTestKeys.loginSignupEmail),
+        'm40@example.cl',
+      );
+      await tester.tap(find.byKey(FlightVisTestKeys.loginSignupSubmit));
+      await tester.pumpAndSettle();
+
+      final marker = await repo.pendingMagicLinkRequest();
+      expect(marker, isNotNull);
+      expect(signupBody!['nonce'], marker!.nonce);
+      expect(signupBody!['email'], 'm40@example.cl');
+
+      await tester.pumpWidget(
+        FlightVisApp(
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final handled = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(
+          token: 'tok_signup_m40',
+          purpose: 'account_signup',
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityContinue));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await handled;
+
+      expect(completeBody!['nonce'], marker.nonce);
+      expect(await repo.pendingMagicLinkRequest(), isNull);
+      expect(await secure.readAccountSessionId(), 'sess-m40');
+    });
+
+    testWidgets('nonceMatched false calls account logout before abort (L-111)',
+        (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 17, 0, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore();
+      var logoutCalls = 0;
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'nonceMatched': false,
+                'account': {
+                  'id': 'acct-bad-nonce',
+                  'email': 'bad@example.cl',
+                  'emailVerified': true,
+                },
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+              headers: {'set-cookie': 'fv_account_session=ghost; Path=/'},
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountLogout) {
+            logoutCalls++;
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'test-install-id',
+        deviceModelProvider: () async => 'Pixel Test',
+        clock: () => clockNow,
+      );
+      await repo.recordMagicLinkRequest(
+        email: 'bad@example.cl',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
+
+      await tester.pumpWidget(
+        FlightVisApp(
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final f = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(token: 'tok_bad_nonce_match'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await f;
+
+      expect(logoutCalls, 1);
+      expect(await secure.readAccountSessionId(), isNull);
     });
 
     testWidgets('hub renders consumed magic-link banner with request-new action',
