@@ -164,6 +164,29 @@ void main() {
     test('ignores unknown inbound types', () {
       expect(parseGlobeInboundMessage(jsonEncode({'type': 'unknown'})), isNull);
     });
+
+    test('parses pong', () {
+      final event = parseGlobeInboundMessage(
+        jsonEncode(<String, dynamic>{'type': 'pong', 'protocol': 1}),
+      );
+      expect(event, isA<GlobePongEvent>());
+    });
+  });
+
+  group('GlobeBridgeLivenessWatchdog', () {
+    test('fires after silence limit', () async {
+      var fired = false;
+      final watchdog = GlobeBridgeLivenessWatchdog(
+        silenceLimit: const Duration(milliseconds: 100),
+        probeInterval: const Duration(milliseconds: 30),
+        onSilenceExpired: () => fired = true,
+      );
+      watchdog.setProbe(() async => false);
+      watchdog.start();
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      watchdog.dispose();
+      expect(fired, isTrue);
+    });
   });
 
   group('L-94 isFixAtOrAfterFlightStart', () {

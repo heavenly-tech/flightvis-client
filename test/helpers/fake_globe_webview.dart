@@ -28,6 +28,9 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
   final void Function(Uri uri)? onLoadRequest;
   Color backgroundColor;
 
+  /// When `false`, [probeJavaScriptEngine] fails (simulates dead renderer).
+  bool javaScriptEngineAlive = true;
+
   final List<String> javaScriptCalls = <String>[];
   final List<Uri> loadedUris = <Uri>[];
   Uri? lastLoadedUri;
@@ -111,6 +114,12 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
     onRunJavaScript?.call(javaScript);
     javaScriptCalls.add(javaScript);
   }
+
+  @override
+  Future<bool> probeJavaScriptEngine({
+    Duration timeout = const Duration(seconds: 2),
+  }) async =>
+      javaScriptEngineAlive;
 
   @override
   Widget buildView({

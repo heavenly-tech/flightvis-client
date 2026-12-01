@@ -20,6 +20,7 @@ enum GlobeFallbackReason {
   bridgeError,
   invalidUrl,
   renderProcessGone,
+  bridgeLivenessTimeout,
 }
 
 /// Optional callback launching external `https://` credit links in the browser.
@@ -53,6 +54,12 @@ abstract class GlobeWebViewController {
   Future<void> loadRequest(Uri uri);
 
   Future<void> runJavaScript(String javaScript);
+
+  /// Returns whether the WebView JS engine executed (used for liveness on Android
+  /// when `onRenderProcessGone` is unavailable in `webview_flutter_android`).
+  Future<bool> probeJavaScriptEngine({
+    Duration timeout = const Duration(seconds: 2),
+  });
 
   Widget buildView({
     required Set<Factory<OneSequenceGestureRecognizer>> gestureRecognizers,
@@ -143,6 +150,21 @@ class WebViewFlutterGlobeController implements GlobeWebViewController {
   }
 
   @override
+  Future<bool> probeJavaScriptEngine({
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    if (_disposed) return false;
+    try {
+      final result = await _controller
+          .runJavaScriptReturningResult('!!(window.fvBridge);')
+          .timeout(timeout);
+      return result == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Widget buildView({
     required Set<Factory<OneSequenceGestureRecognizer>> gestureRecognizers,
   }) {
@@ -186,6 +208,15 @@ abstract final class GlobeViewTestHooks {
 
   @visibleForTesting
   static GlobeExternalUrlLauncher? externalUrlLauncherOverride;
+
+  @visibleForTesting
+  static Duration? livenessSilenceLimitOverride;
+
+  @visibleForTesting
+  static Duration? livenessProbeIntervalOverride;
+
+  @visibleForTesting
+  static GlobeBridgeLivenessWatchdog? lastLivenessWatchdog;
 }
 
 /// Embedded Cesium 3D globe view communicating with `/embed/3d?ui=mobile&v=1`
@@ -208,6 +239,8 @@ class GlobeView extends StatefulWidget {
     this.externalUrlLauncher,
     this.readyTimeout = globeBridgeReadyTimeout,
     this.throttleInterval = globeBridgeThrottleInterval,
+    this.livenessSilenceLimit,
+    this.livenessProbeInterval,
     this.clock,
   });
 
@@ -223,6 +256,8 @@ class GlobeView extends StatefulWidget {
   final GlobeExternalUrlLauncher? externalUrlLauncher;
   final Duration readyTimeout;
   final Duration throttleInterval;
+  final Duration? livenessSilenceLimit;
+  final Duration? livenessProbeInterval;
   final DateTime Function()? clock;
 
   @override
@@ -237,6 +272,7 @@ class _GlobeViewState extends State<GlobeView> {
   final GlobeFlightSyncTracker _syncTracker = GlobeFlightSyncTracker();
 
   Timer? _readyTimer;
+  GlobeBridgeLivenessWatchdog? _livenessWatchdog;
   bool _ready = false;
   late bool _followOn;
   bool _fellBack = false;
@@ -300,7 +336,11 @@ class _GlobeViewState extends State<GlobeView> {
     }
     if (oldWidget.paused != widget.paused) {
       _sendLifecyclePause(widget.paused);
-      if (!widget.paused) {
+      if (widget.paused) {
+        _livenessWatchdog?.stop();
+      } else {
+        _livenessWatchdog?.recordAlive();
+        _livenessWatchdog?.start();
         _syncTracker.reset();
         _scheduleFlightsSync();
       }
@@ -316,6 +356,8 @@ class _GlobeViewState extends State<GlobeView> {
     _disposed = true;
     _readyTimer?.cancel();
     _readyTimer = null;
+    _livenessWatchdog?.dispose();
+    _livenessWatchdog = null;
     _throttler.dispose();
     _controller.dispose();
     super.dispose();
@@ -416,10 +458,17 @@ class _GlobeViewState extends State<GlobeView> {
         }
         if (widget.paused) {
           _sendLifecyclePause(true);
+        } else {
+          _startLivenessWatchdog();
         }
         return;
 
+      case GlobePongEvent():
+        _recordBridgeAlive();
+        return;
+
       case GlobeFollowChangedEvent():
+        _recordBridgeAlive();
         if (_followOn != event.on && mounted) {
           setState(() => _followOn = event.on);
         } else {
@@ -438,6 +487,7 @@ class _GlobeViewState extends State<GlobeView> {
         return;
 
       case GlobePerfEvent():
+        _recordBridgeAlive();
         if (kDebugMode) {
           debugPrint('GlobeView perf quality=${event.quality}');
         }
@@ -445,11 +495,41 @@ class _GlobeViewState extends State<GlobeView> {
     }
   }
 
+  void _startLivenessWatchdog() {
+    _livenessWatchdog?.dispose();
+    _livenessWatchdog = GlobeBridgeLivenessWatchdog(
+      silenceLimit: widget.livenessSilenceLimit ??
+          GlobeViewTestHooks.livenessSilenceLimitOverride ??
+          globeBridgeLivenessSilenceTimeout,
+      probeInterval: widget.livenessProbeInterval ??
+          GlobeViewTestHooks.livenessProbeIntervalOverride ??
+          globeBridgeLivenessProbeInterval,
+      clock: widget.clock,
+      onSilenceExpired: () =>
+          _triggerFallback(GlobeFallbackReason.bridgeLivenessTimeout),
+    );
+    _livenessWatchdog!.setProbe(_runLivenessProbe);
+    _livenessWatchdog!.start();
+    GlobeViewTestHooks.lastLivenessWatchdog = _livenessWatchdog;
+  }
+
+  void _recordBridgeAlive() {
+    _livenessWatchdog?.recordAlive();
+  }
+
+  Future<bool> _runLivenessProbe() async {
+    if (_disposed || _fellBack || !_ready || widget.paused) return false;
+    _sendPayload('ping', GlobeBridgeEncoder.ping);
+    return _controller.probeJavaScriptEngine();
+  }
+
   void _triggerFallback(GlobeFallbackReason reason) {
     if (_fellBack || _disposed) return;
     _fellBack = true;
     _readyTimer?.cancel();
     _readyTimer = null;
+    _livenessWatchdog?.dispose();
+    _livenessWatchdog = null;
     if (mounted) {
       widget.onFallback(reason);
     }

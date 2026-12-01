@@ -11,6 +11,7 @@ import 'package:flight_vis/map/inflight_own_trail_buffer.dart';
 import 'package:flight_vis/map/own_trail_buffer.dart';
 import 'package:flight_vis/services/local_fix_source.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
+import 'package:flight_vis/widgets/globe_view.dart';
 import 'package:flight_vis/widgets/in_flight_map_view.dart';
 
 import 'helpers/fake_globe_webview.dart';
@@ -40,6 +41,9 @@ Widget _wrap(Widget child) => PilotAppShell(home: Scaffold(body: child));
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+    GlobeViewTestHooks.livenessSilenceLimitOverride = null;
+    GlobeViewTestHooks.livenessProbeIntervalOverride = null;
+    GlobeViewTestHooks.lastLivenessWatchdog = null;
   });
 
   testWidgets(
@@ -297,5 +301,105 @@ void main() {
     final pointsAfter = _ownPointsFromFullSnapshot(fake);
     expect(pointsAfter.first[0], firstFix.timeMs);
     expect(pointsAfter.length, trail.length);
+  });
+
+  testWidgets('liveness watchdog falls back when JS probes fail', (tester) async {
+    GlobeViewTestHooks.livenessSilenceLimitOverride =
+        const Duration(milliseconds: 120);
+    GlobeViewTestHooks.livenessProbeIntervalOverride =
+        const Duration(milliseconds: 40);
+    final prefs = await PreferencesStore.open();
+    final fixSource = InMemoryLocalFixSource();
+    final trail = InflightOwnTrailBuffer();
+    final fake = FakeGlobeWebViewController(
+      autoEmitReady: true,
+      readyDelay: const Duration(milliseconds: 20),
+    );
+    fake.javaScriptEngineAlive = false;
+
+    await tester.pumpWidget(
+      _wrap(
+        InFlightMapView(
+          client: FlightVisClient(baseUrl: 'https://flight.heavenly.cl'),
+          prefs: prefs,
+          mapFixSource: fixSource,
+          ownTail: 'CC-TST',
+          enablePolling: false,
+          isOnline: () async => true,
+          globeControllerFactory: () => fake,
+          tileProvider: FakeTileProvider(),
+          inflightOwnTrailBuffer: trail,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    fixSource.emit(
+      const LocalFix(
+        timeMs: 1_700_000_000_000,
+        latitude: -33.45,
+        longitude: -70.55,
+      ),
+    );
+
+    await tester.tap(find.byKey(FlightVisTestKeys.mapViewToggle3d));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    fake.emitReady();
+    await tester.pump();
+    await tester.runAsync(() async {
+      final watchdog = GlobeViewTestHooks.lastLivenessWatchdog;
+      expect(watchdog, isNotNull);
+      await watchdog!.runProbeCycleForTest();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await watchdog.runProbeCycleForTest();
+    });
+    await tester.pump();
+
+    expect(find.byKey(FlightVisTestKeys.mapGlobeView), findsNothing);
+    expect(trail.length, 1);
+    fixSource.emit(
+      const LocalFix(
+        timeMs: 1_700_000_010_000,
+        latitude: -33.48,
+        longitude: -70.58,
+      ),
+    );
+    await tester.pump();
+    expect(trail.length, 2);
+  });
+
+  testWidgets('liveness watchdog does not fire while backgrounded', (tester) async {
+    final prefs = await PreferencesStore.open();
+    final fixSource = InMemoryLocalFixSource();
+    final fake = FakeGlobeWebViewController(autoEmitReady: false);
+
+    await tester.pumpWidget(
+      _wrap(
+        InFlightMapView(
+          client: FlightVisClient(baseUrl: 'https://flight.heavenly.cl'),
+          prefs: prefs,
+          mapFixSource: fixSource,
+          ownTail: 'CC-TST',
+          enablePolling: false,
+          isOnline: () async => true,
+          globeControllerFactory: () => fake,
+          tileProvider: FakeTileProvider(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(FlightVisTestKeys.mapViewToggle3d));
+    await tester.pump();
+    fake.emitReady();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1100));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    fake.javaScriptEngineAlive = false;
+    await tester.pump(const Duration(seconds: 15));
+
+    expect(find.byKey(FlightVisTestKeys.mapGlobeView), findsOneWidget);
   });
 }
