@@ -17,6 +17,21 @@ typedef DistressPermanentFailureHandler = void Function(
   Object error,
 );
 
+typedef DistressServerResponseHandler = void Function(
+  DistressResponse response,
+  DistressQueuedRequest item,
+);
+
+typedef DistressCancelPermanentFailureHandler = void Function(
+  DistressQueuedRequest item,
+  Object error,
+);
+
+typedef DistressSessionAuthFailureHandler = void Function(
+  DistressQueuedRequest item,
+  FlightVisException error,
+);
+
 Duration distressBackoffForAttempt(int attempt, {Duration? retryAfter}) {
   final base = switch (attempt) {
     <= 1 => const Duration(seconds: 1),
@@ -50,9 +65,13 @@ class DistressWorker {
   bool _disposed = false;
   int _pending = 0;
 
-  void Function(DistressResponse response)? onServerResponse;
+  DistressServerResponseHandler? onServerResponse;
 
   DistressPermanentFailureHandler? onPermanentFailure;
+
+  DistressCancelPermanentFailureHandler? onCancelPermanentFailure;
+
+  DistressSessionAuthFailureHandler? onSessionAuthFailure;
 
   int get pendingCount => _pending;
 
@@ -133,7 +152,7 @@ class DistressWorker {
           );
           if (!await queue.containsId(head.id)) continue;
           await queue.remove(head.id);
-          onServerResponse?.call(response);
+          onServerResponse?.call(response, head);
         } on FlightVisException catch (e) {
           if (!await queue.containsId(head.id)) continue;
           if (head.action == DistressAction.cancel &&
@@ -144,20 +163,41 @@ class DistressWorker {
                 alertId: head.alertUuid,
                 status: 'cancelled',
               ),
+              head,
             );
             await refreshPending();
+            continue;
+          }
+          if (head.action == DistressAction.cancel &&
+              distressCancelPermanentFailure(e)) {
+            await _dropItem(
+              head,
+              error: e,
+              notifyPermanentFailure: false,
+            );
+            onCancelPermanentFailure?.call(head, e);
             continue;
           }
           if (head.action == DistressAction.update) {
             final capped = distressItemAllowsMaxAttemptDrop(head) &&
                 head.attempt >= distressMaxSendAttempts;
             if (distressExceptionIsPermanent(e) || capped) {
+              if (distressExceptionIsSessionAuth(e)) {
+                onSessionAuthFailure?.call(head, e);
+              }
               await _removeQuietly(head);
               continue;
             }
           } else if (head.action == DistressAction.cancel) {
-            // H-13: cancel retries without attempt cap (backoff only).
-          } else {
+            if (distressExceptionIsSessionAuth(e)) {
+              onSessionAuthFailure?.call(head, e);
+            }
+          } else if (head.action == DistressAction.raise) {
+            if (await queue.hasCancelForAlert(head.alertUuid) &&
+                !distressExceptionIsPermanent(e)) {
+              await _removeQuietly(head);
+              continue;
+            }
             final permanent = distressExceptionIsPermanent(e);
             final capped = distressItemAllowsMaxAttemptDrop(head) &&
                 head.attempt >= distressMaxSendAttempts;
@@ -180,7 +220,9 @@ class DistressWorker {
             );
           }
           final attempt = head.attempt + 1;
-          final delay = distressBackoffForAttempt(attempt, retryAfter: retryAfter);
+          final delay = head.action == DistressAction.cancel
+              ? distressBackoffForCancelAttempt(attempt, retryAfter: retryAfter)
+              : distressBackoffForAttempt(attempt, retryAfter: retryAfter);
           final nextMs = _clock().millisecondsSinceEpoch + delay.inMilliseconds;
           await queue.update(
             head.copyWith(attempt: attempt, nextAttemptMs: nextMs),
@@ -188,6 +230,11 @@ class DistressWorker {
           await _sleep(delay);
         } catch (e) {
           if (!await queue.containsId(head.id)) continue;
+          if (head.action == DistressAction.raise &&
+              await queue.hasCancelForAlert(head.alertUuid)) {
+            await _removeQuietly(head);
+            continue;
+          }
           if (head.action == DistressAction.update) {
             final capped = distressItemAllowsMaxAttemptDrop(head) &&
                 head.attempt >= distressMaxSendAttempts;
@@ -208,7 +255,9 @@ class DistressWorker {
             }
           }
           final attempt = head.attempt + 1;
-          final delay = distressBackoffForAttempt(attempt);
+          final delay = head.action == DistressAction.cancel
+              ? distressBackoffForCancelAttempt(attempt)
+              : distressBackoffForAttempt(attempt);
           final nextMs = _clock().millisecondsSinceEpoch + delay.inMilliseconds;
           await queue.update(
             head.copyWith(attempt: attempt, nextAttemptMs: nextMs),

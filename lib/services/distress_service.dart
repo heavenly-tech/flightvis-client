@@ -1,15 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../api/distress_types.dart';
 import '../api/flight_vis_client.dart';
 import '../app_config.dart';
 import 'app_repository.dart';
+import 'distress_app_state.dart';
 import 'distress_club_resolver.dart';
 import 'distress_controller.dart';
+import 'distress_failure_reason.dart';
+import 'distress_retry_policy.dart';
 import 'distress_upload_gate.dart';
 import 'distress_worker.dart';
 import '../storage/distress_queue_store.dart';
 
-/// App-scoped distress queue + worker (L-116).
+/// App-scoped distress queue + worker (L-116, H-14).
 class DistressService {
   DistressService({
     required this.repo,
@@ -21,6 +27,8 @@ class DistressService {
 
   DistressWorker? _worker;
   bool _started = false;
+  bool _handlersWired = false;
+  final Set<DistressController> _attachedControllers = {};
 
   @visibleForTesting
   DistressWorker get worker {
@@ -31,7 +39,18 @@ class DistressService {
       deviceTokenProvider: _deviceTokenForActiveMode,
       accountIdProvider: _currentAccountId,
     );
+    _wireWorkerHandlersOnce();
     return _worker!;
+  }
+
+  void _wireWorkerHandlersOnce() {
+    if (_handlersWired || _worker == null) return;
+    _handlersWired = true;
+    final w = _worker!;
+    w.onServerResponse = _handleServerResponse;
+    w.onPermanentFailure = _handlePermanentFailure;
+    w.onCancelPermanentFailure = _handleCancelPermanentFailure;
+    w.onSessionAuthFailure = _handleSessionAuthFailure;
   }
 
   Future<String?> _deviceTokenForActiveMode() async {
@@ -59,6 +78,11 @@ class DistressService {
         if (fresh != null) {
           account = fresh;
           await repo.prefs.setCachedAccountProfile(fresh);
+          await repo.prefs.setDistressSessionWarning(
+            accountId: fresh.id,
+            value: false,
+          );
+          worker.kick();
         }
       } catch (_) {}
     }
@@ -72,7 +96,7 @@ class DistressService {
   DistressController createController({String? flightClubId}) {
     ensureStarted();
     Future<String?> clubResolver() => resolveClubId(flightClubId: flightClubId);
-    return DistressController(
+    final controller = DistressController(
       client: repo.client,
       prefs: repo.prefs,
       queue: queue,
@@ -80,23 +104,176 @@ class DistressService {
       accountId: _currentAccountId(),
       clubIdResolver: clubResolver,
       ownsWorker: false,
+      distressService: this,
+    );
+    attachController(controller);
+    return controller;
+  }
+
+  void attachController(DistressController controller) {
+    _attachedControllers.add(controller);
+    unawaited(controller.applyAppState(
+      loadDistressAppState(
+        prefs: repo.prefs,
+        queue: queue,
+        accountId: controller.accountId,
+      ),
+    ));
+  }
+
+  void detachController(DistressController controller) {
+    _attachedControllers.remove(controller);
+  }
+
+  void _notifyControllers() {
+    for (final c in _attachedControllers.toList()) {
+      unawaited(c.reloadAppState());
+    }
+  }
+
+  void _handleServerResponse(
+    DistressResponse response,
+    DistressQueuedRequest item,
+  ) {
+    final accountId = item.accountId ?? _currentAccountId();
+    if (response.isTerminal) {
+      unawaited(_clearDistressPersisted(accountId: accountId));
+    } else if (item.action == DistressAction.raise) {
+      if (accountId != null && accountId.isNotEmpty) {
+        unawaited(repo.prefs.setDistressAlertAcknowledged(
+          accountId: accountId,
+          alertUuid: item.alertUuid,
+        ));
+        unawaited(repo.prefs.setDistressCancelling(
+          accountId: accountId,
+          alertUuid: item.alertUuid,
+          value: false,
+        ));
+      }
+    }
+    _notifyControllers();
+  }
+
+  Future<void> _handlePermanentFailure(
+    DistressQueuedRequest item,
+    Object error,
+  ) async {
+    if (!distressPermanentFailureShowsBanner(item)) return;
+    final accountId = item.accountId ?? _currentAccountId();
+    final code = DistressFailureReason.fromPermanentError(error);
+    await _clearDistressPersisted(accountId: accountId);
+    if (accountId != null && accountId.isNotEmpty) {
+      await repo.prefs.setDistressSavedFailure(accountId: accountId, code: code);
+    }
+    _notifyControllers();
+  }
+
+  Future<void> _handleCancelPermanentFailure(
+    DistressQueuedRequest item,
+    Object error,
+  ) async {
+    final accountId = item.accountId ?? _currentAccountId();
+    await repo.prefs.setDistressCancelling(
+      accountId: accountId ?? '',
+      alertUuid: item.alertUuid,
+      value: false,
+    );
+    if (accountId != null && accountId.isNotEmpty) {
+      await repo.prefs.setDistressSavedFailure(
+        accountId: accountId,
+        code: DistressFailureReason.cancelFailed,
+      );
+    }
+    _notifyControllers();
+  }
+
+  Future<void> _handleSessionAuthFailure(
+    DistressQueuedRequest item,
+    FlightVisException error,
+  ) async {
+    if (!distressExceptionIsSessionAuth(error)) return;
+    final accountId = item.accountId ?? _currentAccountId();
+    if (accountId != null && accountId.isNotEmpty) {
+      await repo.prefs.setDistressSessionWarning(
+        accountId: accountId,
+        value: true,
+      );
+    }
+    _notifyControllers();
+  }
+
+  Future<void> _clearDistressPersisted({String? accountId}) async {
+    await repo.prefs.setDistressActiveAlertUuid(null);
+    await repo.prefs.clearDistressLastFix();
+    await repo.prefs.clearDistressSavedFailure();
+    await repo.prefs.setDistressAlertAcknowledged(
+      accountId: null,
+      alertUuid: null,
+    );
+    await repo.prefs.setDistressCancelling(
+      accountId: accountId ?? '',
+      alertUuid: '',
+      value: false,
+    );
+    await repo.prefs.setDistressSessionWarning(
+      accountId: accountId ?? '',
+      value: false,
     );
   }
 
+  /// Session expiry: keep queue and active alert for the same account (M-45).
+  Future<void> onSessionExpired() async {
+    ensureStarted();
+    worker.kick();
+  }
+
+  Future<bool> needsLogoutWarning() async {
+    final uuid = repo.prefs.distressActiveAlertUuid();
+    if (uuid == null || uuid.isEmpty) return false;
+    if (await queue.hasAnyForAlert(uuid)) return true;
+    return repo.prefs.distressAlertAcknowledgedFor(_currentAccountId(), uuid);
+  }
+
+  /// Explicit wipe (account switch after confirmation, full reset).
   Future<void> clearOnAuthReset() async {
     await repo.prefs.setDistressActiveAlertUuid(null);
     await repo.prefs.clearDistressLastFix();
+    await repo.prefs.clearDistressSavedFailure();
+    await repo.prefs.setDistressAlertAcknowledged(
+      accountId: null,
+      alertUuid: null,
+    );
+    await repo.prefs.setDistressSessionWarning(
+      accountId: _currentAccountId() ?? '',
+      value: false,
+    );
+    await repo.prefs.setDistressCancelling(
+      accountId: _currentAccountId() ?? '',
+      alertUuid: '',
+      value: false,
+    );
     _started = false;
     DistressUploadGate.clear();
+    _notifyControllers();
   }
 
-  /// Purges the on-disk distress queue after auth reset (M-42).
   Future<void> purgeDistressQueueOnAuthReset() async {
     try {
       await queue.purgeAll();
       if (_worker != null) {
         await worker.refreshPending();
       }
+    } catch (_) {}
+  }
+
+  Future<void> purgeDistressQueueExceptAccount(String accountId) async {
+    try {
+      await queue.purgeExceptAccount(accountId);
+      if (_worker != null) {
+        await worker.refreshPending();
+      }
+      ensureStarted();
+      worker.kick();
     } catch (_) {}
   }
 }

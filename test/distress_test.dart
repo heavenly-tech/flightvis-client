@@ -41,7 +41,7 @@ DistressController _buildController({
 }) {
   final worker = DistressWorker(
     queue: queue,
-    sleep: sleep,
+    sleep: sleep ?? ((_) async {}),
     clock: clock,
     postDistress: (body, {deviceToken}) async {
       final response = await client.postMeDistress(body, deviceToken: deviceToken);
@@ -673,6 +673,7 @@ void main() {
       queue: queue,
       seen: [],
     );
+    await controller.flushBootstrap();
     controller.showFailureForTest(DistressFailureReason.raiseRejected);
 
     await tester.pumpWidget(
@@ -1250,6 +1251,73 @@ void main() {
     controller.dispose();
   });
 
+  test('L-125 drops transient raise when cancel already queued', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    var calls = 0;
+    final posted = <String>[];
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'j' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        final action =
+            (jsonDecode(request.body) as Map<String, dynamic>)['action'];
+        posted.add(action);
+        if (action == 'raise' && calls <= 2) {
+          return http.Response('offline', 503);
+        }
+        if (action == 'raise') {
+          return http.Response(
+            jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+            201,
+          );
+        }
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    var ms = 2_000_000;
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+      sleep: (_) async {},
+      clock: () {
+        ms += 8_000;
+        return DateTime.fromMillisecondsSinceEpoch(ms);
+      },
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => 'j' * 32);
+    for (var i = 0; i < 200; i++) {
+      if (await queue.raiseWasAttemptedFor(controller.alertUuid!)) break;
+      controller.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await controller.cancelAlert(deviceTokenProvider: () async => 'j' * 32);
+    await _drainWorker(controller);
+    final cancelIdx = posted.indexOf('cancel');
+    expect(cancelIdx, greaterThanOrEqualTo(0));
+    expect(
+      posted.sublist(cancelIdx + 1).where((a) => a == 'raise'),
+      isEmpty,
+    );
+    expect(posted, contains('cancel'));
+    controller.dispose();
+  });
+
   test('resumed alert cancel uses persisted last fix (L-123)', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
@@ -1257,6 +1325,10 @@ void main() {
     const uuid = '650e8400-e29b-41d4-a716-446655440099';
     const fixT = 1_600_000_000_000;
     await prefs.setDistressActiveAlertUuid(uuid);
+    await prefs.setDistressAlertAcknowledged(
+      accountId: 'acct-test',
+      alertUuid: uuid,
+    );
     await prefs.setDistressLastFix(
       accountId: 'acct-test',
       fixJson: {'t': fixT, 'lat': -33.0, 'lon': -70.0, 'altM': 900},

@@ -27,6 +27,27 @@ bool distressPermanentFailureShowsBanner(DistressQueuedRequest item) {
   return item.action == DistressAction.raise && item.raiseMustAck;
 }
 
+bool distressCancelPermanentFailure(FlightVisException e) =>
+    e.statusCode == 400 || e.statusCode == 409;
+
+bool distressExceptionIsSessionAuth(FlightVisException e) =>
+    e.statusCode == 401 || e.statusCode == 403;
+
+Duration distressBackoffForCancelAttempt(int attempt, {Duration? retryAfter}) {
+  final base = switch (attempt) {
+    <= 1 => const Duration(seconds: 2),
+    2 => const Duration(seconds: 4),
+    3 => const Duration(seconds: 8),
+    4 => const Duration(seconds: 16),
+    5 => const Duration(seconds: 32),
+    _ => const Duration(seconds: 60),
+  };
+  if (retryAfter == null) return base;
+  const max = Duration(seconds: 60);
+  if (retryAfter.inMilliseconds > max.inMilliseconds) return max;
+  return retryAfter.inMilliseconds > base.inMilliseconds ? retryAfter : base;
+}
+
 int distressActionSendPriority(DistressAction action) => switch (action) {
       DistressAction.cancel => 0,
       DistressAction.update => 1,

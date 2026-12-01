@@ -463,6 +463,8 @@
   "distressFailureRaiseNotFound": "No encontramos esta alerta en el servidor.",
   "distressFailureRaiseConflict": "Esta alerta ya fue registrada con otro estado.",
   "distressFailureCancelNoFix": "No podemos cancelar sin una posición GPS. Espera un fix.",
+  "distressFailureCancelFailed": "No se pudo cancelar; llama al club.",
+  "distressFailureSessionPausedUpdates": "Tu sesión caducó: la alerta sigue activa en tu club, pero no se está actualizando. Inicia sesión.",
   "distressFailureDismiss": "Entendido",
   "distressCancelAlertAction": "Cancelar alerta",
   "distressCancelDialogTitle": "¿Cancelar alerta?",

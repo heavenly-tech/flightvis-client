@@ -29,13 +29,19 @@ class DistressFailureBanner extends StatelessWidget {
       DistressFailureReason.raiseNotFound => l10n.distressFailureRaiseNotFound,
       DistressFailureReason.raiseConflict => l10n.distressFailureRaiseConflict,
       DistressFailureReason.cancelNoFix => l10n.distressFailureCancelNoFix,
+      DistressFailureReason.cancelFailed => l10n.distressFailureCancelFailed,
+      DistressFailureReason.sessionPausedUpdates =>
+        l10n.distressFailureSessionPausedUpdates,
       _ => l10n.distressFailureRaiseRejected,
     };
   }
 
   @override
   Widget build(BuildContext context) {
-    final code = controller.failureReasonCode;
+    final code = controller.failureReasonCode ??
+        (controller.showSessionWarning
+            ? DistressFailureReason.sessionPausedUpdates
+            : null);
     if (code == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final l10n = context.pilotL10n;

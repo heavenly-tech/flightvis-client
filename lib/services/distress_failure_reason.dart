@@ -12,6 +12,8 @@ abstract final class DistressFailureReason {
   static const raiseNotFound = 'raise_not_found';
   static const raiseConflict = 'raise_conflict';
   static const cancelNoFix = 'cancel_no_fix';
+  static const cancelFailed = 'cancel_failed';
+  static const sessionPausedUpdates = 'session_paused_updates';
 
   static String fromPermanentError(Object error) {
     if (error is FlightVisException) {

@@ -627,6 +627,11 @@ class _TrackingScreenState extends State<TrackingScreen>
                   controller: distress,
                   onDismiss: distress.dismissFailureBanner,
                 ),
+              if (distress.showSessionWarning)
+                DistressFailureBanner(
+                  controller: distress,
+                  onDismiss: distress.dismissSessionWarning,
+                ),
               if (distress.isActive)
                 DistressActiveBanner(
                   controller: distress,

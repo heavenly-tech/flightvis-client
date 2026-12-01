@@ -619,9 +619,13 @@ class _FlightVisAppState extends State<FlightVisApp>
 
   /// L-93: purge native durable queue, active flight tag, and prior-account
   /// Dart upload queues on logout, session expiry, or account switch.
-  Future<void> _clearL93AuthState() async {
-    await widget.repo.distress.clearOnAuthReset();
-    unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
+  Future<void> _clearL93AuthState({bool wipeDistress = false}) async {
+    if (wipeDistress) {
+      await widget.repo.distress.clearOnAuthReset();
+      unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
+    } else {
+      await widget.repo.distress.onSessionExpired();
+    }
     await _tracking.nativeFixQueue.clearAll();
     if (widget.uploadQueue != null) {
       await clearFixUploadQueueCoordinated(
@@ -679,7 +683,7 @@ class _FlightVisAppState extends State<FlightVisApp>
     _profileRetryPending = false;
     _clubUnavailableNotice = false;
     _sessionExpiredNotice = true;
-    await _clearL93AuthState();
+    await _clearL93AuthState(wipeDistress: false);
   }
 
   void _scheduleProfileRetry() {
@@ -1434,6 +1438,30 @@ class _FlightVisAppState extends State<FlightVisApp>
   }
 
   Future<void> _logout() async {
+    if (await widget.repo.distress.needsLogoutWarning()) {
+      if (!mounted) return;
+      final proceed = await showDialog<bool>(
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            title: const Text('Alerta SOS activa'),
+            content: const Text(
+              'Tienes una alerta de emergencia activa o en cola. '
+              '¿Quieres cancelarla antes de cerrar sesión?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, false),
+                child: const Text('Quedarme'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: const Text('Cerrar sesión igual'),
+              ),
+            ],
+          ),
+        );
+      if (proceed != true) return;
+    }
     try {
       await widget.repo.client.logout();
     } catch (_) {}
@@ -1460,7 +1488,7 @@ class _FlightVisAppState extends State<FlightVisApp>
     _profileRetryPending = false;
     _profileRetryTimer?.cancel();
     _profileRetryTimer = null;
-    await _clearL93AuthState();
+    await _clearL93AuthState(wipeDistress: false);
     await _restore();
   }
 

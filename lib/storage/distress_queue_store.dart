@@ -117,6 +117,9 @@ abstract class DistressQueueStore {
   Future<void> purgeExceptAccount(String accountId);
   Future<bool> hasUnackedRaiseFor(String alertUuid);
   Future<bool> raiseWasAttemptedFor(String alertUuid);
+  Future<bool> hasAnyForAlert(String alertUuid);
+  Future<bool> hasCancelForAlert(String alertUuid);
+  Future<bool> cancelUnattemptedRaiseBeforeAck(String alertUuid);
   Future<void> markRaiseDispatchStarted(int id);
   Future<void> removeAllForAlert(String alertUuid);
 }
@@ -363,6 +366,46 @@ class FileDistressQueueStore implements DistressQueueStore {
               e.action == DistressAction.raise &&
               e.raiseMustAck,
         );
+      });
+
+  @override
+  @override
+  Future<bool> hasAnyForAlert(String alertUuid) => _serialized(() async {
+        await _ensureLoaded();
+        return _items.any((e) => e.alertUuid == alertUuid);
+      });
+
+  @override
+  Future<bool> hasCancelForAlert(String alertUuid) => _serialized(() async {
+        await _ensureLoaded();
+        return _items.any(
+          (e) =>
+              e.alertUuid == alertUuid && e.action == DistressAction.cancel,
+        );
+      });
+
+  @override
+  Future<bool> cancelUnattemptedRaiseBeforeAck(String alertUuid) =>
+      _serialized(() async {
+        await _ensureLoaded();
+        final hasRaise = _items.any(
+          (e) =>
+              e.alertUuid == alertUuid &&
+              e.action == DistressAction.raise &&
+              e.raiseMustAck,
+        );
+        if (!hasRaise) return false;
+        if (_items.any(
+          (e) =>
+              e.alertUuid == alertUuid &&
+              e.action == DistressAction.raise &&
+              (e.raiseDispatchStarted || e.attempt > 0),
+        )) {
+          return false;
+        }
+        _items.removeWhere((e) => e.alertUuid == alertUuid);
+        await _persist();
+        return true;
       });
 
   @override

@@ -121,6 +121,10 @@ class PreferencesStore {
   static const distressDisclaimerAckKey = 'fv_distress_disclaimer_ack';
   static const distressActiveAlertUuidKey = 'fv_distress_active_alert_uuid';
   static const distressLastFixKey = 'fv_distress_last_fix';
+  static const distressSavedFailureKey = 'fv_distress_saved_failure';
+  static const distressAlertAckKey = 'fv_distress_alert_ack';
+  static const distressCancellingKey = 'fv_distress_cancelling';
+  static const distressSessionWarningKey = 'fv_distress_session_warning';
 
   /// Expiry window for a locally recorded magic-link / signup request marker
   /// (M-30: auto-complete allowed only while fresh). Matches server token TTL.
@@ -560,5 +564,128 @@ class PreferencesStore {
 
   Future<void> clearDistressLastFix() async {
     await _prefs.remove(distressLastFixKey);
+  }
+
+  Future<void> setDistressSavedFailure({
+    required String accountId,
+    required String code,
+  }) async {
+    await _prefs.setString(
+      distressSavedFailureKey,
+      jsonEncode({'accountId': accountId.trim(), 'code': code}),
+    );
+  }
+
+  String? distressSavedFailureForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return null;
+    return _readScopedString(distressSavedFailureKey, acct, field: 'code');
+  }
+
+  Future<void> clearDistressSavedFailure() async {
+    await _prefs.remove(distressSavedFailureKey);
+  }
+
+  Future<void> setDistressAlertAcknowledged({
+    required String? accountId,
+    required String? alertUuid,
+  }) async {
+    final acct = accountId?.trim();
+    final uuid = alertUuid?.trim();
+    if (acct == null || acct.isEmpty || uuid == null || uuid.isEmpty) {
+      await _prefs.remove(distressAlertAckKey);
+      return;
+    }
+    await _prefs.setString(
+      distressAlertAckKey,
+      jsonEncode({'accountId': acct, 'alertUuid': uuid}),
+    );
+  }
+
+  bool distressAlertAcknowledgedFor(String? accountId, String alertUuid) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return false;
+    final stored = _readScopedString(distressAlertAckKey, acct, field: 'alertUuid');
+    return stored == alertUuid;
+  }
+
+  Future<void> setDistressCancelling({
+    required String accountId,
+    required String alertUuid,
+    required bool value,
+  }) async {
+    final acct = accountId.trim();
+    if (!value) {
+      final raw = _prefs.getString(distressCancellingKey);
+      if (raw != null) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map &&
+              decoded['accountId']?.toString() == acct) {
+            await _prefs.remove(distressCancellingKey);
+          }
+        } catch (_) {}
+      }
+      return;
+    }
+    await _prefs.setString(
+      distressCancellingKey,
+      jsonEncode({'accountId': acct, 'alertUuid': alertUuid}),
+    );
+  }
+
+  bool distressCancellingForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return false;
+    return _readScopedString(distressCancellingKey, acct, field: 'alertUuid') !=
+        null;
+  }
+
+  Future<void> setDistressSessionWarning({
+    required String accountId,
+    required bool value,
+  }) async {
+    final acct = accountId.trim();
+    if (!value) {
+      await _prefs.remove(distressSessionWarningKey);
+      return;
+    }
+    await _prefs.setString(
+      distressSessionWarningKey,
+      jsonEncode({'accountId': acct, 'active': true}),
+    );
+  }
+
+  bool distressSessionWarningForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return false;
+    final raw = _prefs.getString(distressSessionWarningKey);
+    if (raw == null) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return false;
+      return decoded['accountId']?.toString() == acct && decoded['active'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String? _readScopedString(
+    String key,
+    String accountId, {
+    required String field,
+  }) {
+    final raw = _prefs.getString(key)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['accountId']?.toString() != accountId) return null;
+      final value = decoded[field]?.toString().trim();
+      if (value == null || value.isEmpty) return null;
+      return value;
+    } catch (_) {
+      return null;
+    }
   }
 }

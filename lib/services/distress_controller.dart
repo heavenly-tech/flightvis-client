@@ -13,6 +13,8 @@ import 'distress_failure_reason.dart';
 import 'distress_fix_buffer.dart';
 import 'distress_id.dart';
 import 'distress_payload.dart';
+import 'distress_app_state.dart';
+import 'distress_service.dart';
 import 'distress_worker.dart';
 import 'distress_upload_gate.dart';
 
@@ -47,15 +49,22 @@ class DistressController extends ChangeNotifier {
     this.clubIdResolver,
     this.accountId,
     this.ownsWorker = true,
+    this.distressService,
     DistressFixBuffer? fixBuffer,
     EmergencyNumbersConfig emergencyNumbers = EmergencyNumbersConfig.chileDefault,
   })  : _fixBuffer = fixBuffer ?? DistressFixBuffer(),
         _emergencyNumbers = emergencyNumbers {
-    worker.onServerResponse = _onServerResponse;
-    worker.onPermanentFailure = _onPermanentFailure;
-    unawaited(_resumeFromPrefs());
+    if (ownsWorker) {
+      worker.onServerResponse = _onServerResponse;
+      worker.onPermanentFailure = _onPermanentFailure;
+      worker.onCancelPermanentFailure = _onCancelPermanentFailure;
+      worker.onSessionAuthFailure = _onSessionAuthFailure;
+    }
+    unawaited(_bootstrapFromAppState());
     unawaited(refreshClubBinding());
   }
+
+  final DistressService? distressService;
 
   final FlightVisClient client;
   final PreferencesStore prefs;
@@ -79,13 +88,17 @@ class DistressController extends ChangeNotifier {
   String? _resolvedBy;
   String? _resolvedClubId;
   String? _failureReasonCode;
+  bool _sessionWarning = false;
+  bool _cancelling = false;
   DistressSendStatus _sendStatus = DistressSendStatus.idle;
 
-  bool get isActive => _active;
+  bool get isActive => _active && !_cancelling;
+  bool get isCancelling => _cancelling;
   String? get alertUuid => _alertUuid;
   String? get resolvedBy => _resolvedBy;
   String? get failureReasonCode => _failureReasonCode;
   bool get showFailureBanner => _failureReasonCode != null;
+  bool get showSessionWarning => _sessionWarning;
   DistressSendStatus get sendStatus => _sendStatus;
   EmergencyNumbersConfig get emergencyNumbers => _emergencyNumbers;
   DistressFixBuffer get fixBufferForTest => _fixBuffer;
@@ -113,8 +126,76 @@ class DistressController extends ChangeNotifier {
   void dismissFailureBanner() {
     _failureReasonCode = null;
     _sendStatus = DistressSendStatus.idle;
+    unawaited(prefs.clearDistressSavedFailure());
     _safeNotify();
   }
+
+  void dismissSessionWarning() {
+    _sessionWarning = false;
+    unawaited(
+      prefs.setDistressSessionWarning(
+        accountId: accountId ?? '',
+        value: false,
+      ),
+    );
+    _safeNotify();
+  }
+
+  Future<void> _bootstrapFromAppState() async {
+    await applyAppState(
+      loadDistressAppState(
+        prefs: prefs,
+        queue: queue,
+        accountId: accountId,
+      ),
+    );
+  }
+
+  Future<void> applyAppState(Future<DistressAppState> stateFuture) async {
+    final state = await stateFuture;
+    if (_disposed) return;
+    _failureReasonCode = state.savedFailureCode;
+    _sessionWarning = state.sessionWarning;
+    _cancelling = state.cancelling;
+    if (state.cancelling && state.alertUuid != null) {
+      _alertUuid = state.alertUuid;
+      _active = false;
+      _sendStatus = DistressSendStatus.queued;
+    } else if (state.isActive && state.alertUuid != null) {
+      _alertUuid = state.alertUuid;
+      _active = true;
+      _sendStatus = DistressSendStatus.sent;
+      final persistedFix = DistressFixPayload.fromJsonMap(
+        prefs.distressLastFixForAccount(accountId),
+      );
+      if (persistedFix != null) {
+        _fixBuffer.seedLastKnownFix(
+          LocalFix(
+            timeMs: persistedFix.t,
+            latitude: persistedFix.lat,
+            longitude: persistedFix.lon,
+            altitude: persistedFix.altM,
+            speed: persistedFix.speedKt,
+            bearing: persistedFix.courseDeg,
+          ),
+        );
+      }
+      _startUpdateTimer();
+      worker.kick();
+    } else if (!state.showFailureBanner) {
+      _active = false;
+      _alertUuid = null;
+      _sendStatus = DistressSendStatus.idle;
+    }
+    _safeNotify();
+  }
+
+  Future<void> reloadAppState() async {
+    await _bootstrapFromAppState();
+  }
+
+  @visibleForTesting
+  Future<void> flushBootstrap() async => _bootstrapFromAppState();
 
   @visibleForTesting
   void showFailureForTest(String code) => _showFailure(code);
@@ -194,32 +275,6 @@ class DistressController extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> _resumeFromPrefs() async {
-    final saved = prefs.distressActiveAlertUuid();
-    if (saved == null || saved.isEmpty) return;
-    _alertUuid = saved;
-    _active = true;
-    _sendStatus = DistressSendStatus.queued;
-    final persistedFix = DistressFixPayload.fromJsonMap(
-      prefs.distressLastFixForAccount(accountId),
-    );
-    if (persistedFix != null) {
-      _fixBuffer.seedLastKnownFix(
-        LocalFix(
-          timeMs: persistedFix.t,
-          latitude: persistedFix.lat,
-          longitude: persistedFix.lon,
-          altitude: persistedFix.altM,
-          speed: persistedFix.speedKt,
-          bearing: persistedFix.courseDeg,
-        ),
-      );
-    }
-    _startUpdateTimer();
-    worker.kick();
-    _safeNotify();
-  }
-
   DistressRequestBody _buildBody({
     required DistressAction action,
     required String alertUuid,
@@ -245,6 +300,7 @@ class DistressController extends ChangeNotifier {
     required Future<String?> Function() deviceTokenProvider,
   }) async {
     _failureReasonCode = null;
+    unawaited(prefs.clearDistressSavedFailure());
     if (!_context.signedIn || !client.hasAnySession) {
       _showFailure(DistressFailureReason.sessionExpired);
       return false;
@@ -330,20 +386,20 @@ class DistressController extends ChangeNotifier {
   Future<void> cancelAlert({
     required Future<String?> Function() deviceTokenProvider,
   }) async {
-    final uuid = _alertUuid;
+    final uuid = _alertUuid ?? prefs.distressActiveAlertUuid();
     if (uuid == null) return;
-    final outstanding = await queue.hasUnackedRaiseFor(uuid);
-  if (outstanding && !await queue.raiseWasAttemptedFor(uuid)) {
-      await queue.removeAllForAlert(uuid);
+    if (await queue.cancelUnattemptedRaiseBeforeAck(uuid)) {
       _stopActiveAlert(clearPersisted: true);
       _safeNotify();
       return;
     }
+    final outstanding = await queue.hasUnackedRaiseFor(uuid);
     if (outstanding) {
       _active = false;
       _updateTimer?.cancel();
       _updateTimer = null;
-    } else if (!_active) {
+    } else if (!_active &&
+        !prefs.distressCancellingForAccount(accountId)) {
       return;
     }
     final fixPayload = _fixForDistressAction();
@@ -364,19 +420,36 @@ class DistressController extends ChangeNotifier {
       accountId: accountId,
     );
     await queue.enqueue(item);
+    final acct = accountId?.trim();
+    if (acct != null && acct.isNotEmpty) {
+      await prefs.setDistressCancelling(
+        accountId: acct,
+        alertUuid: uuid,
+        value: true,
+      );
+      _cancelling = true;
+      _active = false;
+      _updateTimer?.cancel();
+      _updateTimer = null;
+    }
     worker.deviceTokenProvider = deviceTokenProvider;
     worker.kick();
     _safeNotify();
   }
 
-  void _onServerResponse(DistressResponse response) {
+  void _onServerResponse(DistressResponse response, DistressQueuedRequest item) {
     if (_disposed) return;
     if (response.emergencyNumbers != null) {
       _emergencyNumbers = response.emergencyNumbers!;
     }
     if (response.isTerminal) {
+      _cancelling = false;
       _stopActiveAlert(clearPersisted: true, resolvedBy: response.resolvedBy);
+      unawaited(prefs.clearDistressSavedFailure());
       return;
+    }
+  if (item.action == DistressAction.raise) {
+      _cancelling = false;
     }
     _sendStatus = worker.pendingCount > 0
         ? DistressSendStatus.retrying
@@ -388,7 +461,41 @@ class DistressController extends ChangeNotifier {
     if (_disposed) return;
     if (item.action != DistressAction.raise || !item.raiseMustAck) return;
     _stopActiveAlert(clearPersisted: true);
-    _showFailure(DistressFailureReason.fromPermanentError(error));
+    final code = DistressFailureReason.fromPermanentError(error);
+    unawaited(
+      prefs.setDistressSavedFailure(
+        accountId: accountId ?? '',
+        code: code,
+      ),
+    );
+    _showFailure(code);
+  }
+
+  void _onCancelPermanentFailure(DistressQueuedRequest item, Object error) {
+    if (_disposed) return;
+    _cancelling = false;
+    _showFailure(DistressFailureReason.cancelFailed);
+    unawaited(
+      prefs.setDistressSavedFailure(
+        accountId: accountId ?? '',
+        code: DistressFailureReason.cancelFailed,
+      ),
+    );
+  }
+
+  void _onSessionAuthFailure(
+    DistressQueuedRequest item,
+    FlightVisException error,
+  ) {
+    if (_disposed) return;
+    _sessionWarning = true;
+    unawaited(
+      prefs.setDistressSessionWarning(
+        accountId: accountId ?? '',
+        value: true,
+      ),
+    );
+    _safeNotify();
   }
 
   void _stopActiveAlert({required bool clearPersisted, String? resolvedBy}) {
@@ -400,6 +507,19 @@ class DistressController extends ChangeNotifier {
     if (clearPersisted) {
       unawaited(prefs.setDistressActiveAlertUuid(null));
       unawaited(prefs.clearDistressLastFix());
+      unawaited(
+        prefs.setDistressCancelling(
+          accountId: accountId ?? '',
+          alertUuid: '',
+          value: false,
+        ),
+      );
+      unawaited(
+        prefs.setDistressAlertAcknowledged(
+          accountId: null,
+          alertUuid: null,
+        ),
+      );
     }
     if (resolvedBy == null && _sendStatus != DistressSendStatus.failed) {
       _sendStatus = DistressSendStatus.idle;
@@ -425,6 +545,7 @@ class DistressController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    distressService?.detachController(this);
     _updateTimer?.cancel();
     unawaited(_fixSub?.cancel());
     if (ownsWorker) {

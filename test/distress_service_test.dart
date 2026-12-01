@@ -1,0 +1,239 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:flight_vis/api/flight_vis_client.dart';
+import 'package:flight_vis/services/app_repository.dart';
+import 'package:flight_vis/map/own_trail_buffer.dart';
+import 'package:flight_vis/api/distress_types.dart';
+import 'package:flight_vis/services/distress_controller.dart';
+import 'package:flight_vis/services/distress_payload.dart';
+import 'package:flight_vis/services/distress_failure_reason.dart';
+import 'package:flight_vis/services/distress_service.dart';
+import 'package:flight_vis/storage/distress_queue_store.dart';
+import 'package:flight_vis/storage/preferences_store.dart';
+import 'package:flight_vis/storage/secure_store.dart';
+
+class _MemSecure extends SecureStore {
+  @override
+  Future<String?> readDeviceToken() async => 'd' * 32;
+  @override
+  Future<String?> readSessionId() async => 'sess';
+  @override
+  Future<void> writeDeviceToken(String token) async {}
+  @override
+  Future<void> clearDeviceToken() async {}
+  @override
+  Future<void> writeSessionId(String sessionId) async {}
+  @override
+  Future<void> clearSessionId() async {}
+  @override
+  Future<void> clearAll() async {}
+}
+
+Future<void> _seedClub(PreferencesStore prefs) async {
+  await prefs.setActiveClub(slug: 'demo', name: 'Demo', clubId: 'club-uuid-1');
+  await prefs.setCachedAccountProfile(
+    AccountProfile(
+      id: 'acct-test',
+      email: 'pilot@test.com',
+      emailVerified: true,
+      activeMembershipId: 'mem-1',
+      memberships: const [
+        AccountMembership(
+          id: 'mem-1',
+          clubId: 'club-uuid-1',
+          slug: 'demo',
+          name: 'Demo',
+          role: 'pilot',
+          status: 'active',
+        ),
+      ],
+    ),
+  );
+}
+
+Future<FileDistressQueueStore> _fileStore() async {
+  final dir = Directory.systemTemp.createTempSync('distress_svc_');
+  return FileDistressQueueStore(directoryProvider: () async => dir);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('permanent raise failure without UI shows banner later (H-14)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        return http.Response(jsonEncode({'error': 'raise_no_membership'}), 403);
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    final c1 = service.createController();
+    c1.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
+    await c1.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    c1.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await c1.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    c1.dispose();
+    for (var i = 0; i < 40; i++) {
+      service.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (prefs.distressSavedFailureForAccount('acct-test') != null) break;
+    }
+    expect(prefs.distressActiveAlertUuid(), isNull);
+    expect(
+      prefs.distressSavedFailureForAccount('acct-test'),
+      DistressFailureReason.raiseNoMembership,
+    );
+    final c2 = service.createController();
+    await c2.reloadAppState();
+    expect(c2.showFailureBanner, isTrue);
+    expect(c2.isActive, isFalse);
+    c2.dispose();
+  });
+
+  test('cancel ack without screen clears persisted alert (H-14)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'raise') {
+          return http.Response(
+            jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+            201,
+          );
+        }
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    final c1 = service.createController();
+    c1.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
+    await c1.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    c1.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await c1.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    for (var i = 0; i < 60; i++) {
+      service.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (prefs.distressAlertAcknowledgedFor('acct-test', c1.alertUuid!)) break;
+    }
+    await c1.cancelAlert(deviceTokenProvider: () async => 'd' * 32);
+    c1.dispose();
+    for (var i = 0; i < 80; i++) {
+      service.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (prefs.distressActiveAlertUuid() == null) break;
+    }
+    expect(prefs.distressActiveAlertUuid(), isNull);
+    final c2 = service.createController();
+    await c2.reloadAppState();
+    expect(c2.isActive, isFalse);
+    expect(c2.isCancelling, isFalse);
+    c2.dispose();
+  });
+
+  test('401 on update sets session warning, alert stays active (M-45)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'raise') {
+          return http.Response(
+            jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+            201,
+          );
+        }
+        if (body['action'] == 'update') {
+          return http.Response(jsonEncode({'error': 'session'}), 401);
+        }
+        return http.Response('ok', 200);
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    final controller = service.createController();
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    controller.onFix(
+      LocalFix(timeMs: t0 + 1000, latitude: -33.1, longitude: -70.1),
+    );
+    await controller.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    for (var i = 0; i < 60; i++) {
+      service.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (prefs.distressAlertAcknowledgedFor('acct-test', controller.alertUuid!)) {
+        break;
+      }
+    }
+    final fixPayload = distressFixFromBuffer(controller.fixBufferForTest)!;
+    final updateItem = await queue.allocate(
+      alertUuid: controller.alertUuid!,
+      action: DistressAction.update,
+      bodyJson: {
+        'action': 'update',
+        'alertUuid': controller.alertUuid,
+        'fix': fixPayload.toJson(),
+        'track': [],
+        'appVersion': '1.5.1+8',
+      },
+      accountId: 'acct-test',
+    );
+    await queue.enqueue(updateItem);
+    for (var i = 0; i < 40; i++) {
+      service.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      if (prefs.distressSessionWarningForAccount('acct-test')) break;
+    }
+    expect(controller.isActive, isTrue);
+    expect(controller.showSessionWarning, isTrue);
+    expect(calls, greaterThanOrEqualTo(2));
+    controller.dispose();
+  });
+}
