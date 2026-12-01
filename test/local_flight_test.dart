@@ -309,8 +309,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(LocalFlightScreen), findsOneWidget);
-      expect(recorder.startCalls, 1);
+      expect(recorder.startCalls, 0);
       expect(find.text('Matrícula: CC-LOC'), findsOneWidget);
+
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightBeginRecording));
+      await tester.pumpAndSettle();
+      expect(recorder.startCalls, 1);
 
       // Emit local fixes during flight.
       recorder.emitFix(
@@ -439,8 +443,138 @@ void main() {
         find.text('Vuelo sin club: se guarda en tu teléfono. Pronto podrás subirlo.'),
         findsOneWidget,
       );
+      expect(recorder.startCalls, 0);
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightBeginRecording));
+      await tester.pumpAndSettle();
       expect(recorder.startCalls, 1);
       expect(postFlightsCalls, 0);
+    });
+
+    testWidgets('leaving local flight idle saves nothing; Comenzar grabación starts recorder',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await PreferencesStore.open();
+      final store = InMemoryLocalFlightStore();
+      final recorder = FakeLocalFlightRecorder();
+      addTearDown(recorder.dispose);
+
+      final repo = AppRepository(
+        secure: _FakeSecure(),
+        prefs: prefs,
+        client: FlightVisClient(baseUrl: 'https://example.test'),
+      );
+      final perms = _FakePermissions(
+        status: const FlightPermissionStatus(
+          fineLocationGranted: true,
+          backgroundLocationGranted: false,
+          notificationsGranted: false,
+          batteryUnrestricted: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: HomeHubScreen(
+            autoStartDistress: false,
+            repo: repo,
+            pilot: null,
+            onStartFlight: (_, _) => fail('broadcast must not start'),
+            onRequestLogin: () {},
+            onLogout: () {},
+            permissions: perms,
+            localRecorder: recorder,
+            localFlightStore: store,
+            tileProvider: FakeTileProvider(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(FlightVisTestKeys.hubStartFlight));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightConfirmStart));
+      await tester.pumpAndSettle();
+      expect(recorder.startCalls, 0);
+
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightLeaveIdle));
+      await tester.pumpAndSettle();
+      expect(recorder.startCalls, 0);
+      expect(recorder.stopCalls, 0);
+      expect(await store.listFlights(), isEmpty);
+
+      await tester.tap(find.byKey(FlightVisTestKeys.hubStartFlight));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightConfirmStart));
+      await tester.pumpAndSettle();
+      expect(recorder.startCalls, 0);
+
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightBeginRecording));
+      await tester.pumpAndSettle();
+      expect(recorder.startCalls, 1);
+      expect(recorder.recording, isTrue);
+    });
+
+    testWidgets('Iniciar vuelo does not record until Comenzar grabación', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await PreferencesStore.open();
+      final store = InMemoryLocalFlightStore();
+      final recorder = FakeLocalFlightRecorder();
+      addTearDown(recorder.dispose);
+
+      final repo = AppRepository(
+        secure: _FakeSecure(),
+        prefs: prefs,
+        client: FlightVisClient(baseUrl: 'https://example.test'),
+      );
+      final perms = _FakePermissions(
+        status: const FlightPermissionStatus(
+          fineLocationGranted: true,
+          backgroundLocationGranted: false,
+          notificationsGranted: false,
+          batteryUnrestricted: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: HomeHubScreen(
+            autoStartDistress: false,
+            repo: repo,
+            pilot: null,
+            onStartFlight: (_, _) => fail('broadcast must not start'),
+            onRequestLogin: () {},
+            onLogout: () {},
+            permissions: perms,
+            localRecorder: recorder,
+            localFlightStore: store,
+            tileProvider: FakeTileProvider(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(FlightVisTestKeys.hubStartFlight));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightConfirmStart));
+      await tester.pumpAndSettle();
+
+      expect(recorder.startCalls, 0);
+      recorder.emitFix(
+        const LocalFix(
+          timeMs: 1700000000000,
+          latitude: -33.45,
+          longitude: -70.55,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(recorder.startCalls, 0);
+
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightBeginRecording));
+      await tester.pumpAndSettle();
+      expect(recorder.startCalls, 1);
+      expect(recorder.recording, isTrue);
     });
 
     testWidgets('signed-in + valid check-in Iniciar vuelo uses broadcast flow (POST /api/flights)', (tester) async {

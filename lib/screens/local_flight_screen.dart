@@ -79,7 +79,7 @@ class LocalFlightScreen extends StatefulWidget {
 
   /// Called after GPX is written locally (before any network upload).
   final Future<void> Function(LocalFlight flight, String storageBucket)?
-      onFlightSaved;
+  onFlightSaved;
 
   /// Inject for tests; generated at recording start when null.
   final String? flightUuid;
@@ -89,9 +89,10 @@ class LocalFlightScreen extends StatefulWidget {
 }
 
 class _LocalFlightScreenState extends State<LocalFlightScreen> {
-  late int _startedAtMs;
-  late final String _flightUuid;
+  int? _startedAtMs;
+  String? _flightUuid;
   bool _active = false;
+  bool _recordingStarted = false;
   bool _stopping = false;
   String? _error;
   bool _mapPointerActive = false;
@@ -108,18 +109,19 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   @override
   void initState() {
     super.initState();
-    _flightUuid = widget.flightUuid ?? newFlightUuidV4();
-    _startedAtMs = _now().millisecondsSinceEpoch;
+    if (widget.flightUuid != null) {
+      _flightUuid = widget.flightUuid;
+    }
     _liveFixes.addAll(widget.initialOwnFixes);
     _mapFixFork = ForkedLocalFixSource(widget.localRecorder.fixSource);
     _initDistressController();
     _fixSub = widget.localRecorder.fixSource.watchFixes().listen((fix) {
+      if (!_recordingStarted) return;
       if (fix.hasValidCoordinates) {
         _liveFixes.add(fix);
         _distress?.onFix(fix);
       }
     });
-    unawaited(_startRecording());
   }
 
   void _initDistressController() {
@@ -147,12 +149,16 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
     super.dispose();
   }
 
-  Future<void> _startRecording() async {
+  Future<void> _beginRecording() async {
+    if (_recordingStarted || _stopping) return;
+    _flightUuid ??= newFlightUuidV4();
+    _startedAtMs ??= _now().millisecondsSinceEpoch;
     try {
       final ok = await widget.localRecorder.start();
       if (!mounted) return;
       if (ok) {
         setState(() {
+          _recordingStarted = true;
           _active = true;
           _error = null;
         });
@@ -164,7 +170,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
       }
     } catch (e) {
       if (kDebugMode) {
-        debugPrint('LocalFlightScreen._startRecording failed: $e');
+        debugPrint('LocalFlightScreen._beginRecording failed: $e');
       }
       if (!mounted) return;
       setState(() {
@@ -172,6 +178,11 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
         _error = context.pilotL10n.localFlightRecordingFailed;
       });
     }
+  }
+
+  Future<void> _leaveWithoutSave() async {
+    if (_stopping) return;
+    widget.onStopped();
   }
 
   List<LocalFix> _mergeFixes(List<LocalFix> nativeFixes) {
@@ -182,35 +193,40 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
           '${f.timeMs}|${f.latitude.toStringAsFixed(6)}|${f.longitude.toStringAsFixed(6)}';
       byKey[key] = f;
     }
-    final merged = byKey.values.toList()
-      ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    final merged =
+        byKey.values.toList()..sort((a, b) => a.timeMs.compareTo(b.timeMs));
     return LocalFlight.capFixes(merged);
   }
 
   Future<void> _stopFlight() async {
     if (_stopping) return;
+    if (!_recordingStarted) {
+      await _leaveWithoutSave();
+      return;
+    }
     final l10n = context.pilotL10n;
     if (mounted && !AppConfig.screenshotTest) {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.localFlightEndConfirmTitle),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(l10n.cancelButton),
+        builder:
+            (ctx) => AlertDialog(
+              title: Text(l10n.localFlightEndConfirmTitle),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.cancelButton),
+                ),
+                FilledButton(
+                  key: FlightVisTestKeys.localFlightStopConfirm,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Theme.of(ctx).colorScheme.error,
+                    foregroundColor: Theme.of(ctx).colorScheme.onError,
+                  ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l10n.pilotEndFlightConfirmAction),
+                ),
+              ],
             ),
-            FilledButton(
-              key: FlightVisTestKeys.localFlightStopConfirm,
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(ctx).colorScheme.error,
-                foregroundColor: Theme.of(ctx).colorScheme.onError,
-              ),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.pilotEndFlightConfirmAction),
-            ),
-          ],
-        ),
       );
       if (confirmed != true) return;
     }
@@ -220,28 +236,28 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
       final nativeFixes = await widget.localRecorder.stop();
       final mergedFixes = _mergeFixes(nativeFixes);
       final endedAtMs = _now().millisecondsSinceEpoch;
-      final storageBucket = LocalFlightStore.sanitizeBucket(widget.storageBucket);
-      final bound = storageBucket == LocalFlightStore.guestBucket
-          ? null
-          : storageBucket;
+      final storageBucket = LocalFlightStore.sanitizeBucket(
+        widget.storageBucket,
+      );
+      final bound =
+          storageBucket == LocalFlightStore.guestBucket ? null : storageBucket;
       final clubId = widget.repo.client.clubSlug;
+      final startedAt = _startedAtMs!;
       final flight = LocalFlight(
-        id: 'local_$_startedAtMs',
-        flightUuid: _flightUuid,
-        startedAtMs: _startedAtMs,
+        id: 'local_$startedAt',
+        flightUuid: _flightUuid!,
+        startedAtMs: startedAt,
         endedAtMs: endedAtMs,
         tail: LocalFlight.sanitizeTail(widget.tail),
         fixes: mergedFixes,
         boundAccountBucket: bound,
         clubId: clubId,
-        cloudSyncState: bound == null
-            ? LocalFlightCloudSyncState.localOnly
-            : LocalFlightCloudSyncState.pending,
+        cloudSyncState:
+            bound == null
+                ? LocalFlightCloudSyncState.localOnly
+                : LocalFlightCloudSyncState.pending,
       );
-      await widget.localFlightStore.save(
-        flight,
-        bucket: storageBucket,
-      );
+      await widget.localFlightStore.save(flight, bucket: storageBucket);
       await widget.onFlightSaved?.call(flight, storageBucket);
       if (mounted) widget.onStopped();
     } catch (e) {
@@ -276,9 +292,35 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
     final distress = _distress;
     final signedIn = widget.repo.client.hasAnySession;
 
+    final distressButton =
+        distress == null
+            ? null
+            : DistressButton(
+              layout: DistressButtonLayout.mapOverlay,
+              controller: distress,
+              signedIn: signedIn,
+              onConfirmRaise:
+                  () => distress.raiseAlert(
+                    deviceTokenProvider:
+                        () => widget.repo.readDeviceTokenForMode('personal'),
+                  ),
+            );
+
     return Scaffold(
       key: FlightVisTestKeys.localFlightScreen,
-      appBar: AppBar(title: Text(l10n.localFlightScreenTitle)),
+      appBar: AppBar(
+        title: Text(l10n.localFlightScreenTitle),
+        automaticallyImplyLeading: !_recordingStarted,
+        actions: [
+          if (!_recordingStarted)
+            IconButton(
+              key: FlightVisTestKeys.localFlightLeaveIdle,
+              tooltip: l10n.cancelButton,
+              onPressed: _leaveWithoutSave,
+              icon: const Icon(Icons.close),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -299,17 +341,20 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
               if (distress.isActive)
                 DistressActiveBanner(
                   controller: distress,
-                  onCancelConfirmed: () => distress.confirmCancelAlert(
-                    deviceTokenProvider: () =>
-                        widget.repo.readDeviceTokenForMode('personal'),
-                  ),
+                  onCancelConfirmed:
+                      () => distress.confirmCancelAlert(
+                        deviceTokenProvider:
+                            () =>
+                                widget.repo.readDeviceTokenForMode('personal'),
+                      ),
                 ),
             ],
             Expanded(
               child: SingleChildScrollView(
-                physics: _mapPointerActive
-                    ? const NeverScrollableScrollPhysics()
-                    : null,
+                physics:
+                    _mapPointerActive
+                        ? const NeverScrollableScrollPhysics()
+                        : null,
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -334,13 +379,16 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                           child: Text(
                             _active
                                 ? l10n.localFlightRecordingActive
-                                : l10n.pilotBroadcastingPaused,
+                                : _recordingStarted
+                                ? l10n.pilotBroadcastingPaused
+                                : l10n.localFlightIdleReady,
                             style: theme.textTheme.bodySmall,
                           ),
                         ),
                       ],
                     ),
-                    if (widget.localReason == LocalFlightReason.noClubCheckin) ...[
+                    if (widget.localReason ==
+                        LocalFlightReason.noClubCheckin) ...[
                       const SizedBox(height: 8),
                       Card(
                         key: FlightVisTestKeys.localFlightNoClubNote,
@@ -391,25 +439,16 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                       tileProvider: widget.tileProvider,
                       pollInterval: widget.mapPollInterval,
                       enablePolling: widget.enableMapPolling,
-                      initialOwnFixes: widget.initialOwnFixes,
+                      initialOwnFixes:
+                          _recordingStarted ? widget.initialOwnFixes : const [],
                       initialRemoteFlights: widget.initialRemoteFlights,
                       onMapPointerActiveChanged: (active) {
                         if (_mapPointerActive != active && mounted) {
                           setState(() => _mapPointerActive = active);
                         }
                       },
+                      mapOverlay: distressButton,
                     ),
-                    if (distress != null) ...[
-                      const SizedBox(height: 16),
-                      DistressButton(
-                        controller: distress,
-                        signedIn: signedIn,
-                        onConfirmRaise: () => distress.raiseAlert(
-                          deviceTokenProvider: () =>
-                              widget.repo.readDeviceTokenForMode('personal'),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -434,15 +473,25 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                       ),
                       const SizedBox(height: 8),
                     ],
-                    FilledButton(
-                      key: FlightVisTestKeys.localFlightStop,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: theme.colorScheme.error,
-                        foregroundColor: theme.colorScheme.onError,
+                    if (!_recordingStarted)
+                      FilledButton(
+                        key: FlightVisTestKeys.localFlightBeginRecording,
+                        onPressed:
+                            _stopping
+                                ? null
+                                : () => unawaited(_beginRecording()),
+                        child: Text(l10n.pilotBeginRecording),
+                      )
+                    else
+                      FilledButton(
+                        key: FlightVisTestKeys.localFlightStop,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: theme.colorScheme.error,
+                          foregroundColor: theme.colorScheme.onError,
+                        ),
+                        onPressed: _stopping ? null : _stopFlight,
+                        child: Text(l10n.localFlightStopAction),
                       ),
-                      onPressed: _stopping ? null : _stopFlight,
-                      child: Text(l10n.localFlightStopAction),
-                    ),
                   ],
                 ),
               ),

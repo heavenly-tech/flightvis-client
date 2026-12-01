@@ -48,6 +48,7 @@ class InFlightMapView extends StatefulWidget {
     this.globeThrottleInterval = globeBridgeThrottleInterval,
     this.externalUrlLauncher,
     this.inflightOwnTrailBuffer,
+    this.mapOverlay,
   });
 
   final FlightVisClient client;
@@ -80,6 +81,9 @@ class InFlightMapView extends StatefulWidget {
 
   /// Injectable buffer for tests (records full in-flight trail).
   final InflightOwnTrailBuffer? inflightOwnTrailBuffer;
+
+  /// Optional control layered on the map canvas (e.g. in-flight SOS).
+  final Widget? mapOverlay;
 
   @override
   State<InFlightMapView> createState() => _InFlightMapViewState();
@@ -156,6 +160,7 @@ class _InFlightMapViewState extends State<InFlightMapView> {
       globeReadyTimeout: widget.globeReadyTimeout,
       globeThrottleInterval: widget.globeThrottleInterval,
       externalUrlLauncher: widget.externalUrlLauncher,
+      mapOverlay: widget.mapOverlay,
     );
   }
 }

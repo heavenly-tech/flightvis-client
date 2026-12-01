@@ -66,6 +66,7 @@ class TrackingMapCard extends StatefulWidget {
     this.globeReadyTimeout = globeBridgeReadyTimeout,
     this.globeThrottleInterval = globeBridgeThrottleInterval,
     this.externalUrlLauncher,
+    this.mapOverlay,
   });
 
   final FlightVisClient client;
@@ -142,6 +143,9 @@ class TrackingMapCard extends StatefulWidget {
 
   /// Injectable external URL launcher for 3D WebView credit links.
   final GlobeExternalUrlLauncher? externalUrlLauncher;
+
+  /// Optional widget pinned to the bottom-left of the map canvas (in-flight SOS).
+  final Widget? mapOverlay;
 
   @override
   State<TrackingMapCard> createState() => _TrackingMapCardState();
@@ -1166,23 +1170,26 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                     widget.onMapPointerActiveChanged?.call(false),
                 onPointerCancel: (_) =>
                     widget.onMapPointerActiveChanged?.call(false),
-                child: _is3d && globeEmbedUri != null
-                    ? GlobeView(
-                        embedUri: globeEmbedUri,
-                        lang: globeLang,
-                        ownFlightId: widget.ownFlightId,
-                        flights: _buildGlobeFlights(),
-                        hasOwnAircraft: _hasOwnAircraft,
-                        paused: !_isForeground,
-                        followOwnInitially: widget.followOwnIn3dInitially,
-                        onFallback: _handleGlobeFallback,
-                        controllerFactory: widget.globeControllerFactory,
-                        externalUrlLauncher: widget.externalUrlLauncher,
-                        readyTimeout: widget.globeReadyTimeout,
-                        throttleInterval: widget.globeThrottleInterval,
-                        clock: widget.clock,
-                      )
-                    : Stack(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _is3d && globeEmbedUri != null
+                        ? GlobeView(
+                            embedUri: globeEmbedUri,
+                            lang: globeLang,
+                            ownFlightId: widget.ownFlightId,
+                            flights: _buildGlobeFlights(),
+                            hasOwnAircraft: _hasOwnAircraft,
+                            paused: !_isForeground,
+                            followOwnInitially: widget.followOwnIn3dInitially,
+                            onFallback: _handleGlobeFallback,
+                            controllerFactory: widget.globeControllerFactory,
+                            externalUrlLauncher: widget.externalUrlLauncher,
+                            readyTimeout: widget.globeReadyTimeout,
+                            throttleInterval: widget.globeThrottleInterval,
+                            clock: widget.clock,
+                          )
+                        : Stack(
                         children: [
                           FlutterMap(
                       mapController: _mapController,
@@ -1318,6 +1325,14 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                         ],
                       ),
                     ),
+                  ],
+                ),
+                    if (widget.mapOverlay != null)
+                      Positioned(
+                        left: 8,
+                        bottom: 8,
+                        child: widget.mapOverlay!,
+                      ),
                   ],
                 ),
               ),
