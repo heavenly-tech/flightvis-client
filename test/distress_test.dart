@@ -1434,12 +1434,31 @@ void main() {
     final prefs = await PreferencesStore.open();
     await _seedActiveClub(prefs);
     final seen = <http.Request>[];
+    var httpCalls = 0;
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
       sessionId: 'sess',
       deviceToken: 'h' * 32,
       httpClient: http_testing.MockClient((request) async {
-        return http.Response('offline', 503);
+        httpCalls++;
+        if (httpCalls == 1) {
+          return http.Response('offline', 503);
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'cancel') {
+          return http.Response(
+            jsonEncode({'alertId': body['alertUuid'], 'status': 'cancelled'}),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'alertId': body['alertUuid'],
+            'status': 'active',
+            'created': true,
+          }),
+          201,
+        );
       }),
     );
     final dir = _tempQueueDir();
@@ -1463,6 +1482,7 @@ void main() {
     final uuid = c1.alertUuid!;
     expect(c1.isActive, isTrue);
     expect(c1.sendStatus, DistressSendStatus.queued);
+    await c1.worker.awaitIdle();
     await queue1.flushPendingWrites();
     c1.dispose();
     final queue2 = FileDistressQueueStore(directoryProvider: () async => dir);
@@ -1485,6 +1505,7 @@ void main() {
     );
     expect(prefs.distressActiveAlertUuid(), uuid);
     await c2.cancelAlert(deviceTokenProvider: () async => 'h' * 32);
+    await _drainWorker(c2);
     expect(await queue2.pendingCount(), 0);
     expect(c2.isActive, isFalse);
     c2.dispose();
@@ -1530,7 +1551,7 @@ void main() {
     await queue.enqueue(item);
     await queue.remove(item.id);
     worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await worker.awaitIdle();
     expect(calls, 0);
   });
 
@@ -1570,6 +1591,7 @@ void main() {
     expect(result.raised, isTrue);
     expect(controller.alertUuid, isNot(staleUuid));
     expect(prefs.distressActiveAlertUuid(), controller.alertUuid);
+    await controller.worker.awaitIdle();
     controller.dispose();
   });
 

@@ -80,6 +80,14 @@ class DistressWorker {
     unawaited(refreshPending());
   }
 
+  /// Waits until the current drain loop exits (tests / store handoff).
+  Future<void> awaitIdle() async {
+    for (var i = 0; i < 500; i++) {
+      if (!_running) return;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
   Future<void> refreshPending() async {
     _pending = await queue.pendingCount();
   }
