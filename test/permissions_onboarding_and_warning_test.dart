@@ -275,6 +275,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             onStartFlight: (_, _) {},
             onRequestLogin: () {},
@@ -318,6 +319,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             onStartFlight: (_, _) {},
             onRequestLogin: () {},

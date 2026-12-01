@@ -140,6 +140,7 @@ void main() {
       PilotAppShell(
         locale: const Locale('es', 'CL'),
         home: HomeHubScreen(
+          autoStartDistress: false,
           repo: repo,
           onStartFlight: (id, tail) {
             startedFlightId = id;
@@ -204,6 +205,7 @@ void main() {
       PilotAppShell(
         locale: const Locale('es', 'CL'),
         home: HomeHubScreen(
+          autoStartDistress: false,
           repo: repo,
           onStartFlight: (_, _) {},
           onRequestLogin: () {},
@@ -224,6 +226,7 @@ void main() {
       PilotAppShell(
         locale: const Locale('es', 'CL'),
         home: HomeHubScreen(
+          autoStartDistress: false,
           key: const ValueKey('hub-signed-in-no-checkin'),
           repo: repo,
           pilot: approvedPilot,
@@ -251,6 +254,7 @@ void main() {
       PilotAppShell(
         locale: const Locale('es', 'CL'),
         home: HomeHubScreen(
+          autoStartDistress: false,
           key: const ValueKey('hub-unlocked'),
           repo: repo,
           pilot: approvedPilot,

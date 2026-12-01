@@ -59,6 +59,31 @@
         "forged_hmac"
       ]
     },
+    "POST /api/me/distress": {
+      "request": {
+        "action": "raise|update|cancel",
+        "alertUuid": "uuid",
+        "clubId": "optional",
+        "flightId": "optional",
+        "aircraft": {
+          "registration": "optional string",
+          "type": "optional string (JSON key literally type)"
+        },
+        "fix": {
+          "t": "int64 ms",
+          "lat": "number",
+          "lon": "number",
+          "altM": "optional",
+          "speedKt": "optional",
+          "courseDeg": "optional"
+        },
+        "track": "array of [t, lat, lon, altM]",
+        "batteryPct": "optional",
+        "appVersion": "string",
+        "message": "optional string"
+      },
+      "response": { "alertId": "", "status": "active|cancelled|resolved", "created": true, "emergencyNumbers": "optional" }
+    },
     "POST /api/flights": { "request": { "tail": "string", "visibility": "string" }, "response": { "id": "" } },
     "POST /api/flights/{id}/end": { "errors": { "409": "not active" } }
   }

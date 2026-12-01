@@ -21,6 +21,15 @@ const double globeBridgeMaxAltMeters = 20000.0;
 const Duration globeBridgeThrottleInterval = Duration(seconds: 1);
 const Duration globeBridgeReadyTimeout = Duration(seconds: 10);
 
+/// Ready-handshake timeout for in-flight 3D (WebView load + bridge `ready`).
+const Duration globeBridgeInflightReadyTimeout = Duration(seconds: 15);
+
+/// Max silence before treating the 3D WebView/bridge as dead (foreground only).
+const Duration globeBridgeLivenessSilenceTimeout = Duration(seconds: 10);
+
+/// How often to probe WebView JS + send bridge `ping` while foregrounded.
+const Duration globeBridgeLivenessProbeInterval = Duration(seconds: 3);
+
 final RegExp _controlCharsRe = RegExp(r'[\x00-\x1f\x7f]');
 
 const Set<String> _debugLoopbackHosts = {
@@ -193,6 +202,30 @@ String? sanitizeGlobeBridgeTail(String? raw) {
 String normalizeGlobeBridgeLang(String? languageCode) {
   final lower = (languageCode ?? '').trim().toLowerCase();
   return lower.startsWith('en') ? 'en' : 'es';
+}
+
+/// Down-samples [fixes] to at most [maxPoints], always preserving the first and
+/// last fix. Uses uniform index spacing over interior points.
+List<LocalFix> decimateTrailFixesForBridge(
+  List<LocalFix> fixes, {
+  int maxPoints = globeBridgeMaxPointsPerFlight,
+}) {
+  if (fixes.length <= maxPoints) {
+    return List<LocalFix>.unmodifiable(fixes);
+  }
+  if (maxPoints < 2) return List<LocalFix>.unmodifiable(fixes);
+
+  final out = <LocalFix>[fixes.first];
+  final interiorSlots = maxPoints - 2;
+  final interiorCount = fixes.length - 2;
+  for (var slot = 1; slot <= interiorSlots; slot++) {
+    // Map slot uniformly across interior indices (1 .. length-2).
+    final idx = 1 + ((slot * interiorCount) / (interiorSlots + 1)).floor();
+    final clamped = idx.clamp(1, fixes.length - 2);
+    out.add(fixes[clamped]);
+  }
+  out.add(fixes.last);
+  return List<LocalFix>.unmodifiable(out);
 }
 
 /// Single `[tMs, lat, lon, altMslMeters|null]` point for protocol v1.
@@ -472,6 +505,15 @@ abstract final class GlobeBridgeEncoder {
   static Map<String, dynamic> resume() =>
       const <String, dynamic>{'type': 'resume'};
 
+  /// Optional bridge v1 liveness probe (embed should answer with `pong`).
+  ///
+  /// Until `flight_vis` embed handles `ping`, the app also runs a WebView
+  /// `runJavaScriptReturningResult` probe (`window.fvBridge`) on Android/iOS.
+  static Map<String, dynamic> ping() => <String, dynamic>{
+        'type': 'ping',
+        'protocol': globeBridgeProtocolVersion,
+      };
+
   /// Wraps [payload] in `window.fvBridge.receive(<json string literal>)` using
   /// double `jsonEncode` so quotes, backslashes, newlines, and Unicode line
   /// terminators (`U+2028`, `U+2029`) are strictly escaped.
@@ -617,6 +659,77 @@ class _SyncedFlightMeta {
   final int? lastTimeMs;
 }
 
+/// Foreground-only watchdog: if no bridge/pong/JS liveness for [silenceLimit],
+/// invokes [onSilenceExpired] (e.g. dead Android render process).
+class GlobeBridgeLivenessWatchdog {
+  GlobeBridgeLivenessWatchdog({
+    this.silenceLimit = globeBridgeLivenessSilenceTimeout,
+    this.probeInterval = globeBridgeLivenessProbeInterval,
+    DateTime Function()? clock,
+    required this.onSilenceExpired,
+  }) : _clock = clock ?? DateTime.now;
+
+  final Duration silenceLimit;
+  final Duration probeInterval;
+  final void Function() onSilenceExpired;
+  final DateTime Function() _clock;
+
+  DateTime? _lastAliveAt;
+  Timer? _probeTimer;
+  bool _active = false;
+  bool _disposed = false;
+  Future<bool> Function()? _probe;
+
+  void setProbe(Future<bool> Function() probe) => _probe = probe;
+
+  void recordAlive() {
+    if (!_active || _disposed) return;
+    _lastAliveAt = _clock();
+  }
+
+  void start() {
+    if (_disposed) return;
+    _active = true;
+    _lastAliveAt = _clock();
+    _probeTimer?.cancel();
+    _probeTimer = Timer.periodic(probeInterval, (_) => unawaited(_tick()));
+  }
+
+  void stop() {
+    _active = false;
+    _probeTimer?.cancel();
+    _probeTimer = null;
+  }
+
+  Future<void> _tick() async {
+    if (!_active || _disposed) return;
+    final probe = _probe;
+    if (probe != null) {
+      try {
+        if (await probe()) {
+          recordAlive();
+        }
+      } catch (_) {
+        // Probe failure: do not refresh _lastAliveAt.
+      }
+    }
+    final last = _lastAliveAt;
+    if (last == null) return;
+    if (_clock().difference(last) >= silenceLimit) {
+      stop();
+      if (!_disposed) onSilenceExpired();
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    stop();
+  }
+
+  @visibleForTesting
+  Future<void> runProbeCycleForTest() => _tick();
+}
+
 /// Enforces `<= 1 message/s` per message `kind` with coalescing trailing flush
 /// so rapid updates never burst the WebView bridge and never lose the latest
 /// state.
@@ -701,6 +814,12 @@ class GlobePerfEvent extends GlobeInboundEvent {
   final int quality;
 }
 
+class GlobePongEvent extends GlobeInboundEvent {
+  const GlobePongEvent({required this.protocol});
+
+  final int protocol;
+}
+
 /// Defensively parses raw JSON emitted by `FvBridge.postMessage`.
 /// Returns `null` for malformed JSON, unknown types, or invalid field shapes.
 GlobeInboundEvent? parseGlobeInboundMessage(String raw) {
@@ -742,6 +861,12 @@ GlobeInboundEvent? parseGlobeInboundMessage(String raw) {
       final quality = decoded['quality'];
       if (quality is! num || !quality.isFinite) return null;
       return GlobePerfEvent(quality: quality.toInt());
+    case 'pong':
+      final proto = decoded['protocol'];
+      if (proto is! num || !proto.isFinite || proto != proto.truncateToDouble()) {
+        return null;
+      }
+      return GlobePongEvent(protocol: proto.toInt());
     default:
       return null;
   }

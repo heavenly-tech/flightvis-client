@@ -28,10 +28,17 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
   final void Function(Uri uri)? onLoadRequest;
   Color backgroundColor;
 
+  /// When `false`, [probeJavaScriptEngine] fails (simulates dead renderer).
+  bool javaScriptEngineAlive = true;
+
   final List<String> javaScriptCalls = <String>[];
   final List<Uri> loadedUris = <Uri>[];
   Uri? lastLoadedUri;
   void Function(String message)? _bridgeListener;
+  void Function()? _onRenderProcessGone;
+
+  /// Test hook: simulates Android `WebViewClient.onRenderProcessGone`.
+  void simulateRenderProcessGone() => _onRenderProcessGone?.call();
 
   void emitBridgeMessage(Map<String, dynamic> message) {
     _bridgeListener?.call(jsonEncode(message));
@@ -72,7 +79,9 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
         onNavigationRequest,
     required void Function(WebResourceError error) onWebResourceError,
     required void Function(HttpResponseError error) onHttpError,
+    void Function()? onRenderProcessGone,
   }) async {
+    _onRenderProcessGone = onRenderProcessGone;
     if (failMainFrameLoad) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         onWebResourceError(
@@ -110,6 +119,12 @@ class FakeGlobeWebViewController implements GlobeWebViewController {
     onRunJavaScript?.call(javaScript);
     javaScriptCalls.add(javaScript);
   }
+
+  @override
+  Future<bool> probeJavaScriptEngine({
+    Duration timeout = const Duration(seconds: 2),
+  }) async =>
+      javaScriptEngineAlive;
 
   @override
   Widget buildView({

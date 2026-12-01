@@ -116,6 +116,24 @@ void main() {
     });
   });
 
+  group('decimateTrailFixesForBridge', () {
+    test('keeps first and last when over max', () {
+      final fixes = [
+        for (var i = 0; i < 6000; i++)
+          LocalFix(
+            timeMs: i,
+            latitude: -33.0,
+            longitude: -70.0,
+            altitude: i.toDouble(),
+          ),
+      ];
+      final out = decimateTrailFixesForBridge(fixes);
+      expect(out.length, globeBridgeMaxPointsPerFlight);
+      expect(out.first.timeMs, 0);
+      expect(out.last.timeMs, 5999);
+    });
+  });
+
   group('GlobeFlightSyncTracker', () {
     test('emits full then delta on append', () {
       final tracker = GlobeFlightSyncTracker();
@@ -162,6 +180,29 @@ void main() {
   group('parseGlobeInboundMessage', () {
     test('ignores unknown inbound types', () {
       expect(parseGlobeInboundMessage(jsonEncode({'type': 'unknown'})), isNull);
+    });
+
+    test('parses pong', () {
+      final event = parseGlobeInboundMessage(
+        jsonEncode(<String, dynamic>{'type': 'pong', 'protocol': 1}),
+      );
+      expect(event, isA<GlobePongEvent>());
+    });
+  });
+
+  group('GlobeBridgeLivenessWatchdog', () {
+    test('fires after silence limit', () async {
+      var fired = false;
+      final watchdog = GlobeBridgeLivenessWatchdog(
+        silenceLimit: const Duration(milliseconds: 100),
+        probeInterval: const Duration(milliseconds: 30),
+        onSilenceExpired: () => fired = true,
+      );
+      watchdog.setProbe(() async => false);
+      watchdog.start();
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      watchdog.dispose();
+      expect(fired, isTrue);
     });
   });
 

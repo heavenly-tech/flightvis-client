@@ -36,6 +36,7 @@ void main() {
       '/api/c/demo-club/q/h1.club1.tok/landing',
     );
     expect(routes.containsKey('GET /api/clubs/{slug}'), isTrue);
+    expect(routes.containsKey('POST ${FlightVisApiPaths.meDistress}'), isTrue);
     final clubFixture = jsonDecode(
       File('test/fixtures/contract/club_by_slug.json').readAsStringSync(),
     ) as Map<String, dynamic>;

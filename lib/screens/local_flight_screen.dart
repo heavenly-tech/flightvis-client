@@ -17,8 +17,14 @@ import '../util/flight_uuid.dart';
 import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_start_mode.dart';
+import '../services/forked_local_fix_source.dart';
+import '../services/distress_controller.dart';
 import '../services/local_flight_recorder.dart';
-import '../widgets/tracking_map_card.dart';
+import '../widgets/distress_active_banner.dart';
+import '../widgets/distress_button.dart';
+import '../widgets/distress_cancelling_banner.dart';
+import '../widgets/distress_failure_banner.dart';
+import '../widgets/in_flight_map_view.dart';
 
 /// Active local-only flight recording screen.
 ///
@@ -44,6 +50,8 @@ class LocalFlightScreen extends StatefulWidget {
     this.initialOwnFixes = const [],
     this.initialRemoteFlights = const [],
     this.clock,
+    this.distressController,
+    this.autoStartDistress = true,
     this.onFlightSaved,
     this.flightUuid,
   });
@@ -63,6 +71,10 @@ class LocalFlightScreen extends StatefulWidget {
   final List<LocalFix> initialOwnFixes;
   final List<LiveTrailFlight> initialRemoteFlights;
   final DateTime Function()? clock;
+  final DistressController? distressController;
+
+  /// When false, does not create the on-device distress controller (widget tests).
+  final bool autoStartDistress;
 
   /// Called after GPX is written locally (before any network upload).
   final Future<void> Function(LocalFlight flight, String storageBucket)?
@@ -84,6 +96,11 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   bool _mapPointerActive = false;
   final List<LocalFix> _liveFixes = [];
   StreamSubscription<LocalFix>? _fixSub;
+  late final ForkedLocalFixSource _mapFixFork;
+  DistressController? _ownedDistressController;
+
+  DistressController? get _distress =>
+      widget.distressController ?? _ownedDistressController;
 
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
 
@@ -93,17 +110,39 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
     _flightUuid = widget.flightUuid ?? newFlightUuidV4();
     _startedAtMs = _now().millisecondsSinceEpoch;
     _liveFixes.addAll(widget.initialOwnFixes);
+    _mapFixFork = ForkedLocalFixSource(widget.localRecorder.fixSource);
+    _initDistressController();
     _fixSub = widget.localRecorder.fixSource.watchFixes().listen((fix) {
       if (fix.hasValidCoordinates) {
         _liveFixes.add(fix);
+        _distress?.onFix(fix);
       }
     });
     unawaited(_startRecording());
   }
 
+  void _initDistressController() {
+    if (widget.distressController != null) return;
+    if (!widget.autoStartDistress) return;
+    if (AppConfig.screenshotTest) return;
+    _ownedDistressController = widget.repo.distress.createController();
+    _ownedDistressController!.setContext(
+      DistressFlightContext(
+        signedIn: widget.repo.client.hasAnySession,
+        registration: widget.tail,
+        flightMode: 'personal',
+      ),
+    );
+    _ownedDistressController!.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
     unawaited(_fixSub?.cancel());
+    unawaited(_mapFixFork.dispose());
+    _ownedDistressController?.dispose();
     super.dispose();
   }
 
@@ -233,6 +272,9 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
             ? PublicOnlyLiveTrailsSource(widget.repo.client)
             : AuthenticatedLiveTrailsSource(widget.repo.client);
 
+    final distress = _distress;
+    final signedIn = widget.repo.client.hasAnySession;
+
     return Scaffold(
       key: FlightVisTestKeys.localFlightScreen,
       appBar: AppBar(title: Text(l10n.localFlightScreenTitle)),
@@ -240,6 +282,28 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (distress != null) ...[
+              if (distress.showFailureBanner)
+                DistressFailureBanner(
+                  controller: distress,
+                  onDismiss: distress.dismissFailureBanner,
+                ),
+              if (distress.showSessionWarning)
+                DistressFailureBanner(
+                  controller: distress,
+                  onDismiss: distress.dismissSessionWarning,
+                ),
+              if (distress.isCancelling && !distress.isActive)
+                DistressCancellingBanner(controller: distress),
+              if (distress.isActive)
+                DistressActiveBanner(
+                  controller: distress,
+                  onCancelConfirmed: () => distress.confirmCancelAlert(
+                    deviceTokenProvider: () =>
+                        widget.repo.readDeviceTokenForMode('personal'),
+                  ),
+                ),
+            ],
             Expanded(
               child: SingleChildScrollView(
                 physics: _mapPointerActive
@@ -306,13 +370,13 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                       ),
                     ],
                     const SizedBox(height: 8),
-                    TrackingMapCard(
+                    InFlightMapView(
                       client: widget.repo.client,
                       prefs: widget.repo.prefs,
+                      mapFixSource: _mapFixFork,
                       ownTail: sanitizedTail,
                       trailMinutesOverride: -1,
                       clubDefaultMinutes: null,
-                      fixSource: widget.localRecorder.fixSource,
                       trailsSource: trailsSource,
                       deviceLocationProvider: widget.deviceLocationProvider,
                       onSessionExpired:
@@ -331,6 +395,17 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                         }
                       },
                     ),
+                    if (distress != null) ...[
+                      const SizedBox(height: 16),
+                      DistressButton(
+                        controller: distress,
+                        signedIn: signedIn,
+                        onConfirmRaise: () => distress.raiseAlert(
+                          deviceTokenProvider: () =>
+                              widget.repo.readDeviceTokenForMode('personal'),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
