@@ -129,8 +129,8 @@ def build_preview() -> Path:
         "mdpi circle",
         "xxxhdpi squircle",
         "xxxhdpi circle",
-        "themed light",
-        "themed dark",
+        "themed light (squircle)",
+        "themed dark (circle)",
         "notification",
         "source SVG",
     ]
@@ -149,10 +149,19 @@ def build_preview() -> Path:
         apply_mask(mdpi.resize((cell, cell), Image.Resampling.LANCZOS), circle_mask(cell)),
         apply_mask(xxx.resize((cell, cell), Image.Resampling.LANCZOS), squircle_mask(cell)),
         apply_mask(xxx.resize((cell, cell), Image.Resampling.LANCZOS), circle_mask(cell)),
-        themed_monochrome(cell, (27, 77, 137), (250, 250, 252)),
-        themed_monochrome(cell, (200, 220, 255), (18, 20, 28)),
+        apply_mask(
+            themed_monochrome(cell, (27, 77, 137), (250, 250, 252)),
+            squircle_mask(cell),
+        ),
+        apply_mask(
+            themed_monochrome(cell, (200, 220, 255), (18, 20, 28)),
+            circle_mask(cell),
+        ),
         _notification_on_status_bar(notif, cell),
-        mdpi.resize((cell, cell), Image.Resampling.LANCZOS),
+        apply_mask(
+            svg_to_png(COMPOSITE, 48).resize((cell, cell), Image.Resampling.LANCZOS),
+            circle_mask(cell),
+        ),
     ]
 
     for i, img in enumerate(variants):
