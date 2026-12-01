@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -49,6 +48,7 @@ class LocalFlightScreen extends StatefulWidget {
     this.initialRemoteFlights = const [],
     this.clock,
     this.distressController,
+    this.autoStartDistress = true,
   });
 
   final AppRepository repo;
@@ -67,6 +67,9 @@ class LocalFlightScreen extends StatefulWidget {
   final List<LiveTrailFlight> initialRemoteFlights;
   final DateTime Function()? clock;
   final DistressController? distressController;
+
+  /// When false, does not create the on-device distress controller (widget tests).
+  final bool autoStartDistress;
 
   @override
   State<LocalFlightScreen> createState() => _LocalFlightScreenState();
@@ -104,8 +107,8 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
 
   void _initDistressController() {
     if (widget.distressController != null) return;
+    if (!widget.autoStartDistress) return;
     if (AppConfig.screenshotTest) return;
-    if (Platform.environment['FLUTTER_TEST'] == 'true') return;
     final queue = FileDistressQueueStore();
     final worker = DistressWorker(
       queue: queue,

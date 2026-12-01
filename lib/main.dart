@@ -60,6 +60,7 @@ class FlightVisApp extends StatefulWidget {
     this.enableMapPolling,
     this.profileRetryDelay = const Duration(seconds: 5),
     this.clock,
+    this.autoStartDistress = true,
   });
 
   final AppRepository repo;
@@ -101,6 +102,10 @@ class FlightVisApp extends StatefulWidget {
 
   /// Optional injectable wall clock for deterministic expiry checks (M-30).
   final DateTime Function()? clock;
+
+  /// When false, tracking/local flight screens skip auto distress init (widget tests).
+  @visibleForTesting
+  final bool autoStartDistress;
 
   @override
   State<FlightVisApp> createState() => _FlightVisAppState();
@@ -1410,6 +1415,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           localFlightsRevision: _localFlightsRevision,
           tileProvider: widget.tileProvider,
           enableMapPolling: widget.enableMapPolling,
+          autoStartDistress: widget.autoStartDistress,
         ),
       _Flow.tracking => TrackingScreen(
           key: ValueKey<String>('tracking_${_flightId!}'),
@@ -1425,6 +1431,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           deviceLocationProvider: widget.deviceLocationProvider,
           tileProvider: widget.tileProvider,
           enableMapPolling: widget.enableMapPolling,
+          autoStartDistress: widget.autoStartDistress,
         ),
       _Flow.localTracking => LocalFlightScreen(
           repo: widget.repo,
@@ -1438,6 +1445,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           deviceLocationProvider: widget.deviceLocationProvider,
           tileProvider: widget.tileProvider,
           enableMapPolling: widget.enableMapPolling,
+          autoStartDistress: widget.autoStartDistress,
         ),
     };
   }

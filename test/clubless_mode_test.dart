@@ -305,6 +305,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           bindPlatformDeepLinks: false,
           stopStickyTrackerOnRestore: false,
@@ -853,6 +854,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             pilot: pilot,
             accountProfile: account,
@@ -923,6 +925,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: TrackingScreen(
+            autoStartDistress: false,
             repo: repo,
             flightId: 'flt-pers-track',
             tail: 'CC-PUB',
@@ -1024,6 +1027,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             pilot: clubPilot,
             onStartFlight: (id, _) => startedId = id,

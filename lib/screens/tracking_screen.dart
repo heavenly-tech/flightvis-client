@@ -60,6 +60,7 @@ class TrackingScreen extends StatefulWidget {
     this.externalUrlLauncher,
     this.distressController,
     this.clubId,
+    this.autoStartDistress = true,
   });
 
   final AppRepository repo;
@@ -103,6 +104,9 @@ class TrackingScreen extends StatefulWidget {
 
   /// Server club id when flying a club flight (optional).
   final String? clubId;
+
+  /// When false, does not create the on-device distress controller (widget tests).
+  final bool autoStartDistress;
 
   @override
   State<TrackingScreen> createState() => _TrackingScreenState();
@@ -172,8 +176,8 @@ class _TrackingScreenState extends State<TrackingScreen>
 
   void _initDistressController() {
     if (widget.distressController != null) return;
+    if (!widget.autoStartDistress) return;
     if (AppConfig.screenshotTest) return;
-    if (Platform.environment['FLUTTER_TEST'] == 'true') return;
     final queue = FileDistressQueueStore();
     final worker = DistressWorker(
       queue: queue,

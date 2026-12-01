@@ -300,6 +300,7 @@ void main() {
     await _golden(
       tester,
       TrackingScreen(
+        autoStartDistress: false,
         repo: repo,
         flightId: 'flight-demo',
         tail: 'N12345',
@@ -339,6 +340,7 @@ void main() {
     await _golden(
       tester,
       TrackingScreen(
+        autoStartDistress: false,
         repo: repo,
         flightId: 'flight-demo',
         tail: 'CC-ABC',
@@ -385,6 +387,7 @@ void main() {
     await _golden(
       tester,
       HomeHubScreen(
+        autoStartDistress: false,
         repo: repo,
         pilot: PilotProfile(
           id: 'p1',
@@ -419,6 +422,7 @@ void main() {
     await _golden(
       tester,
       HomeHubScreen(
+        autoStartDistress: false,
         repo: repo,
         pilot: PilotProfile(
           id: 'p1',
@@ -510,6 +514,7 @@ void main() {
     await _golden(
       tester,
       HomeHubScreen(
+        autoStartDistress: false,
         repo: repo,
         pilot: null,
         onStartFlight: (_, _) {},
@@ -549,6 +554,7 @@ void main() {
     await _golden(
       tester,
       LocalFlightScreen(
+        autoStartDistress: false,
         repo: repo,
         localRecorder: recorder,
         localFlightStore: InMemoryLocalFlightStore(),
@@ -606,6 +612,7 @@ void main() {
     await _golden(
       tester,
       HomeHubScreen(
+        autoStartDistress: false,
         repo: repo,
         pilot: PilotProfile(
           id: 'p1',
@@ -641,6 +648,7 @@ void main() {
     await _golden(
       tester,
       HomeHubScreen(
+        autoStartDistress: false,
         repo: repo,
         pilot: PilotProfile(
           id: 'acct-pub',
@@ -746,6 +754,7 @@ void main() {
     await _golden(
       tester,
       HomeHubScreen(
+        autoStartDistress: false,
         repo: repo,
         pilot: null,
         magicLinkNotice: 'El enlace de acceso expiró. Solicita uno nuevo.',

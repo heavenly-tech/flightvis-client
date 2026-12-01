@@ -381,6 +381,7 @@ void main() {
 
         await tester.pumpWidget(
           FlightVisApp(
+            autoStartDistress: false,
             key: const ValueKey('cold-start-iso-1'),
             repo: repo,
             bindPlatformDeepLinks: false,
@@ -579,6 +580,7 @@ void main() {
 
         await tester.pumpWidget(
           FlightVisApp(
+            autoStartDistress: false,
             key: const ValueKey('cold-start-1'),
             repo: AppRepository(
               secure: secure1,
@@ -641,6 +643,7 @@ void main() {
 
         await tester.pumpWidget(
           FlightVisApp(
+            autoStartDistress: false,
             key: const ValueKey('cold-start-2'),
             repo: AppRepository(
               secure: secure2,
@@ -801,6 +804,7 @@ void main() {
           PilotAppShell(
             locale: const Locale('es', 'CL'),
             home: TrackingScreen(
+              autoStartDistress: false,
               key: const ValueKey('reconnect-net-restored'),
               repo: repo,
               flightId: 'flt-B',
@@ -967,6 +971,7 @@ void main() {
           PilotAppShell(
             locale: const Locale('es', 'CL'),
             home: TrackingScreen(
+              autoStartDistress: false,
               key: const ValueKey('reconnect-live-200'),
               repo: repo,
               flightId: 'flt-B',
@@ -1135,6 +1140,7 @@ void main() {
           PilotAppShell(
             locale: const Locale('es', 'CL'),
             home: TrackingScreen(
+              autoStartDistress: false,
               key: const ValueKey('reconnect-fg-resume'),
               repo: repo,
               flightId: 'flt-B',
