@@ -350,10 +350,18 @@ class AccountProfile {
 
 /// Result of `POST /api/account/login` or `POST /api/account/auth/magic/complete`.
 class AccountAuthResult {
-  const AccountAuthResult({required this.profile, this.device});
+  const AccountAuthResult({
+    required this.profile,
+    this.device,
+    this.nonceMatched,
+  });
 
   final AccountProfile profile;
   final DeviceRegistration? device;
+
+  /// Present when `POST /api/account/auth/magic/complete` bound the token to a
+  /// client nonce (`nonceMatched` from server JSON).
+  final bool? nonceMatched;
 }
 
 /// Result of `POST /api/account/switch-club`.
@@ -999,12 +1007,18 @@ class FlightVisClient {
   }
 
   /// Sends a global account magic link (`POST /api/account/magic-link`, `account_routes.rs:386`).
-  Future<void> sendAccountMagicLink(String email, {String? locale}) async {
+  Future<void> sendAccountMagicLink(
+    String email, {
+    required String nonce,
+    String? locale,
+  }) async {
+    final trimmedNonce = nonce.trim();
     final response = await _http.post(
       _uri(FlightVisApiPaths.accountMagicLink),
       headers: _headers(jsonBody: true, acceptJson: true),
       body: jsonEncode({
         'email': email.trim(),
+        'nonce': trimmedNonce,
         if (locale != null && locale.isNotEmpty) 'locale': locale,
       }),
     );
@@ -1046,6 +1060,7 @@ class FlightVisClient {
   /// `account_routes.rs:1102`).
   Future<AccountAuthResult> completeAccountMagicLink(
     String token, {
+    String? nonce,
     String? purpose,
     String? installId,
     String? label,
@@ -1055,6 +1070,7 @@ class FlightVisClient {
     final trimmedInstallId = installId?.trim();
     final trimmedLabel = label?.trim();
     final trimmedModel = model?.trim();
+    final trimmedNonce = nonce?.trim();
     final response = await _http.post(
       _uri(FlightVisApiPaths.accountAuthMagicComplete),
       headers: _headers(
@@ -1065,6 +1081,8 @@ class FlightVisClient {
       ),
       body: jsonEncode({
         'token': token.trim(),
+        if (trimmedNonce != null && trimmedNonce.isNotEmpty)
+          'nonce': trimmedNonce,
         if (trimmedPurpose != null && trimmedPurpose.isNotEmpty)
           'purpose': trimmedPurpose,
         if (trimmedInstallId != null && trimmedInstallId.isNotEmpty)
@@ -1086,6 +1104,8 @@ class FlightVisClient {
     final clubSession = _sessionFromResponse(response);
     if (clubSession != null) _sessionId = clubSession;
     final body = _decodeJson(response);
+    final nonceMatchedRaw = body['nonceMatched'];
+    final nonceMatched = nonceMatchedRaw is bool ? nonceMatchedRaw : null;
     final profile = AccountProfile.fromJson(body);
     DeviceRegistration? device;
     final rawDevice = body['device'];
@@ -1099,7 +1119,11 @@ class FlightVisClient {
         }
       } catch (_) {}
     }
-    return AccountAuthResult(profile: profile, device: device);
+    return AccountAuthResult(
+      profile: profile,
+      device: device,
+      nonceMatched: nonceMatched,
+    );
   }
 
   /// Mints or rotates a device token for the account (`POST /api/account/devices`,

@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/widgets.dart';
 
 import '../api/flight_vis_client.dart';
+import '../util/magic_link_nonce.dart';
 import 'device_install_id.dart';
 import '../services/locale_preferences.dart';
 import '../storage/fix_upload_queue.dart';
@@ -327,6 +330,56 @@ class AppRepository {
     await prefs.setCheckinExpiresAtMs(expiresMs);
     await applyCheckinClub(result, fallbackSlug: clubSlug);
     return result;
+  }
+
+  /// Reads the device-bound magic-link pending marker (nonce + email in secure
+  /// storage only — M-33).
+  Future<PendingMagicLinkRequest?> pendingMagicLinkRequest() async {
+    final raw = await secure.readPendingMagicLinkRequestJson();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return PendingMagicLinkRequest.fromJson(decoded);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> clearPendingMagicLinkRequest() async {
+    await secure.clearPendingMagicLinkRequest();
+  }
+
+  Future<PendingMagicLinkRequest> recordMagicLinkRequest({
+    required String email,
+    int? nowMs,
+    Duration ttl = PreferencesStore.magicLinkRequestTtl,
+    String? nonce,
+  }) async {
+    final effectiveNow = nowMs ?? this.nowMs();
+    final effectiveNonce = (nonce != null && nonce.trim().isNotEmpty)
+        ? nonce.trim()
+        : generateMagicLinkRequestNonce();
+    final marker = PendingMagicLinkRequest(
+      nonce: effectiveNonce,
+      email: email.trim(),
+      expiresAtMs: effectiveNow + ttl.inMilliseconds,
+    );
+    await secure.writePendingMagicLinkRequestJson(jsonEncode(marker.toJson()));
+    return marker;
+  }
+
+  /// Sends `POST /api/account/magic-link` with a fresh CSPRNG nonce and records
+  /// the pending marker on this device (M-33).
+  Future<PendingMagicLinkRequest> requestAccountMagicLink(String email) async {
+    final nonce = generateMagicLinkRequestNonce();
+    refreshBaseUrl();
+    await client.sendAccountMagicLink(
+      email,
+      nonce: nonce,
+      locale: client.acceptLanguage,
+    );
+    return recordMagicLinkRequest(email: email, nonce: nonce);
   }
 
   Future<void> applyCheckinClub(CheckinResult result, {String? fallbackSlug}) async {

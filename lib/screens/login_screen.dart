@@ -77,7 +77,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
-    await widget.repo.prefs.clearPendingMagicLinkRequest();
+    await widget.repo.clearPendingMagicLinkRequest();
     await widget.repo.persistSession();
     await widget.repo.prefs.setCachedPilotProfile(pilot);
     await widget.repo.ensureDeviceRegistered(preferPilotRegistration: true);
@@ -127,7 +127,7 @@ class _LoginScreenState extends State<LoginScreen> {
     await widget.repo.clearPersonalDeviceTokenIfAccountChanged(
       result.profile.id,
     );
-    await widget.repo.prefs.clearPendingMagicLinkRequest();
+    await widget.repo.clearPendingMagicLinkRequest();
     await widget.repo.persistSession();
     final device = result.device;
     if (device != null && device.token.isNotEmpty) {
@@ -175,26 +175,19 @@ class _LoginScreenState extends State<LoginScreen> {
       _info = null;
     });
     try {
-      widget.repo.refreshBaseUrl();
       try {
-        await widget.repo.client.sendAccountMagicLink(
-          email,
-          locale: widget.repo.client.acceptLanguage,
-        );
+        await widget.repo.requestAccountMagicLink(email);
       } on FlightVisException catch (e) {
         if (e.statusCode == 404) {
           await widget.repo.client.sendMagicLink(
             email,
             locale: widget.repo.client.acceptLanguage,
           );
+          await widget.repo.recordMagicLinkRequest(email: email);
         } else {
           rethrow;
         }
       }
-      await widget.repo.prefs.recordMagicLinkRequest(
-        email: email,
-        nowMs: widget.repo.nowMs(),
-      );
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -456,10 +449,7 @@ class _AccountSignupDialogState extends State<_AccountSignupDialog> {
         email: email,
         password: password.isEmpty ? null : password,
       );
-      await widget.repo.prefs.recordMagicLinkRequest(
-        email: email,
-        nowMs: widget.repo.nowMs(),
-      );
+      await widget.repo.recordMagicLinkRequest(email: email);
       if (mounted) Navigator.pop(context, true);
     } on FlightVisException catch (e) {
       if (!mounted) return;

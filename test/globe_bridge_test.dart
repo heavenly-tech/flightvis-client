@@ -34,28 +34,47 @@ void main() {
       );
     });
 
-    test('opens external https credit links in browser', () {
+    test('opens allowlisted https credit links externally (L-99)', () {
       final credits = Uri.parse('https://cesium.com/attribution');
       expect(
         decideGlobeNavigation(credits, embed, isMainFrame: true),
         GlobeNavigationAction.preventAndOpenExternal,
       );
+      final osm = Uri.parse('https://www.openstreetmap.org/copyright');
+      expect(
+        decideGlobeNavigation(osm, embed, isMainFrame: true),
+        GlobeNavigationAction.preventAndOpenExternal,
+      );
+    });
+
+    test('blocks non-allowlisted external https navigation (L-99)', () {
+      final evil = Uri.parse('https://evil.example/phish');
+      expect(
+        decideGlobeNavigation(evil, embed, isMainFrame: true),
+        GlobeNavigationAction.prevent,
+      );
     });
   });
 
   group('GlobeBridgeEncoder', () {
-    test('wraps payloads without session secrets', () {
+    test('wraps payloads without session secrets (incl. U+2028/U+2029)', () {
       const session = 'super-session-token-abc';
       const device = '01234567890123456789012345678901';
+      const nonce = 'nonce_example_0123456789abcdef';
+      const email = 'pilot@example.cl';
       final js = GlobeBridgeEncoder.toReceiveJavaScript(<String, dynamic>{
         'type': 'init',
         'protocol': 1,
         'lang': 'es',
         'ownFlightId': 'flt-1',
+        'note': '\u2028\u2029',
       });
       expect(js, contains('window.fvBridge.receive'));
-      expect(js, isNot(contains(session)));
-      expect(js, isNot(contains(device)));
+      for (final secret in [session, device, nonce, email]) {
+        expect(js, isNot(contains(secret)));
+      }
+      expect(js, isNot(contains('\u2028')));
+      expect(js, isNot(contains('\u2029')));
     });
 
     test('init + flights shapes respect caps and altitude meters', () {

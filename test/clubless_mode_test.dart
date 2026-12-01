@@ -51,6 +51,7 @@ class _InMemorySecure extends SecureStore {
   String? accountSessionId;
   String? deviceToken;
   String? personalDeviceToken;
+  String? pendingMagicLinkJson;
 
   @override
   Future<String?> readDeviceToken() async => deviceToken;
@@ -84,11 +85,26 @@ class _InMemorySecure extends SecureStore {
   Future<void> clearAccountSessionId() async => accountSessionId = null;
 
   @override
+  Future<String?> readPendingMagicLinkRequestJson() async =>
+      pendingMagicLinkJson;
+
+  @override
+  Future<void> writePendingMagicLinkRequestJson(String json) async {
+    pendingMagicLinkJson = json;
+  }
+
+  @override
+  Future<void> clearPendingMagicLinkRequest() async {
+    pendingMagicLinkJson = null;
+  }
+
+  @override
   Future<void> clearAll() async {
     deviceToken = null;
     personalDeviceToken = null;
     sessionId = null;
     accountSessionId = null;
+    pendingMagicLinkJson = null;
   }
 }
 
@@ -250,6 +266,7 @@ void main() {
             return http.Response(
               jsonEncode({
                 'ok': true,
+                'nonceMatched': true,
                 'account': {
                   'id': 'acct-magic-1',
                   'email': 'libre@example.cl',
@@ -318,14 +335,14 @@ void main() {
           enableMapPolling: false,
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
 
       // Initially signed out on Hub.
       expect(find.byKey(FlightVisTestKeys.hubSignIn), findsOneWidget);
 
-      // M-30: record a fresh local magic-link request marker so this install
-      // auto-completes the link it just requested without prompting.
-      await prefs.recordMagicLinkRequest(
+      // M-30/M-33: record a fresh local marker so this install accepts the link.
+      final pending = await repo.recordMagicLinkRequest(
         email: 'libre@example.cl',
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
@@ -337,12 +354,20 @@ void main() {
         ),
       );
       expect(parsed, isA<AccountMagicLinkDeepLink>());
-      await DeepLinkTestHooks.dispatch(parsed!);
-      await tester.pumpAndSettle();
+
+      final handled = DeepLinkTestHooks.dispatch(parsed!);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsOneWidget);
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityContinue));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await handled;
 
       // Exact body verified against server `AccountMagicCompleteBody` (`account_routes.rs:1090-1100`).
       expect(completeBody, {
         'token': 'tok_magic_e1',
+        'nonce': pending.nonce,
         'purpose': 'account_signup',
         'installId': 'fv-install-test-99',
         'label': 'Android',

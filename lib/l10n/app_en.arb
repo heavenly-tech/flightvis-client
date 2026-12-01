@@ -412,6 +412,21 @@
   },
   "magicLinkConfirmTitleGeneric": "Sign in with this link?",
   "magicLinkConfirmTrackingWarning": "You have a flight in progress. Continuing will stop the current tracking.",
+  "magicLinkGenericFailure": "We couldn't verify this link. Request a new one from the app.",
+  "magicLinkUsedOrExpired": "This link was already used or expired. Request a new one from the app.",
+  "magicLinkRequestNewAction": "Request new link",
+  "magicLinkSignedInAsTitle": "Signed in",
+  "magicLinkSignedInAsBody": "Your account is {email}.",
+  "@magicLinkSignedInAsBody": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkNotMeAction": "Not me",
+  "magicLinkContinueAction": "Continue",
+  "globeExternalLinkTitle": "Open external link",
+  "globeExternalLinkBody": "Open this attribution page in your browser?",
+  "globeExternalLinkOpen": "Open",
   "mapViewModeLabel": "Map view",
   "mapViewMode2d": "2D",
   "mapViewMode3d": "3D",
