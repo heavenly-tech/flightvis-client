@@ -331,6 +331,15 @@
   "localFlightSyncFailed": "Error",
   "localFlightSyncRetry": "Reintentar",
   "localFlightUploadToAccount": "Subir a mi cuenta",
+  "localFlightShareAction": "Compartir",
+  "localFlightSaveDownloadsAction": "Guardar en Descargas",
+  "localFlightExportOk": "Archivo guardado: {fileName}",
+  "@localFlightExportOk": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+  "localFlightExportFailed": "No se pudo guardar el archivo GPX.",
   "pilotPublicRequiresVerifiedEmail": "Verifica tu correo para transmitir de forma pública.",
   "clubUnavailableNotice": "Tu club no está disponible por ahora. Contacta a tu club.",
   "errorEmailNotVerified": "Verifica tu correo para compartir vuelos en público.",

@@ -7,6 +7,7 @@ import '../map/live_trails_source.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
 import '../services/gpx_flight_upload_worker.dart';
+import '../services/local_gpx_export.dart';
 import '../util/local_flight_sync_labels.dart';
 import '../services/app_repository.dart';
 import '../storage/local_flight_migration.dart';
@@ -441,6 +442,8 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                               MaterialPageRoute<void>(
                                 builder: (_) => _LocalFlightDetailScreen(
                                   repo: widget.repo,
+                                  store: widget.store,
+                                  storageBucket: widget.accountBucket,
                                   flight: flight,
                                   dateLabel: _formatDate(flight.startedAtMs),
                                   tileProvider: widget.tileProvider,
@@ -458,12 +461,16 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
 class _LocalFlightDetailScreen extends StatelessWidget {
   const _LocalFlightDetailScreen({
     required this.repo,
+    required this.store,
+    required this.storageBucket,
     required this.flight,
     required this.dateLabel,
     this.tileProvider,
   });
 
   final AppRepository repo;
+  final LocalFlightStore store;
+  final String storageBucket;
   final LocalFlight flight;
   final String dateLabel;
   final TileProvider? tileProvider;
@@ -499,6 +506,61 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                 mapHeight: 360,
                 tileProvider: tileProvider,
                 initialOwnFixes: flight.fixes,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        final name = await LocalGpxExport.shareFlight(
+                          flight: flight,
+                          store: store,
+                          storageBucket: storageBucket,
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
+                          );
+                        }
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportFailed)),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.ios_share),
+                    label: Text(l10n.localFlightShareAction),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        final name = await LocalGpxExport.saveToDownloads(
+                          flight: flight,
+                          store: store,
+                          storageBucket: storageBucket,
+                        );
+                        if (context.mounted && name != null) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
+                          );
+                        }
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(content: Text(l10n.localFlightExportFailed)),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.download),
+                    label: Text(l10n.localFlightSaveDownloadsAction),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               Text(

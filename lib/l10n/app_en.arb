@@ -331,6 +331,15 @@
   "localFlightSyncFailed": "Error",
   "localFlightSyncRetry": "Retry",
   "localFlightUploadToAccount": "Upload to my account",
+  "localFlightShareAction": "Share",
+  "localFlightSaveDownloadsAction": "Save to Downloads",
+  "localFlightExportOk": "File saved: {fileName}",
+  "@localFlightExportOk": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+  "localFlightExportFailed": "Could not save the GPX file.",
   "pilotPublicRequiresVerifiedEmail": "Verify your email to broadcast publicly.",
   "clubUnavailableNotice": "Your club is unavailable right now. Contact your club.",
   "errorEmailNotVerified": "Verify your email to share flights publicly.",
