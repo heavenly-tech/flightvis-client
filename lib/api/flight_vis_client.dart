@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../app_config.dart';
 import '../map/trail_styles.dart';
 import '../models/import_flight_result.dart';
+import '../models/local_flight.dart';
 import 'flight_vis_api_paths.dart';
 
 class FlightVisException implements Exception {
@@ -1442,10 +1443,15 @@ class FlightVisClient {
     required String gpxBody,
     required String flightUuid,
     String? clubId,
+    String? tail,
   }) async {
     final headers = _headers();
     headers['Content-Type'] = 'application/gpx+xml';
     headers['X-Flight-Uuid'] = flightUuid.trim();
+    final sanitizedTail = LocalFlight.sanitizeTail(tail);
+    if (sanitizedTail != null) {
+      headers['X-Flight-Tail'] = sanitizedTail;
+    }
     if (clubId != null && clubId.trim().isNotEmpty) {
       headers['X-Club-Id'] = clubId.trim();
     }

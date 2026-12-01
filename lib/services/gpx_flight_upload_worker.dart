@@ -15,6 +15,7 @@ typedef GpxImportCallback = Future<ImportFlightResult> Function({
   required String gpxBody,
   required String flightUuid,
   String? clubId,
+  String? tail,
 });
 
 /// Uploads completed local GPX flights to `POST /api/me/flights/import`.
@@ -55,7 +56,10 @@ class GpxFlightUploadWorker {
 
   void _log(String message) {
     if (!enableDebugLogging) return;
-    final sanitized = message.replaceAll(RegExp(r'Bearer\s+\S+', caseSensitive: false), 'Bearer [redacted]');
+    final sanitized = message.replaceAll(
+      RegExp(r'Bearer\s+\S+', caseSensitive: false),
+      'Bearer [redacted]',
+    );
     logger?.call(sanitized);
     if (kDebugMode && logger == null) {
       debugPrint('GpxFlightUploadWorker: $sanitized');
@@ -89,6 +93,8 @@ class GpxFlightUploadWorker {
     final updated = flight.copyWith(
       boundAccountBucket: bound,
       cloudSyncState: LocalFlightCloudSyncState.pending,
+      cloudUploadPermanentFailure: false,
+      clearLastUploadRejectReason: true,
     );
     await flightStore.save(updated, bucket: storageBucket);
     onFlightUpdated?.call(updated, storageBucket);
@@ -107,9 +113,13 @@ class GpxFlightUploadWorker {
 
   Future<void> retryFlight(LocalFlight flight, String storageBucket) async {
     if (flight.cloudSyncState != LocalFlightCloudSyncState.failed) return;
+    if (flight.cloudUploadPermanentFailure) return;
     final bound = flight.boundAccountBucket ?? currentAccountBucket();
     if (bound == null || bound.isEmpty) return;
-    final updated = flight.copyWith(cloudSyncState: LocalFlightCloudSyncState.pending);
+    final updated = flight.copyWith(
+      cloudSyncState: LocalFlightCloudSyncState.pending,
+      cloudUploadPermanentFailure: false,
+    );
     await flightStore.save(updated, bucket: storageBucket);
     onFlightUpdated?.call(updated, storageBucket);
     await queue.enqueue(
@@ -146,6 +156,18 @@ class GpxFlightUploadWorker {
     });
     return _drainFuture!;
   }
+
+  static String? _rejectReason(FlightVisException e) {
+    final fromBody = e.body?['reason']?.toString().trim();
+    if (fromBody != null && fromBody.isNotEmpty) return fromBody;
+    return e.reason?.trim();
+  }
+
+  static bool _isInvalidGpx(FlightVisException e) =>
+      e.statusCode == 400 && _rejectReason(e) == 'invalid_gpx';
+
+  static bool _isInvalidTail(FlightVisException e) =>
+      e.statusCode == 400 && _rejectReason(e) == 'invalid_tail';
 
   Future<void> _drainLoop() async {
     while (true) {
@@ -188,6 +210,10 @@ class GpxFlightUploadWorker {
         await queue.remove(next.localFlightId, next.storageBucket);
         continue;
       }
+      if (flight.cloudUploadPermanentFailure) {
+        await queue.remove(next.localFlightId, next.storageBucket);
+        continue;
+      }
 
       final uploading = flight.copyWith(
         cloudSyncState: LocalFlightCloudSyncState.uploading,
@@ -200,7 +226,11 @@ class GpxFlightUploadWorker {
         bucket: next.storageBucket,
       );
       if (gpx == null || gpx.isEmpty) {
-        await _markFailed(flight, next.storageBucket);
+        await _markRetryableFailed(
+          flight,
+          next.storageBucket,
+          reason: 'invalid_gpx',
+        );
         await queue.remove(next.localFlightId, next.storageBucket);
         continue;
       }
@@ -210,18 +240,21 @@ class GpxFlightUploadWorker {
           gpxBody: gpx,
           flightUuid: next.flightUuid,
           clubId: next.clubId,
+          tail: flight.tail,
         );
         final saved = flight.copyWith(
           cloudSyncState: LocalFlightCloudSyncState.cloudSaved,
           uploaded: true,
           remoteFlightId: result.flightId,
+          cloudUploadPermanentFailure: false,
+          clearLastUploadRejectReason: true,
         );
         await flightStore.save(saved, bucket: next.storageBucket);
         onFlightUpdated?.call(saved, next.storageBucket);
         await queue.remove(next.localFlightId, next.storageBucket);
       } on FlightVisException catch (e) {
         final status = e.statusCode;
-        final bodyReason = e.body?['reason']?.toString();
+        final reason = _rejectReason(e);
         if (status == 401) {
           _pausedForAuth = true;
           final pending = flight.copyWith(
@@ -231,17 +264,47 @@ class GpxFlightUploadWorker {
           onFlightUpdated?.call(pending, next.storageBucket);
           return;
         }
-        if (status == 409 && bodyReason == 'uuid_conflict') {
-          await _markFailed(flight, next.storageBucket);
+        if (status == 409 && reason == 'uuid_conflict') {
+          await _markPermanentFailed(
+            flight,
+            next.storageBucket,
+            reason: reason,
+          );
           await queue.remove(next.localFlightId, next.storageBucket);
           continue;
         }
-        if (status == 403 ||
-            (status == 400 &&
-                (bodyReason == 'invalid_gpx' ||
-                    e.message.toLowerCase().contains('invalid'))) ||
-            status == 413) {
-          await _markFailed(flight, next.storageBucket);
+        if (_isInvalidTail(e)) {
+          await _markRetryableFailed(
+            flight,
+            next.storageBucket,
+            reason: 'invalid_tail',
+          );
+          await queue.remove(next.localFlightId, next.storageBucket);
+          continue;
+        }
+        if (_isInvalidGpx(e)) {
+          if (next.manual) {
+            await _markPermanentFailed(
+              flight,
+              next.storageBucket,
+              reason: 'invalid_gpx',
+            );
+          } else {
+            await _markRetryableFailed(
+              flight,
+              next.storageBucket,
+              reason: 'invalid_gpx',
+            );
+          }
+          await queue.remove(next.localFlightId, next.storageBucket);
+          continue;
+        }
+        if (status == 403 || status == 413) {
+          await _markPermanentFailed(
+            flight,
+            next.storageBucket,
+            reason: reason,
+          );
           await queue.remove(next.localFlightId, next.storageBucket);
           continue;
         }
@@ -253,7 +316,8 @@ class GpxFlightUploadWorker {
           );
           final bumped = next.copyWith(
             attemptCount: next.attemptCount + 1,
-            nextAttemptAtMs: _clock().millisecondsSinceEpoch + delay.inMilliseconds,
+            nextAttemptAtMs:
+                _clock().millisecondsSinceEpoch + delay.inMilliseconds,
           );
           await queue.enqueue(bumped);
           final pending = flight.copyWith(
@@ -270,7 +334,8 @@ class GpxFlightUploadWorker {
         );
         final bumped = next.copyWith(
           attemptCount: next.attemptCount + 1,
-          nextAttemptAtMs: _clock().millisecondsSinceEpoch + delay.inMilliseconds,
+          nextAttemptAtMs:
+              _clock().millisecondsSinceEpoch + delay.inMilliseconds,
         );
         await queue.enqueue(bumped);
         final pending = flight.copyWith(
@@ -286,7 +351,8 @@ class GpxFlightUploadWorker {
         );
         final bumped = next.copyWith(
           attemptCount: next.attemptCount + 1,
-          nextAttemptAtMs: _clock().millisecondsSinceEpoch + delay.inMilliseconds,
+          nextAttemptAtMs:
+              _clock().millisecondsSinceEpoch + delay.inMilliseconds,
         );
         await queue.enqueue(bumped);
         final pending = flight.copyWith(
@@ -299,8 +365,30 @@ class GpxFlightUploadWorker {
     }
   }
 
-  Future<void> _markFailed(LocalFlight flight, String bucket) async {
-    final failed = flight.copyWith(cloudSyncState: LocalFlightCloudSyncState.failed);
+  Future<void> _markRetryableFailed(
+    LocalFlight flight,
+    String bucket, {
+    required String reason,
+  }) async {
+    final failed = flight.copyWith(
+      cloudSyncState: LocalFlightCloudSyncState.failed,
+      cloudUploadPermanentFailure: false,
+      lastUploadRejectReason: reason,
+    );
+    await flightStore.save(failed, bucket: bucket);
+    onFlightUpdated?.call(failed, bucket);
+  }
+
+  Future<void> _markPermanentFailed(
+    LocalFlight flight,
+    String bucket, {
+    String? reason,
+  }) async {
+    final failed = flight.copyWith(
+      cloudSyncState: LocalFlightCloudSyncState.failed,
+      cloudUploadPermanentFailure: true,
+      lastUploadRejectReason: reason,
+    );
     await flightStore.save(failed, bucket: bucket);
     onFlightUpdated?.call(failed, bucket);
   }

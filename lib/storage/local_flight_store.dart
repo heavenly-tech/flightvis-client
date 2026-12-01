@@ -263,6 +263,8 @@ class FileLocalFlightStore implements LocalFlightStore {
       boundAccountBucket: flight.boundAccountBucket,
       clubId: flight.clubId,
       serverFlightId: flight.serverFlightId,
+      cloudUploadPermanentFailure: flight.cloudUploadPermanentFailure,
+      lastUploadRejectReason: flight.lastUploadRejectReason,
     );
     final filePath =
         '${dir.path}${Platform.pathSeparator}${_safeFileName(capped.id)}';
@@ -532,6 +534,8 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
       boundAccountBucket: flight.boundAccountBucket,
       clubId: flight.clubId,
       serverFlightId: flight.serverFlightId,
+      cloudUploadPermanentFailure: flight.cloudUploadPermanentFailure,
+      lastUploadRejectReason: flight.lastUploadRejectReason,
     );
   }
 

@@ -10,10 +10,17 @@ abstract final class GpxFlightCodec {
   static const fvNs = 'https://flight.heavenly.cl/xmlns/gpx/1';
   static const creator = 'FlightVis 1.5.0+7';
 
+  /// Human-readable `<trk><name>` (never a machine `local_*` id).
+  static String humanTrackName(LocalFlight flight) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(flight.startedAtMs).toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return 'Vuelo ${dt.year}-${two(dt.month)}-${two(dt.day)} '
+        '${two(dt.hour)}:${two(dt.minute)}';
+  }
+
   static String encode(LocalFlight flight, {String? accountBucket}) {
     final started = _utcIso(flight.startedAtMs);
-    final name = _xmlText(flight.tail ?? flight.id);
-  final metaTime = started;
+    final trackName = _xmlText(humanTrackName(flight));
     final buf = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
       ..writeln(
@@ -21,10 +28,10 @@ abstract final class GpxFlightCodec {
         'xmlns="$gpxNs" xmlns:fv="$fvNs">',
       )
       ..writeln('  <metadata>')
-      ..writeln('    <time>$metaTime</time>')
+      ..writeln('    <time>$started</time>')
       ..writeln('    <extensions>')
       ..writeln('      <fv:flight')
-      ..write('        id="${_xmlAttr(flight.id)}"')
+      ..write(' id="${_xmlAttr(flight.id)}"')
       ..write(' flightUuid="${_xmlAttr(flight.flightUuid)}"')
       ..write(' startedAtMs="${flight.startedAtMs}"')
       ..write(' endedAtMs="${flight.endedAtMs}"')
@@ -47,12 +54,25 @@ abstract final class GpxFlightCodec {
     if (flight.clubId != null) {
       buf.write(' clubId="${_xmlAttr(flight.clubId!)}"');
     }
+    if (flight.cloudUploadPermanentFailure) {
+      buf.write(' uploadPermanentFailure="true"');
+    }
+    if (flight.lastUploadRejectReason != null) {
+      buf.write(
+        ' uploadRejectReason="${_xmlAttr(flight.lastUploadRejectReason!)}"',
+      );
+    }
+    buf.writeln(' uploaded="${flight.uploaded ? 'true' : 'false'}"/>');
+    if (flight.tail != null) {
+      buf.writeln(
+        '      <fv:aircraftId>${_xmlText(flight.tail!)}</fv:aircraftId>',
+      );
+    }
     buf
-      ..writeln(' uploaded="${flight.uploaded ? 'true' : 'false'}"/>')
       ..writeln('    </extensions>')
       ..writeln('  </metadata>')
       ..writeln('  <trk>')
-      ..writeln('    <name>$name</name>')
+      ..writeln('    <name>$trackName</name>')
       ..writeln('    <trkseg>');
     for (final fix in flight.fixes) {
       buf.writeln(
@@ -64,14 +84,22 @@ abstract final class GpxFlightCodec {
       buf.writeln('        <time>${_utcIso(fix.timeMs)}</time>');
       final hasExt = fix.speed != null || fix.bearing != null;
       if (hasExt) {
-        buf.write('        <extensions><fv:fix');
+        buf.writeln('        <extensions>');
+        buf.write('          <fv:fix');
         if (fix.speed != null && fix.speed!.isFinite) {
           buf.write(' speed="${_coord(fix.speed!)}"');
         }
         if (fix.bearing != null && fix.bearing!.isFinite) {
           buf.write(' course="${_coord(fix.bearing!)}"');
         }
-        buf.writeln('/></extensions>');
+        buf.writeln('/>');
+        if (fix.speed != null && fix.speed!.isFinite) {
+          buf.writeln('          <fv:speed>${_coord(fix.speed!)}</fv:speed>');
+        }
+        if (fix.bearing != null && fix.bearing!.isFinite) {
+          buf.writeln('          <fv:course>${_coord(fix.bearing!)}</fv:course>');
+        }
+        buf.writeln('        </extensions>');
       }
       buf.writeln('      </trkpt>');
     }
@@ -84,6 +112,9 @@ abstract final class GpxFlightCodec {
 
   /// Parses GPX XML. When [tolerantTruncation] is true, recovers complete
   /// `<trkpt>...</trkpt>` elements before an abrupt end (crash mid-write).
+  ///
+  /// Returns [GpxParseResult.flight] == null for foreign GPX without
+  /// `fv:flight` / `flightUuid` (intentional; not an error).
   static GpxParseResult decode(
     String raw, {
     bool tolerantTruncation = false,
@@ -102,6 +133,8 @@ abstract final class GpxFlightCodec {
       final eleMatch = RegExp(r'<ele>([^<]+)</ele>').firstMatch(inner);
       final timeMatch = RegExp(r'<time>([^<]+)</time>').firstMatch(inner);
       final fixExt = RegExp(r'<fv:fix([^/>]*)/?>').firstMatch(inner);
+      final speedEl = RegExp(r'<fv:speed>([^<]+)</fv:speed>').firstMatch(inner);
+      final courseEl = RegExp(r'<fv:course>([^<]+)</fv:course>').firstMatch(inner);
       double? alt;
       if (eleMatch != null) {
         alt = double.tryParse(eleMatch.group(1)!.trim());
@@ -120,6 +153,12 @@ abstract final class GpxFlightCodec {
         if (speedM != null) speed = double.tryParse(speedM.group(1)!);
         if (courseM != null) bearing = double.tryParse(courseM.group(1)!);
       }
+      if (speedEl != null) {
+        speed = double.tryParse(speedEl.group(1)!.trim()) ?? speed;
+      }
+      if (courseEl != null) {
+        bearing = double.tryParse(courseEl.group(1)!.trim()) ?? bearing;
+      }
       final fix = LocalFix(
         timeMs: timeMs,
         latitude: lat,
@@ -132,6 +171,8 @@ abstract final class GpxFlightCodec {
     }
 
     final flightTag = RegExp(r'<fv:flight([^/>]*)/?>').firstMatch(raw);
+    final aircraftIdMatch =
+        RegExp(r'<fv:aircraftId>([^<]*)</fv:aircraftId>').firstMatch(raw);
     String? id;
     String? flightUuid;
     int? startedAtMs;
@@ -141,6 +182,8 @@ abstract final class GpxFlightCodec {
     String? serverFlightId;
     String? boundAccountBucket;
     String? clubId;
+    String? uploadRejectReason;
+    var uploadPermanentFailure = false;
     var syncState = LocalFlightCloudSyncState.localOnly;
     var uploaded = false;
     if (flightTag != null) {
@@ -154,15 +197,13 @@ abstract final class GpxFlightCodec {
       serverFlightId = _attr(attrs, 'serverFlightId');
       boundAccountBucket = _attr(attrs, 'boundAccountBucket');
       clubId = _attr(attrs, 'clubId');
+      uploadRejectReason = _attr(attrs, 'uploadRejectReason');
+      uploadPermanentFailure = _attr(attrs, 'uploadPermanentFailure') == 'true';
       syncState = cloudSyncStateFromStorage(_attr(attrs, 'syncState'));
       uploaded = _attr(attrs, 'uploaded') == 'true' || syncState == LocalFlightCloudSyncState.cloudSaved;
     }
-
-    if (id == null || id.isEmpty) {
-      final nameMatch = RegExp(r'<name>([^<]*)</name>').firstMatch(raw);
-      if (nameMatch != null && fixes.isNotEmpty) {
-        id = 'recovered_${fixes.first.timeMs}';
-      }
+    if (tail == null && aircraftIdMatch != null) {
+      tail = LocalFlight.sanitizeTail(aircraftIdMatch.group(1));
     }
 
     if (flightUuid == null || flightUuid.isEmpty) {
@@ -189,6 +230,8 @@ abstract final class GpxFlightCodec {
       boundAccountBucket: boundAccountBucket,
       clubId: clubId,
       serverFlightId: serverFlightId,
+      cloudUploadPermanentFailure: uploadPermanentFailure,
+      lastUploadRejectReason: uploadRejectReason,
     );
 
     return GpxParseResult(
@@ -226,7 +269,8 @@ abstract final class GpxFlightCodec {
     await tmp.rename(dest.path);
   }
 
-  static Future<bool> _supportsFsync() async => Platform.isAndroid || Platform.isIOS || Platform.isLinux;
+  static Future<bool> _supportsFsync() async =>
+      Platform.isAndroid || Platform.isIOS || Platform.isLinux;
 
   static bool _looksComplete(String raw) => raw.trimRight().endsWith('</gpx>');
 
@@ -243,9 +287,13 @@ abstract final class GpxFlightCodec {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
 
+  /// GPX coordinates must not use scientific notation (e.g. `1e-7`).
   static String _coord(double v) {
-    final s = v.toString();
-    if (s.contains('e') || s.contains('E')) return v.toString();
+    var s = v.toStringAsFixed(7);
+    if (s.contains('.')) {
+      s = s.replaceFirst(RegExp(r'0+$'), '');
+      s = s.replaceFirst(RegExp(r'\.$'), '');
+    }
     return s;
   }
 
@@ -260,11 +308,11 @@ abstract final class GpxFlightCodec {
     }
   }
 
-  /// Safe export file name: `FlightVis_yyyy-mm-dd_HHmm_<tailOrId>.gpx`
+  /// Safe export file name: `FlightVis_yyyy-mm-dd_HHmm_<tailOrLabel>.gpx`
   static String exportFileName(LocalFlight flight) {
     final dt = DateTime.fromMillisecondsSinceEpoch(flight.startedAtMs).toUtc();
     String two(int v) => v.toString().padLeft(2, '0');
-    final slug = (flight.tail ?? flight.id)
+    final slug = (flight.tail ?? 'vuelo')
         .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')
         .replaceAll(RegExp(r'_+'), '_');
     final trimmed = slug.length > 48 ? slug.substring(0, 48) : slug;

@@ -68,6 +68,76 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     }
   }
 
+  Future<void> _retryCloudSync(LocalFlight flight) async {
+    if (_busy || widget.gpxUploadWorker == null) return;
+    if (flight.cloudUploadPermanentFailure) return;
+    var updated = flight;
+    if (flight.lastUploadRejectReason == 'invalid_tail') {
+      final edited = await _showEditTailForRetry(flight);
+      if (edited == null) return;
+      final sanitized = LocalFlight.sanitizeTail(edited);
+      if (sanitized == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.pilotL10n.errorInvalidTail)),
+        );
+        return;
+      }
+      updated = flight.copyWith(
+        tail: sanitized,
+        clearLastUploadRejectReason: true,
+      );
+      await widget.store.save(updated, bucket: widget.accountBucket);
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.gpxUploadWorker!.retryFlight(updated, widget.accountBucket);
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<String?> _showEditTailForRetry(LocalFlight flight) {
+    final l10n = context.pilotL10n;
+    final controller = TextEditingController(text: flight.tail ?? '');
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.localFlightSyncRetry),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(l10n.errorInvalidTail),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              maxLength: LocalFlight.maxTailLength,
+              decoration: InputDecoration(
+                labelText: l10n.localFlightTailLabel,
+                hintText: l10n.localFlightTailHint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancelButton),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(l10n.localFlightSyncRetry),
+          ),
+        ],
+      ),
+    ).whenComplete(controller.dispose);
+  }
+
   Future<void> _load() async {
     final items = await widget.store.listFlights(bucket: widget.accountBucket);
     var legacyCount = 0;
@@ -399,16 +469,12 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                               children: [
                                 if (flight.cloudSyncState ==
                                         LocalFlightCloudSyncState.failed &&
+                                    !flight.cloudUploadPermanentFailure &&
                                     widget.gpxUploadWorker != null)
                                   TextButton(
                                     onPressed: _busy
                                         ? null
-                                        : () => widget.gpxUploadWorker!
-                                            .retryFlight(
-                                              flight,
-                                              widget.accountBucket,
-                                            )
-                                            .then((_) => _load()),
+                                        : () => _retryCloudSync(flight),
                                     child: Text(l10n.localFlightSyncRetry),
                                   ),
                                 if (_isSignedInBucket &&

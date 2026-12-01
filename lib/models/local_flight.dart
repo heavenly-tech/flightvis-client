@@ -17,6 +17,8 @@ class LocalFlight {
     this.boundAccountBucket,
     this.clubId,
     this.serverFlightId,
+    this.cloudUploadPermanentFailure = false,
+    this.lastUploadRejectReason,
   });
 
   static const int maxTailLength = 16;
@@ -33,8 +35,7 @@ class LocalFlight {
   /// Optional sanitized uppercase tail label (`[A-Z0-9-]`, max 16 chars).
   final String? tail;
 
-  /// Chronological fixes `[t_ms, lat, lon, alt|null]`, capped at
-  /// [maxFixesPerFlight].
+  /// Chronological fixes for persistence (no count cap on recorded flights).
   final List<LocalFix> fixes;
 
   /// True when [cloudSyncState] is [LocalFlightCloudSyncState.cloudSaved].
@@ -54,6 +55,12 @@ class LocalFlight {
   /// Live-tracked flight id from `POST /api/flights` (skip GPX cloud import).
   final String? serverFlightId;
 
+  /// After a manual cloud import retry still fails (e.g. `400 invalid_gpx`).
+  final bool cloudUploadPermanentFailure;
+
+  /// Machine reason from the last rejected import (`invalid_gpx`, `invalid_tail`, …).
+  final String? lastUploadRejectReason;
+
   Duration get duration {
     final diff = endedAtMs - startedAtMs;
     return Duration(milliseconds: diff < 0 ? 0 : diff);
@@ -70,16 +77,35 @@ class LocalFlight {
     return filtered.substring(0, maxTailLength);
   }
 
-  /// Trims [fixes] to at most [maxFixesPerFlight], keeping the most recent
-  /// fixes in chronological order.
+  /// Filters invalid coordinates. Recorded flights keep every fix (no cap).
   static List<LocalFix> capFixes(List<LocalFix> fixes) {
+    return List<LocalFix>.unmodifiable(
+      fixes.where((f) => f.hasValidCoordinates),
+    );
+  }
+
+  /// Even decimation for oversized in-memory trails (keeps first and last fix).
+  static List<LocalFix> decimateFixes(
+    List<LocalFix> fixes, {
+    int maxPoints = maxFixesPerFlight,
+  }) {
     final valid = fixes.where((f) => f.hasValidCoordinates).toList();
-    if (valid.length <= maxFixesPerFlight) {
+    if (valid.length <= maxPoints) {
       return List<LocalFix>.unmodifiable(valid);
     }
-    return List<LocalFix>.unmodifiable(
-      valid.sublist(valid.length - maxFixesPerFlight),
-    );
+    if (maxPoints < 2) {
+      return List<LocalFix>.unmodifiable([valid.first]);
+    }
+    final out = <LocalFix>[valid.first];
+    final middleBudget = maxPoints - 2;
+    final middleCount = valid.length - 2;
+    for (var i = 1; i <= middleBudget; i++) {
+      final src =
+          ((i * (middleCount + 1)) / (middleBudget + 1)).floor().clamp(1, valid.length - 2);
+      out.add(valid[src]);
+    }
+    out.add(valid.last);
+    return List<LocalFix>.unmodifiable(out);
   }
 
   LocalFlight copyWith({
@@ -99,6 +125,9 @@ class LocalFlight {
     bool clearClubId = false,
     String? serverFlightId,
     bool clearServerFlightId = false,
+    bool? cloudUploadPermanentFailure,
+    String? lastUploadRejectReason,
+    bool clearLastUploadRejectReason = false,
   }) =>
       LocalFlight(
         id: id ?? this.id,
@@ -118,6 +147,11 @@ class LocalFlight {
         serverFlightId: clearServerFlightId
             ? null
             : (serverFlightId ?? this.serverFlightId),
+        cloudUploadPermanentFailure:
+            cloudUploadPermanentFailure ?? this.cloudUploadPermanentFailure,
+        lastUploadRejectReason: clearLastUploadRejectReason
+            ? null
+            : (lastUploadRejectReason ?? this.lastUploadRejectReason),
       );
 
   bool get skipCloudImport =>
@@ -137,6 +171,9 @@ class LocalFlight {
         if (boundAccountBucket != null) 'boundAccountBucket': boundAccountBucket,
         if (clubId != null) 'clubId': clubId,
         if (serverFlightId != null) 'serverFlightId': serverFlightId,
+        'cloudUploadPermanentFailure': cloudUploadPermanentFailure,
+        if (lastUploadRejectReason != null)
+          'lastUploadRejectReason': lastUploadRejectReason,
         'fixes': [
           for (final f in fixes)
             [
@@ -201,6 +238,9 @@ class LocalFlight {
       boundAccountBucket: (json['boundAccountBucket'] as String?)?.trim(),
       clubId: (json['clubId'] as String?)?.trim(),
       serverFlightId: (json['serverFlightId'] as String?)?.trim(),
+      cloudUploadPermanentFailure: json['cloudUploadPermanentFailure'] == true,
+      lastUploadRejectReason:
+          (json['lastUploadRejectReason'] as String?)?.trim(),
     );
   }
 }

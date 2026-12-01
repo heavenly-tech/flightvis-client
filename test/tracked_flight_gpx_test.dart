@@ -57,11 +57,13 @@ void main() {
           required String gpxBody,
           required String flightUuid,
           String? clubId,
+          String? tail,
         }) =>
             client.importMeFlight(
               gpxBody: gpxBody,
               flightUuid: flightUuid,
               clubId: clubId,
+              tail: tail,
             ),
         currentAccountBucket: () => 'acct_live',
         hasAuth: () => true,

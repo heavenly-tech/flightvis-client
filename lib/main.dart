@@ -173,11 +173,13 @@ class _FlightVisAppState extends State<FlightVisApp>
         required String gpxBody,
         required String flightUuid,
         String? clubId,
+        String? tail,
       }) =>
           widget.repo.client.importMeFlight(
             gpxBody: gpxBody,
             flightUuid: flightUuid,
             clubId: clubId,
+            tail: tail,
           ),
       currentAccountBucket: () {
         final bucket = _currentFlightBucket;
