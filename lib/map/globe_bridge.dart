@@ -30,6 +30,11 @@ const Duration globeBridgeLivenessSilenceTimeout = Duration(seconds: 10);
 /// How often to probe WebView JS + send bridge `ping` while foregrounded.
 const Duration globeBridgeLivenessProbeInterval = Duration(seconds: 3);
 
+/// Default aircraft label for in-flight own-track payloads when no tail was entered.
+///
+/// Must satisfy embed v1 `isValidBoundedString` (non-empty, `<= 16`, no controls).
+const String globeBridgeLocalOwnTailPlaceholder = 'LOCAL';
+
 final RegExp _controlCharsRe = RegExp(r'[\x00-\x1f\x7f]');
 
 const Set<String> _debugLoopbackHosts = {
@@ -352,7 +357,10 @@ List<GlobeBridgeFlight> buildGlobeBridgeFlights({
     final effectiveOwnPoints = ownTrailPoints.isNotEmpty
         ? ownTrailPoints
         : (ownLatestFix != null ? <LocalFix>[ownLatestFix] : const <LocalFix>[]);
-    final cleanTail = sanitizeGlobeBridgeTail(ownTail);
+    final cleanTail = sanitizeGlobeBridgeTail(ownTail) ??
+        (effectiveOwnPoints.isNotEmpty
+            ? globeBridgeLocalOwnTailPlaceholder
+            : null);
     final cleanId = sanitizeGlobeBridgeId(ownFlightId) ?? 'own';
     if (effectiveOwnPoints.isNotEmpty && cleanTail != null) {
       final pts = <GlobeBridgePoint>[];
