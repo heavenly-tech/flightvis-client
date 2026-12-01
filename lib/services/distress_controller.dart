@@ -11,9 +11,13 @@ import '../storage/distress_queue_store.dart';
 import '../storage/preferences_store.dart';
 import 'distress_fix_buffer.dart';
 import 'distress_id.dart';
+import 'distress_payload.dart';
 import 'distress_worker.dart';
+import 'distress_upload_gate.dart';
 
-enum DistressSendStatus { idle, sent, queued, retrying }
+enum DistressSendStatus { idle, sent, queued, retrying, failed }
+
+typedef DistressClubIdResolver = Future<String?> Function();
 
 class DistressFlightContext {
   const DistressFlightContext({
@@ -33,47 +37,31 @@ class DistressFlightContext {
   final String flightMode;
 }
 
-List<List<num>> trackRowsFromFixes(Iterable<LocalFix> fixes) {
-  return [
-    for (final f in fixes)
-      [
-        f.timeMs,
-        f.latitude,
-        f.longitude,
-        if (f.altitude != null && f.altitude!.isFinite) f.altitude!,
-      ],
-  ];
-}
-
-DistressFixPayload? fixPayloadFromLocal(LocalFix? fix) {
-  if (fix == null || !fix.hasValidCoordinates) return null;
-  return DistressFixPayload(
-    t: fix.timeMs,
-    lat: fix.latitude,
-    lon: fix.longitude,
-    altM: fix.altitude,
-    speedKt: fix.speed,
-    courseDeg: fix.bearing,
-  );
-}
-
 class DistressController extends ChangeNotifier {
   DistressController({
     required this.client,
     required this.prefs,
     required this.queue,
     required this.worker,
+    this.clubIdResolver,
+    this.accountId,
+    this.ownsWorker = true,
     DistressFixBuffer? fixBuffer,
     EmergencyNumbersConfig emergencyNumbers = EmergencyNumbersConfig.chileDefault,
   })  : _fixBuffer = fixBuffer ?? DistressFixBuffer(),
         _emergencyNumbers = emergencyNumbers {
     worker.onServerResponse = _onServerResponse;
+    worker.onPermanentFailure = _onPermanentFailure;
     unawaited(_resumeFromPrefs());
+    unawaited(refreshClubBinding());
   }
 
   final FlightVisClient client;
   final PreferencesStore prefs;
   final FileDistressQueueStore queue;
+  final DistressClubIdResolver? clubIdResolver;
+  final String? accountId;
+  final bool ownsWorker;
   @visibleForTesting
   final DistressWorker worker;
   final DistressFixBuffer _fixBuffer;
@@ -87,14 +75,23 @@ class DistressController extends ChangeNotifier {
   bool _active = false;
   String? _alertUuid;
   String? _resolvedBy;
+  String? _resolvedClubId;
+  String? _lastError;
   DistressSendStatus _sendStatus = DistressSendStatus.idle;
 
   bool get isActive => _active;
   String? get alertUuid => _alertUuid;
   String? get resolvedBy => _resolvedBy;
+  String? get lastError => _lastError;
   DistressSendStatus get sendStatus => _sendStatus;
   EmergencyNumbersConfig get emergencyNumbers => _emergencyNumbers;
   DistressFixBuffer get fixBufferForTest => _fixBuffer;
+
+  bool get canNotifyClub =>
+      _context.signedIn &&
+      client.hasAnySession &&
+      _resolvedClubId != null &&
+      _resolvedClubId!.isNotEmpty;
 
   String get disclaimerSentence => _emergencyNumbers.distressDisclaimerSentence();
 
@@ -121,6 +118,14 @@ class DistressController extends ChangeNotifier {
 
   void setContext(DistressFlightContext context) {
     _context = context;
+    unawaited(refreshClubBinding());
+  }
+
+  Future<void> refreshClubBinding() async {
+    final resolved = await clubIdResolver?.call() ??
+        _context.clubId ??
+        prefs.activeClubId();
+    _resolvedClubId = (resolved != null && resolved.isNotEmpty) ? resolved : null;
     notifyListeners();
   }
 
@@ -129,7 +134,6 @@ class DistressController extends ChangeNotifier {
     _fixSub = stream.listen(onFix);
   }
 
-  /// Forked fix tap (does not alter recording / upload queues).
   void onFix(LocalFix fix) => _fixBuffer.addFix(fix);
 
   Future<void> _resumeFromPrefs() async {
@@ -143,11 +147,45 @@ class DistressController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> raiseAlert({
+  DistressRequestBody _buildBody({
+    required DistressAction action,
+    required String alertUuid,
+    required DistressFixPayload fix,
+    List<LocalFix> trackFixes = const [],
+  }) {
+    return DistressRequestBody(
+      action: action,
+      alertUuid: alertUuid,
+      clubId: _resolvedClubId,
+      flightId: _context.flightId,
+      aircraft: distressAircraftMap(
+        registration: _context.registration,
+        aircraftType: _context.aircraftType,
+      ),
+      fix: fix,
+      track: distressTrackRowsFromFixes(trackFixes),
+      appVersion: AppVersion.label,
+    );
+  }
+
+  Future<bool> raiseAlert({
     required Future<String?> Function() deviceTokenProvider,
   }) async {
-    if (!_context.signedIn || !client.hasAnySession) return;
-    if (_active) return;
+    _lastError = null;
+    if (!_context.signedIn || !client.hasAnySession) return false;
+    if (_active) return false;
+    await refreshClubBinding();
+    if (!canNotifyClub) {
+      _lastError = 'no_club';
+      notifyListeners();
+      return false;
+    }
+    final fixPayload = distressFixFromBuffer(_fixBuffer);
+    if (fixPayload == null) {
+      _lastError = 'no_fix';
+      notifyListeners();
+      return false;
+    }
     final uuid = newDistressAlertUuid();
     _alertUuid = uuid;
     _active = true;
@@ -155,38 +193,30 @@ class DistressController extends ChangeNotifier {
     _sendStatus = DistressSendStatus.queued;
     await prefs.setDistressActiveAlertUuid(uuid);
     final fixes = _fixBuffer.fixesForRaise();
-    final latest = _fixBuffer.latestFix();
-    final body = DistressRequestBody(
+    final body = _buildBody(
       action: DistressAction.raise,
       alertUuid: uuid,
-      clubId: _context.flightMode == 'club' ? _context.clubId : null,
-      flightId: _context.flightId,
-      aircraft: _aircraftMap(),
-      fix: fixPayloadFromLocal(latest),
-      track: trackRowsFromFixes(fixes),
-      appVersion: AppVersion.label,
+      fix: fixPayload,
+      trackFixes: fixes,
     );
     final item = await queue.allocate(
       alertUuid: uuid,
       action: DistressAction.raise,
       bodyJson: body.toJson(),
       raiseMustAck: true,
+      accountId: accountId,
     );
     await queue.enqueue(item);
+    DistressUploadGate.hasUnackedRaise = () => true;
+    DistressUploadGate.armBoundedBlock(
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
     worker.deviceTokenProvider = deviceTokenProvider;
+    worker.accountIdProvider = () => accountId;
     worker.kick();
     _startUpdateTimer();
     notifyListeners();
-  }
-
-  Map<String, String>? _aircraftMap() {
-    final reg = _context.registration?.trim();
-    final type = _context.aircraftType?.trim();
-    if (reg == null || reg.isEmpty) return null;
-    return {
-      'registration': reg,
-      if (type != null && type.isNotEmpty) 'type': type,
-    };
+    return true;
   }
 
   void _startUpdateTimer() {
@@ -200,21 +230,19 @@ class DistressController extends ChangeNotifier {
     if (!_active || _alertUuid == null) return;
     final delta = _fixBuffer.fixesSinceLastSend();
     if (delta.isEmpty) return;
-    final latest = _fixBuffer.latestFix();
-    final body = DistressRequestBody(
+    final fixPayload = distressFixFromBuffer(_fixBuffer);
+    if (fixPayload == null) return;
+    final body = _buildBody(
       action: DistressAction.update,
       alertUuid: _alertUuid!,
-      clubId: _context.flightMode == 'club' ? _context.clubId : null,
-      flightId: _context.flightId,
-      aircraft: _aircraftMap(),
-      fix: fixPayloadFromLocal(latest),
-      track: trackRowsFromFixes(delta),
-      appVersion: AppVersion.label,
+      fix: fixPayload,
+      trackFixes: delta,
     );
     final item = await queue.allocate(
       alertUuid: _alertUuid!,
       action: DistressAction.update,
       bodyJson: body.toJson(),
+      accountId: accountId,
     );
     await queue.enqueue(item);
     _fixBuffer.markSent(delta);
@@ -228,17 +256,18 @@ class DistressController extends ChangeNotifier {
   }) async {
     if (!_active || _alertUuid == null) return;
     final uuid = _alertUuid!;
-    final body = DistressRequestBody(
+    final fixPayload = distressFixFromBuffer(_fixBuffer);
+    if (fixPayload == null) return;
+    final body = _buildBody(
       action: DistressAction.cancel,
       alertUuid: uuid,
-      clubId: _context.flightMode == 'club' ? _context.clubId : null,
-      flightId: _context.flightId,
-      appVersion: AppVersion.label,
+      fix: fixPayload,
     );
     final item = await queue.allocate(
       alertUuid: uuid,
       action: DistressAction.cancel,
       bodyJson: body.toJson(),
+      accountId: accountId,
     );
     await queue.enqueue(item);
     worker.deviceTokenProvider = deviceTokenProvider;
@@ -257,6 +286,15 @@ class DistressController extends ChangeNotifier {
     _sendStatus = worker.pendingCount > 0
         ? DistressSendStatus.retrying
         : DistressSendStatus.sent;
+    notifyListeners();
+  }
+
+  void _onPermanentFailure(DistressQueuedRequest item, Object error) {
+    if (item.action == DistressAction.raise && item.raiseMustAck) {
+      _clearLocalAlert();
+      _lastError = error.toString();
+      _sendStatus = DistressSendStatus.failed;
+    }
     notifyListeners();
   }
 
@@ -291,7 +329,9 @@ class DistressController extends ChangeNotifier {
   void dispose() {
     _updateTimer?.cancel();
     unawaited(_fixSub?.cancel());
-    worker.dispose();
+    if (ownsWorker) {
+      worker.dispose();
+    }
     super.dispose();
   }
 }

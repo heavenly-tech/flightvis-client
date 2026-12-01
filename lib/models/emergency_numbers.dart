@@ -40,6 +40,19 @@ class EmergencyNumbersConfig {
     return EmergencyNumbersConfig(parsed);
   }
 
+  static EmergencyNumbersConfig mergeEntries(
+    EmergencyNumbersConfig base,
+    EmergencyNumbersConfig extra,
+  ) {
+  final seen = <String>{};
+    final out = <EmergencyNumber>[];
+    for (final e in [...base.entries, ...extra.entries]) {
+      final key = '${e.number}|${e.label}';
+      if (seen.add(key)) out.add(e);
+    }
+    return EmergencyNumbersConfig(out);
+  }
+
   /// Parses optional `emergencyNumbers` from a server JSON object.
   static EmergencyNumbersConfig mergeFromServer(
     Map<String, dynamic>? json, {
@@ -49,7 +62,8 @@ class EmergencyNumbersConfig {
     final raw = json['emergencyNumbers'];
     if (raw == null) return fallback;
     final parsed = fromJsonList(raw);
-    return parsed.entries.isEmpty ? fallback : parsed;
+    if (parsed.entries.isEmpty) return fallback;
+    return mergeEntries(chileDefault, parsed);
   }
 
   String formatEntriesClause() {
@@ -61,6 +75,7 @@ class EmergencyNumbersConfig {
   String distressDisclaimerSentence() {
     final clause = formatEntriesClause();
     return 'Esta alerta complementa, no reemplaza, a 121.5 MHz, al ATC, al ELT '
-        'y a los números de emergencia ($clause).';
+        'y a los números de emergencia ($clause). '
+        'FlightVis no llama a servicios de emergencia; solo avisa a tu club.';
   }
 }

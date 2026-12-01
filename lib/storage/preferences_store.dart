@@ -316,6 +316,13 @@ class PreferencesStore {
   Future<void> clearPendingCheckin() => setPendingCheckin(slug: null, token: null);
 
   Future<void> setActiveClub({String? slug, String? name, String? clubId}) async {
+    final previousSlug = activeClubSlug();
+    if (slug != null &&
+        slug.isNotEmpty &&
+        slug != previousSlug &&
+        (clubId == null || clubId.trim().isEmpty)) {
+      await _prefs.remove(activeClubIdKey);
+    }
     if (slug == null || slug.isEmpty) {
       await _prefs.remove(activeClubSlugKey);
       await _prefs.remove(activeClubIdKey);

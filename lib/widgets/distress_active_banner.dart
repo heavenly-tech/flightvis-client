@@ -20,6 +20,7 @@ class DistressActiveBanner extends StatelessWidget {
       DistressSendStatus.sent => l10n.distressStatusSent,
       DistressSendStatus.queued => l10n.distressStatusQueued,
       DistressSendStatus.retrying => l10n.distressStatusRetrying,
+      DistressSendStatus.failed => l10n.distressStatusFailed,
       DistressSendStatus.idle => '',
     };
   }

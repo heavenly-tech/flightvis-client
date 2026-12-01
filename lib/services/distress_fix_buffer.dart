@@ -37,6 +37,8 @@ class DistressFixBuffer {
 
   LocalFix? latestFix() => _fixes.isEmpty ? null : _fixes.last;
 
+  LocalFix? latestValidFix() => latestFix();
+
   List<LocalFix> fixesForRaise() {
     _prune();
     final slice = _fixes.length > maxRaisePoints

@@ -36,7 +36,7 @@ class DistressFixPayload {
         't': t,
         'lat': lat,
         'lon': lon,
-        if (altM != null && altM!.isFinite) 'altM': altM,
+        'altM': altM != null && altM!.isFinite ? altM : null,
         if (speedKt != null && speedKt!.isFinite) 'speedKt': speedKt,
         if (courseDeg != null && courseDeg!.isFinite) 'courseDeg': courseDeg,
       };
@@ -46,10 +46,10 @@ class DistressRequestBody {
   const DistressRequestBody({
     required this.action,
     required this.alertUuid,
+    required this.fix,
     this.clubId,
     this.flightId,
     this.aircraft,
-    this.fix,
     this.track = const [],
     this.batteryPct,
     required this.appVersion,
@@ -61,8 +61,8 @@ class DistressRequestBody {
   final String? clubId;
   final String? flightId;
   final Map<String, String>? aircraft;
-  final DistressFixPayload? fix;
-  final List<List<num>> track;
+  final DistressFixPayload fix;
+  final List<List<Object?>> track;
   final int? batteryPct;
   final String appVersion;
   final String? message;
@@ -77,7 +77,7 @@ class DistressRequestBody {
         if (clubId != null && clubId!.isNotEmpty) 'clubId': clubId,
         if (flightId != null && flightId!.isNotEmpty) 'flightId': flightId,
         if (aircraft != null) 'aircraft': aircraft,
-        if (fix != null) 'fix': fix!.toJson(),
+        'fix': fix.toJson(),
         'track': track,
         if (batteryPct != null) 'batteryPct': batteryPct!.clamp(0, 100),
         'appVersion': appVersion,

@@ -25,8 +25,6 @@ import '../storage/fix_upload_queue.dart';
 import '../storage/local_flight_store.dart';
 import '../widgets/globe_view.dart';
 import '../services/distress_controller.dart';
-import '../services/distress_worker.dart';
-import '../storage/distress_queue_store.dart';
 import '../widgets/distress_active_banner.dart';
 import '../widgets/distress_button.dart';
 import '../widgets/tracking_map_card.dart';
@@ -178,17 +176,8 @@ class _TrackingScreenState extends State<TrackingScreen>
     if (widget.distressController != null) return;
     if (!widget.autoStartDistress) return;
     if (AppConfig.screenshotTest) return;
-    final queue = FileDistressQueueStore();
-    final worker = DistressWorker(
-      queue: queue,
-      postDistress: (body, {deviceToken}) =>
-          widget.repo.client.postMeDistress(body, deviceToken: deviceToken),
-    );
-    _ownedDistressController = DistressController(
-      client: widget.repo.client,
-      prefs: widget.repo.prefs,
-      queue: queue,
-      worker: worker,
+    _ownedDistressController = widget.repo.distress.createController(
+      flightClubId: widget.clubId,
     );
     _ownedDistressController!.setContext(
       DistressFlightContext(

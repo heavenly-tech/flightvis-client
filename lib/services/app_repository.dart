@@ -10,6 +10,7 @@ import '../storage/local_flight_store.dart';
 import '../storage/pending_magic_link_markers.dart';
 import '../storage/preferences_store.dart';
 import '../storage/secure_store.dart';
+import 'distress_service.dart';
 
 typedef InstallIdProvider = Future<String> Function();
 typedef DeviceModelProvider = Future<String?> Function();
@@ -33,6 +34,9 @@ class AppRepository {
   final InstallIdProvider _installIdProvider;
   final DeviceModelProvider _deviceModelProvider;
   final DateTime Function() _clock;
+
+  DistressService? _distressService;
+  DistressService get distress => _distressService ??= DistressService(repo: this);
 
   int nowMs() => _clock().millisecondsSinceEpoch;
 

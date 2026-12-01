@@ -34,6 +34,7 @@ class _DistressButtonState extends State<DistressButton> {
 
   void _onHoldStart() {
     if (widget.controller.isActive) return;
+    if (!widget.signedIn || !widget.controller.canNotifyClub) return;
     _holdTicks = 0;
     _holdTimer?.cancel();
     _holdTimer = Timer.periodic(const Duration(milliseconds: _holdTickMs), (_) {
@@ -54,7 +55,7 @@ class _DistressButtonState extends State<DistressButton> {
   Future<void> _openConfirm() async {
     if (!mounted) return;
     setState(() => _holdProgress = 0);
-    if (!widget.signedIn) return;
+    if (!widget.signedIn || !widget.controller.canNotifyClub) return;
     final l10n = context.pilotL10n;
     if (widget.controller.needsFirstUseDisclaimer()) {
       final ack = await showDialog<bool>(
@@ -176,9 +177,11 @@ class _DistressButtonState extends State<DistressButton> {
         ),
         const SizedBox(height: 6),
         Text(
-          widget.signedIn
-              ? l10n.distressHoldHintSignedIn
-              : l10n.distressHoldHintSignedOut,
+          !widget.signedIn
+              ? l10n.distressHoldHintSignedOut
+              : widget.controller.canNotifyClub
+                  ? l10n.distressHoldHintSignedIn
+                  : l10n.distressNoClubHint,
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall,
         ),

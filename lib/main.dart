@@ -179,6 +179,9 @@ class _FlightVisAppState extends State<FlightVisApp>
     if (widget.bindPlatformDeepLinks) {
       _deepLinks.bind(_onDeepLink);
     }
+    if (widget.autoStartDistress && !AppConfig.screenshotTest) {
+      widget.repo.distress.ensureStarted();
+    }
     _restore();
     flightVisAppOnLoggedInTestHook = _onLoggedIn;
   }
@@ -617,6 +620,8 @@ class _FlightVisAppState extends State<FlightVisApp>
   /// L-93: purge native durable queue, active flight tag, and prior-account
   /// Dart upload queues on logout, session expiry, or account switch.
   Future<void> _clearL93AuthState() async {
+    await widget.repo.distress.clearOnAuthReset();
+    unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
     await _tracking.nativeFixQueue.clearAll();
     if (widget.uploadQueue != null) {
       await clearFixUploadQueueCoordinated(

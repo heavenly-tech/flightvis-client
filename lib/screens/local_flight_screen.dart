@@ -15,10 +15,8 @@ import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_start_mode.dart';
 import '../services/local_flight_recorder.dart';
-import '../storage/distress_queue_store.dart';
 import '../storage/local_flight_store.dart';
 import '../services/distress_controller.dart';
-import '../services/distress_worker.dart';
 import '../widgets/distress_active_banner.dart';
 import '../widgets/distress_button.dart';
 import '../widgets/tracking_map_card.dart';
@@ -109,18 +107,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
     if (widget.distressController != null) return;
     if (!widget.autoStartDistress) return;
     if (AppConfig.screenshotTest) return;
-    final queue = FileDistressQueueStore();
-    final worker = DistressWorker(
-      queue: queue,
-      postDistress: (body, {deviceToken}) =>
-          widget.repo.client.postMeDistress(body, deviceToken: deviceToken),
-    );
-    _ownedDistressController = DistressController(
-      client: widget.repo.client,
-      prefs: widget.repo.prefs,
-      queue: queue,
-      worker: worker,
-    );
+    _ownedDistressController = widget.repo.distress.createController();
     _ownedDistressController!.setContext(
       DistressFlightContext(
         signedIn: widget.repo.client.hasAnySession,

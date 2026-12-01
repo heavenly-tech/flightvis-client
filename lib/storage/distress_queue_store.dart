@@ -5,6 +5,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../api/distress_types.dart';
 
+const distressQueueMaxItems = 48;
+
 class DistressQueuedRequest {
   const DistressQueuedRequest({
     required this.id,
@@ -15,6 +17,7 @@ class DistressQueuedRequest {
     this.nextAttemptMs,
     required this.enqueuedAtMs,
     this.raiseMustAck = false,
+    this.accountId,
   });
 
   final int id;
@@ -27,6 +30,9 @@ class DistressQueuedRequest {
 
   /// When true (raise), remove only after a 2xx acknowledgement.
   final bool raiseMustAck;
+
+  /// Owning account id for multi-user device isolation (M-42).
+  final String? accountId;
 
   Map<String, dynamic> toStorageJson() => {
         'id': id,
@@ -41,6 +47,7 @@ class DistressQueuedRequest {
         if (nextAttemptMs != null) 'nextAttemptMs': nextAttemptMs,
         'enqueuedAtMs': enqueuedAtMs,
         'raiseMustAck': raiseMustAck,
+        if (accountId != null && accountId!.isNotEmpty) 'accountId': accountId,
       };
 
   static DistressQueuedRequest? fromStorageJson(Map<String, dynamic> json) {
@@ -65,32 +72,40 @@ class DistressQueuedRequest {
       enqueuedAtMs: (json['enqueuedAtMs'] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch,
       raiseMustAck: json['raiseMustAck'] == true,
+      accountId: json['accountId'] as String?,
     );
   }
 
   DistressQueuedRequest copyWith({
     int? attempt,
     int? nextAttemptMs,
+    Map<String, dynamic>? bodyJson,
   }) =>
       DistressQueuedRequest(
         id: id,
         alertUuid: alertUuid,
         action: action,
-        bodyJson: bodyJson,
+        bodyJson: bodyJson ?? this.bodyJson,
         attempt: attempt ?? this.attempt,
         nextAttemptMs: nextAttemptMs,
         enqueuedAtMs: enqueuedAtMs,
         raiseMustAck: raiseMustAck,
+        accountId: accountId,
       );
 }
 
 abstract class DistressQueueStore {
   Future<void> enqueue(DistressQueuedRequest item);
-  Future<DistressQueuedRequest?> peekReady({required int nowMs});
+  Future<DistressQueuedRequest?> peekReady({
+    required int nowMs,
+    String? accountId,
+  });
   Future<void> remove(int id);
   Future<void> update(DistressQueuedRequest item);
   Future<int> pendingCount();
   Future<List<DistressQueuedRequest>> allItems();
+  Future<void> purgeAll();
+  Future<void> purgeExceptAccount(String accountId);
 }
 
 class FileDistressQueueStore implements DistressQueueStore {
@@ -162,23 +177,66 @@ class FileDistressQueueStore implements DistressQueueStore {
   @override
   Future<void> enqueue(DistressQueuedRequest item) => _serialized(() async {
         await _ensureLoaded();
+        if (item.action == DistressAction.update) {
+          _items.removeWhere(
+            (e) =>
+                e.alertUuid == item.alertUuid &&
+                e.action == DistressAction.update,
+          );
+        }
         _items.add(item);
+        _enforceCap();
         _items.sort((a, b) => a.enqueuedAtMs.compareTo(b.enqueuedAtMs));
         await _persist();
       });
 
+  void _enforceCap() {
+    while (_items.length > distressQueueMaxItems) {
+      final dropIdx = _items.indexWhere(
+        (e) => e.action == DistressAction.update,
+      );
+      if (dropIdx >= 0) {
+        _items.removeAt(dropIdx);
+        continue;
+      }
+      _items.removeAt(0);
+    }
+  }
+
   int _nowMs() => _clock().millisecondsSinceEpoch;
 
   @override
-  Future<DistressQueuedRequest?> peekReady({required int nowMs}) =>
+  Future<DistressQueuedRequest?> peekReady({
+    required int nowMs,
+    String? accountId,
+  }) =>
       _serialized(() async {
         await _ensureLoaded();
+        final ready = <DistressQueuedRequest>[];
         for (final item in _items) {
+          if (accountId != null &&
+              item.accountId != null &&
+              item.accountId != accountId) {
+            continue;
+          }
           final next = item.nextAttemptMs;
-          if (next == null || next <= nowMs) return item;
+          if (next == null || next <= nowMs) ready.add(item);
         }
-        return null;
+        if (ready.isEmpty) return null;
+        ready.sort((a, b) {
+          final pa = _priority(a);
+          final pb = _priority(b);
+          if (pa != pb) return pa.compareTo(pb);
+          return a.enqueuedAtMs.compareTo(b.enqueuedAtMs);
+        });
+        return ready.first;
       });
+
+  int _priority(DistressQueuedRequest item) => switch (item.action) {
+        DistressAction.cancel => 0,
+        DistressAction.update => 1,
+        DistressAction.raise => 2,
+      };
 
   @override
   Future<void> remove(int id) => _serialized(() async {
@@ -214,6 +272,7 @@ class FileDistressQueueStore implements DistressQueueStore {
     required DistressAction action,
     required Map<String, dynamic> bodyJson,
     bool raiseMustAck = false,
+    String? accountId,
   }) async {
     await _ensureLoaded();
     final item = DistressQueuedRequest(
@@ -223,7 +282,22 @@ class FileDistressQueueStore implements DistressQueueStore {
       bodyJson: bodyJson,
       enqueuedAtMs: _nowMs(),
       raiseMustAck: raiseMustAck,
+      accountId: accountId,
     );
     return item;
   }
+
+  @override
+  Future<void> purgeAll() => _serialized(() async {
+        await _ensureLoaded();
+        _items.clear();
+        await _persist();
+      });
+
+  @override
+  Future<void> purgeExceptAccount(String accountId) => _serialized(() async {
+        await _ensureLoaded();
+        _items.removeWhere((e) => e.accountId != accountId);
+        await _persist();
+      });
 }

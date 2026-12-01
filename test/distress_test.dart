@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flight_vis/api/distress_types.dart';
 import 'package:flight_vis/api/flight_vis_client.dart';
+import 'package:flight_vis/services/distress_club_resolver.dart';
 import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
 import 'package:flight_vis/models/emergency_numbers.dart';
@@ -49,6 +50,35 @@ DistressController _buildController({
     prefs: prefs,
     queue: queue as FileDistressQueueStore,
     worker: worker,
+    accountId: 'acct-test',
+    clubIdResolver: () async => resolveDistressClubId(
+      prefs: prefs,
+      account: prefs.cachedAccountProfile(),
+      flightClubId: null,
+    ),
+    ownsWorker: true,
+  );
+}
+
+Future<void> _seedActiveClub(PreferencesStore prefs) async {
+  await prefs.setActiveClub(slug: 'demo', name: 'Demo', clubId: 'club-uuid-1');
+  await prefs.setCachedAccountProfile(
+    AccountProfile(
+      id: 'acct-test',
+      email: 'pilot@test.com',
+      emailVerified: true,
+      activeMembershipId: 'mem-1',
+      memberships: const [
+        AccountMembership(
+          id: 'mem-1',
+          clubId: 'club-uuid-1',
+          slug: 'demo',
+          name: 'Demo',
+          role: 'pilot',
+          status: 'active',
+        ),
+      ],
+    ),
   );
 }
 
@@ -83,13 +113,16 @@ void main() {
       expect(text, isNot(contains('112')));
     });
 
-    test('server override replaces interpolated numbers', () {
-      final cfg = EmergencyNumbersConfig.fromJsonList([
-        {'number': '911', 'label': 'emergencias'},
-      ]);
+    test('server override adds numbers but keeps Chile defaults', () {
+      final cfg = EmergencyNumbersConfig.mergeFromServer({
+        'emergencyNumbers': [
+          {'number': '911', 'label': 'emergencias'},
+        ],
+      });
       final text = cfg.distressDisclaimerSentence();
       expect(text, contains('911 emergencias'));
-      expect(text, isNot(contains('133 Carabineros')));
+      expect(text, contains('133 Carabineros'));
+      expect(text, contains('FlightVis no llama a servicios de emergencia'));
     });
   });
 
@@ -112,9 +145,11 @@ void main() {
         queue: queue,
         seen: seen,
       );
+      await _seedActiveClub(prefs);
       controller.setContext(
         const DistressFlightContext(signedIn: true, flightId: 'f1'),
       );
+      await controller.refreshClubBinding();
 
       await tester.pumpWidget(
         PilotAppShell(
@@ -217,9 +252,11 @@ void main() {
       queue: queue,
       seen: [],
     );
+    await _seedActiveClub(prefs);
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'fid'),
     );
+    await controller.refreshClubBinding();
     final now = DateTime.now().millisecondsSinceEpoch;
     for (var i = 0; i < 650; i++) {
       controller.onFix(
@@ -237,16 +274,146 @@ void main() {
     expect(postedBody, isNotNull);
     expect(postedBody!['action'], 'raise');
     expect(postedBody!['fix'], isMap);
+    expect(postedBody!['clubId'], 'club-uuid-1');
     expect(postedBody!['appVersion'], isNotEmpty);
     final track = postedBody!['track'] as List<dynamic>;
     expect(track.length, lessThanOrEqualTo(600));
     expect(track.length, greaterThan(10));
+    for (final row in track) {
+      expect((row as List).length, 4);
+    }
+    controller.dispose();
+  });
+
+  test('cancel payload includes required fix and four-value track rows', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    Map<String, dynamic>? cancelBody;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '7' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'cancel') cancelBody = body;
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(
+      LocalFix(timeMs: t0, latitude: -33, longitude: -70),
+    );
+    await controller.raiseAlert(deviceTokenProvider: () async => '7' * 32);
+    await controller.confirmCancelAlert(
+      deviceTokenProvider: () async => '7' * 32,
+    );
+    await _drainWorker(controller);
+    expect(cancelBody, isNotNull);
+    expect(cancelBody!['fix'], isMap);
+    expect(cancelBody!['clubId'], 'club-uuid-1');
+    controller.dispose();
+  });
+
+  test('raise blocked without active club membership', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '8' * 32,
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(
+        signedIn: true,
+        flightMode: 'personal',
+        flightId: 'f',
+      ),
+    );
+    controller.onFix(
+      LocalFix(
+        timeMs: DateTime.now().millisecondsSinceEpoch,
+        latitude: -33,
+        longitude: -70,
+      ),
+    );
+    final ok = await controller.raiseAlert(
+      deviceTokenProvider: () async => '8' * 32,
+    );
+    expect(ok, isFalse);
+    expect(controller.isActive, isFalse);
+    controller.dispose();
+  });
+
+  test('400 permanent error drops raise without blocking cancel', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '9' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'raise') {
+          return http.Response(jsonEncode({'error': 'invalid'}), 400);
+        }
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+      sleep: (_) async {},
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(
+      LocalFix(timeMs: t0, latitude: -33, longitude: -70),
+    );
+    await controller.raiseAlert(deviceTokenProvider: () async => '9' * 32);
+    await _drainWorker(controller);
+    expect(calls, 1);
+    expect(controller.isActive, isFalse);
     controller.dispose();
   });
 
   test('offline queue persists and sends when client succeeds', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
     var calls = 0;
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
@@ -282,6 +449,7 @@ void main() {
     controller1.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
+    await controller1.refreshClubBinding();
     final t0 = DateTime.now().millisecondsSinceEpoch;
     controller1.onFix(
       LocalFix(timeMs: t0, latitude: -33, longitude: -70),
@@ -313,6 +481,7 @@ void main() {
   test('429 Retry-After delays retry', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
     var calls = 0;
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
@@ -348,6 +517,7 @@ void main() {
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
+    await controller.refreshClubBinding();
     final t0 = DateTime.now().millisecondsSinceEpoch;
     controller.onFix(
       LocalFix(timeMs: t0, latitude: -33, longitude: -70),
@@ -361,6 +531,7 @@ void main() {
   test('server resolved status clears active alert', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
       sessionId: 'sess',
@@ -386,6 +557,7 @@ void main() {
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
+    await controller.refreshClubBinding();
     final t0 = DateTime.now().millisecondsSinceEpoch;
     controller.onFix(
       LocalFix(timeMs: t0, latitude: -33, longitude: -70),
@@ -420,6 +592,7 @@ void main() {
   test('cancel enqueues cancel action', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
       sessionId: 'sess',
@@ -441,6 +614,7 @@ void main() {
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
+    await controller.refreshClubBinding();
     final t0 = DateTime.now().millisecondsSinceEpoch;
     controller.onFix(
       LocalFix(timeMs: t0, latitude: -33, longitude: -70),
@@ -458,6 +632,7 @@ void main() {
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
       sessionId: 'sess',
@@ -473,6 +648,7 @@ void main() {
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
+    await controller.refreshClubBinding();
 
     await tester.pumpWidget(
       PilotAppShell(
