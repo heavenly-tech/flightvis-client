@@ -119,6 +119,8 @@ class PreferencesStore {
   static const guestFlightsKeptOnPhoneKey = 'fv_guest_flights_kept_on_phone';
   static const pendingMagicLinkRequestKey = 'fv_pending_magic_link_request';
   static const lastSignedInAccountIdKey = 'fv_last_signed_in_account_id';
+  static const distressDisclaimerAckKey = 'fv_distress_disclaimer_ack';
+  static const distressActiveAlertUuidKey = 'fv_distress_active_alert_uuid';
 
   /// Expiry window for a locally recorded magic-link / signup request marker
   /// (M-30: auto-complete allowed only while fresh).
@@ -526,6 +528,27 @@ class PreferencesStore {
       await _prefs.remove(lastSignedInAccountIdKey);
     } else {
       await _prefs.setString(lastSignedInAccountIdKey, trimmed);
+    }
+  }
+
+  bool distressDisclaimerAcknowledged() =>
+      _prefs.getBool(distressDisclaimerAckKey) ?? false;
+
+  Future<void> setDistressDisclaimerAcknowledged(bool value) async {
+    await _prefs.setBool(distressDisclaimerAckKey, value);
+  }
+
+  String? distressActiveAlertUuid() {
+    final raw = _prefs.getString(distressActiveAlertUuidKey)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
+  Future<void> setDistressActiveAlertUuid(String? uuid) async {
+    final trimmed = uuid?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      await _prefs.remove(distressActiveAlertUuidKey);
+    } else {
+      await _prefs.setString(distressActiveAlertUuidKey, trimmed);
     }
   }
 

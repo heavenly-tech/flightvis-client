@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/flight_vis_client.dart';
 import '../storage/fix_upload_queue.dart';
+import 'distress_upload_gate.dart';
 
 typedef BatchUploadCallback = Future<IngestBatchResult> Function(
   List<QueuedFix> batch, {
@@ -410,6 +411,14 @@ class FixUploadWorker {
 
     try {
       while (!_paused && !_disposed && (forStop || !_stopDrainRequested)) {
+        if (DistressUploadGate.blocksFixUpload) {
+          final ok = await _waitWithBackoff(
+            const Duration(milliseconds: 250),
+            allowDuringStop: forStop,
+          );
+          if (!ok) return;
+          continue;
+        }
         final activeId = currentActiveFlightId;
         if (activeId == null) {
           await refreshPendingCount();

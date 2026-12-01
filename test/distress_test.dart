@@ -1,0 +1,472 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:flight_vis/api/distress_types.dart';
+import 'package:flight_vis/api/flight_vis_client.dart';
+import 'package:flight_vis/ci_test_keys.dart';
+import 'package:flight_vis/models/emergency_numbers.dart';
+import 'package:flight_vis/services/distress_controller.dart';
+import 'package:flight_vis/services/distress_worker.dart';
+import 'package:flight_vis/storage/distress_queue_store.dart';
+import 'package:flight_vis/storage/preferences_store.dart';
+import 'package:flight_vis/widgets/distress_button.dart';
+import 'package:flight_vis/map/own_trail_buffer.dart';
+import 'package:flight_vis/services/distress_fix_buffer.dart';
+
+Directory _tempQueueDir() {
+  final d = Directory.systemTemp.createTempSync('distress_q_');
+  return d;
+}
+
+DistressController _buildController({
+  required FlightVisClient client,
+  required PreferencesStore prefs,
+  required DistressQueueStore queue,
+  required List<http.Request> seen,
+  DistressBackoffSleep? sleep,
+  DateTime Function()? clock,
+}) {
+  final worker = DistressWorker(
+    queue: queue,
+    sleep: sleep,
+    clock: clock,
+    postDistress: (body, {deviceToken}) async {
+      seen.add(http.Request('POST', Uri.parse('https://x/api/me/distress'))
+        ..body = jsonEncode(body.toJson()));
+      final response = await client.postMeDistress(body, deviceToken: deviceToken);
+      return response;
+    },
+  );
+  return DistressController(
+    client: client,
+    prefs: prefs,
+    queue: queue as FileDistressQueueStore,
+    worker: worker,
+    clock: clock,
+  );
+}
+
+Future<FileDistressQueueStore> _fileStore() async {
+  final dir = _tempQueueDir();
+  return FileDistressQueueStore(directoryProvider: () async => dir);
+}
+
+void main() {
+  group('EmergencyNumbersConfig', () {
+    test('default Chile numbers in disclaimer without 112', () {
+      const cfg = EmergencyNumbersConfig.chileDefault;
+      final text = cfg.distressDisclaimerSentence();
+      expect(text, contains('133 Carabineros'));
+      expect(text, contains('131 ambulancia'));
+      expect(text, contains('121.5 MHz'));
+      expect(text, isNot(contains('112')));
+    });
+
+    test('server override replaces interpolated numbers', () {
+      final cfg = EmergencyNumbersConfig.fromJsonList([
+        {'number': '911', 'label': 'emergencias'},
+      ]);
+      final text = cfg.distressDisclaimerSentence();
+      expect(text, contains('911 emergencias'));
+      expect(text, isNot(contains('133 Carabineros')));
+    });
+  });
+
+  group('Distress hold', () {
+    testWidgets('2.9s hold does not open confirm; 3.0s does', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.distressDisclaimerAckKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final client = FlightVisClient(
+        baseUrl: 'https://example.test',
+        sessionId: 's',
+        deviceToken: '0' * 32,
+      );
+      final seen = <http.Request>[];
+      final queue = await _fileStore();
+      final controller = _buildController(
+        client: client,
+        prefs: prefs,
+        queue: queue,
+        seen: seen,
+      );
+      controller.setContext(
+        const DistressFlightContext(signedIn: true, flightId: 'f1'),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DistressButton(
+              controller: controller,
+              signedIn: true,
+              onConfirmRaise: () async {},
+            ),
+          ),
+        ),
+      );
+
+      final widget = tester.widget<DistressButton>(find.byType(DistressButton));
+      expect(widget.holdDuration.inMilliseconds, 3000);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(FlightVisTestKeys.distressButton)),
+      );
+      await tester.pump(const Duration(milliseconds: 2900));
+      expect(find.byKey(FlightVisTestKeys.distressConfirmRaise), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 150));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(FlightVisTestKeys.distressConfirmRaise), findsNothing);
+
+      final gesture2 = await tester.startGesture(
+        tester.getCenter(find.byKey(FlightVisTestKeys.distressButton)),
+      );
+      await tester.pump(const Duration(milliseconds: 3050));
+      await gesture2.up();
+      expect(find.byKey(FlightVisTestKeys.distressConfirmDisclaimer), findsOneWidget);
+      controller.dispose();
+    });
+  });
+
+  testWidgets('signed out shows reminder without 112 and posts nothing', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    final client = FlightVisClient(baseUrl: 'https://example.test');
+    final seen = <http.Request>[];
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: seen,
+    );
+    controller.setContext(const DistressFlightContext(signedIn: false));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DistressButton(
+            controller: controller,
+            signedIn: false,
+            onConfirmRaise: () async {},
+          ),
+        ),
+      ),
+    );
+
+    final disclaimer = tester.widget<Text>(
+      find.byKey(FlightVisTestKeys.distressDisclaimerText),
+    );
+    expect(disclaimer.data, contains('133 Carabineros'));
+    expect(disclaimer.data, isNot(contains('112')));
+    expect(
+      find.textContaining('No puedes avisar a tu club sin iniciar sesión'),
+      findsOneWidget,
+    );
+
+    await controller.raiseAlert(deviceTokenProvider: () async => null);
+    expect(seen, isEmpty);
+    controller.dispose();
+  });
+
+  test('raise payload includes fix, bounded track, appVersion', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    Map<String, dynamic>? postedBody;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '1' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        postedBody = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+          201,
+        );
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'fid'),
+    );
+    final now = DateTime.utc(2025, 1, 1, 12, 0, 0).millisecondsSinceEpoch;
+    for (var i = 0; i < 650; i++) {
+      controller.onFix(
+        LocalFix(
+          timeMs: now - (650 - i) * 1000,
+          latitude: -33.0,
+          longitude: -70.0,
+          altitude: 1000,
+        ),
+      );
+    }
+    await controller.raiseAlert(deviceTokenProvider: () async => '1' * 32);
+    controller.worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(postedBody, isNotNull);
+    expect(postedBody!['action'], 'raise');
+    expect(postedBody!['fix'], isMap);
+    expect(postedBody!['appVersion'], isNotEmpty);
+    final track = postedBody!['track'] as List<dynamic>;
+    expect(track.length, lessThanOrEqualTo(600));
+    expect(track.length, greaterThan(10));
+    controller.dispose();
+  });
+
+  test('offline queue persists and sends when client succeeds', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '2' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        if (calls == 1) {
+          return http.Response('offline', 503);
+        }
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+          201,
+        );
+      }),
+    );
+    final dir = _tempQueueDir();
+    final queue1 = FileDistressQueueStore(directoryProvider: () async => dir);
+    final sleeps = <Duration>[];
+    final controller1 = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue1,
+      seen: [],
+      sleep: (d) async => sleeps.add(d),
+    );
+    controller1.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    controller1.onFix(
+      const LocalFix(timeMs: 1, latitude: -33, longitude: -70),
+    );
+    await controller1.raiseAlert(deviceTokenProvider: () async => '2' * 32);
+    controller1.worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(await queue1.pendingCount(), greaterThan(0));
+    controller1.dispose();
+
+    final queue2 = FileDistressQueueStore(directoryProvider: () async => dir);
+    expect(await queue2.pendingCount(), greaterThan(0));
+    final controller2 = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue2,
+      seen: [],
+      sleep: (d) async => sleeps.add(d),
+    );
+    controller2.worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(calls, greaterThanOrEqualTo(2));
+    expect(await queue2.pendingCount(), 0);
+    controller2.dispose();
+  });
+
+  test('429 Retry-After delays retry', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '3' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        if (calls == 1) {
+          return http.Response(
+            'rate limited',
+            429,
+            headers: {'retry-after': '30'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'active'}),
+          200,
+        );
+      }),
+    );
+    final sleeps = <Duration>[];
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+      sleep: (d) async => sleeps.add(d),
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    controller.onFix(const LocalFix(timeMs: 1, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => '3' * 32);
+    controller.worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(sleeps.any((d) => d.inSeconds >= 30), isTrue);
+    controller.dispose();
+  });
+
+  test('server resolved status clears active alert', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '4' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'alertId': 'a1',
+            'status': 'resolved',
+            'resolvedBy': 'Diego',
+          }),
+          200,
+        );
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    controller.onFix(const LocalFix(timeMs: 1, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => '4' * 32);
+    controller.worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(controller.isActive, isFalse);
+    expect(controller.resolvedBy, 'Diego');
+    controller.dispose();
+  });
+
+  test('distress fix tap does not mutate unrelated counters', () {
+    final buffer = DistressFixBuffer();
+    var recorderCount = 0;
+    void onRecorderFix(LocalFix fix) {
+      if (fix.hasValidCoordinates) recorderCount++;
+    }
+
+    const fix = LocalFix(timeMs: 1, latitude: -33, longitude: -70);
+    onRecorderFix(fix);
+    buffer.addFix(fix);
+    expect(recorderCount, 1);
+    expect(buffer.fixCount, 1);
+    buffer.addFix(const LocalFix(timeMs: 2, latitude: -33.1, longitude: -70.1));
+    expect(recorderCount, 1);
+    expect(buffer.fixCount, 2);
+  });
+
+  test('cancel enqueues cancel action', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+  final bodies = <Map<String, dynamic>>[];
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '6' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+          201,
+        );
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    controller.onFix(const LocalFix(timeMs: 1, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => '6' * 32);
+    await controller.confirmCancelAlert(
+      deviceTokenProvider: () async => '6' * 32,
+    );
+    final items = await queue.allItems();
+    expect(items.any((i) => i.action == DistressAction.cancel), isTrue);
+    controller.dispose();
+  });
+
+  testWidgets('first-use disclaimer only once; confirm always shows it',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: '5' * 32,
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DistressButton(
+            controller: controller,
+            signedIn: true,
+            onConfirmRaise: () async {},
+          ),
+        ),
+      ),
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(FlightVisTestKeys.distressButton)),
+    );
+    await tester.pump(const Duration(milliseconds: 3100));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byKey(FlightVisTestKeys.distressFirstUseDisclaimer), findsOneWidget);
+    await tester.tap(find.byKey(FlightVisTestKeys.distressFirstUseAck));
+    await tester.pumpAndSettle();
+    expect(prefs.distressDisclaimerAcknowledged(), isTrue);
+    expect(find.byKey(FlightVisTestKeys.distressConfirmDisclaimer), findsOneWidget);
+    final confirm = tester.widget<Text>(
+      find.byKey(FlightVisTestKeys.distressConfirmDisclaimer),
+    );
+    expect(confirm.data, isNot(contains('112')));
+    controller.dispose();
+  });
+}

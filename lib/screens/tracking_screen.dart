@@ -24,6 +24,11 @@ import '../services/tracking_service.dart';
 import '../storage/fix_upload_queue.dart';
 import '../storage/local_flight_store.dart';
 import '../widgets/globe_view.dart';
+import '../services/distress_controller.dart';
+import '../services/distress_worker.dart';
+import '../storage/distress_queue_store.dart';
+import '../widgets/distress_active_banner.dart';
+import '../widgets/distress_button.dart';
 import '../widgets/tracking_map_card.dart';
 import '../widgets/trail_length_chips.dart';
 
@@ -53,6 +58,8 @@ class TrackingScreen extends StatefulWidget {
     this.globeReadyTimeout = globeBridgeReadyTimeout,
     this.globeThrottleInterval = globeBridgeThrottleInterval,
     this.externalUrlLauncher,
+    this.distressController,
+    this.clubId,
   });
 
   final AppRepository repo;
@@ -91,6 +98,12 @@ class TrackingScreen extends StatefulWidget {
   final Duration globeThrottleInterval;
   final GlobeExternalUrlLauncher? externalUrlLauncher;
 
+  /// Injectable distress controller for tests.
+  final DistressController? distressController;
+
+  /// Server club id when flying a club flight (optional).
+  final String? clubId;
+
   @override
   State<TrackingScreen> createState() => _TrackingScreenState();
 }
@@ -116,6 +129,10 @@ class _TrackingScreenState extends State<TrackingScreen>
   bool _traccarDegraded = false;
   bool _traccarRateLimited = false;
   String? _activeDeviceToken;
+  DistressController? _ownedDistressController;
+
+  DistressController? get _distress =>
+      widget.distressController ?? _ownedDistressController;
 
   bool get _isPersonalFlight => widget.flightMode == 'personal';
 
@@ -143,6 +160,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     _trailMinutes = widget.repo.prefs.activeFlightTrailMinutes();
     _confirmedTrailMinutes = _trailMinutes;
     _initUploadWorker();
+    _initDistressController();
     _bootstrap();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle == null || lifecycle == AppLifecycleState.resumed) {
@@ -150,6 +168,35 @@ class _TrackingScreenState extends State<TrackingScreen>
     } else {
       _uploadWorker?.pause();
     }
+  }
+
+  void _initDistressController() {
+    if (widget.distressController != null) return;
+    if (AppConfig.screenshotTest) return;
+    final queue = FileDistressQueueStore();
+    final worker = DistressWorker(
+      queue: queue,
+      postDistress: (body, {deviceToken}) =>
+          widget.repo.client.postMeDistress(body, deviceToken: deviceToken),
+    );
+    _ownedDistressController = DistressController(
+      client: widget.repo.client,
+      prefs: widget.repo.prefs,
+      queue: queue,
+      worker: worker,
+    );
+    _ownedDistressController!.setContext(
+      DistressFlightContext(
+        signedIn: widget.repo.client.hasAnySession,
+        clubId: widget.clubId,
+        flightId: widget.flightId,
+        registration: widget.tail,
+        flightMode: widget.flightMode,
+      ),
+    );
+    _ownedDistressController!.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   void _initUploadWorker() {
@@ -222,6 +269,7 @@ class _TrackingScreenState extends State<TrackingScreen>
   }
 
   void _onLiveFixCaptured(LocalFix fix) {
+    _distress?.onFix(fix);
     final input = _queuedFixFromLocal(fix);
     if (input == null) return;
     if (_traccarDegraded) {
@@ -432,6 +480,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     _poll?.cancel();
     unawaited(_fixSub?.cancel());
     _ownedUploadWorker?.dispose();
+    _ownedDistressController?.dispose();
     super.dispose();
   }
 
@@ -567,6 +616,9 @@ class _TrackingScreenState extends State<TrackingScreen>
     final showRateLimited =
         _traccarRateLimited || (_uploadWorker?.isRateLimited ?? false);
 
+    final distress = _distress;
+    final signedIn = widget.repo.client.hasAnySession;
+
     return Scaffold(
       key: FlightVisTestKeys.trackingScreen,
       appBar: AppBar(title: Text(l10n.pilotTrackingTitle)),
@@ -574,6 +626,14 @@ class _TrackingScreenState extends State<TrackingScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (distress != null)
+              DistressActiveBanner(
+                controller: distress,
+                onCancelConfirmed: () => distress.confirmCancelAlert(
+                  deviceTokenProvider: () =>
+                      widget.repo.readDeviceTokenForMode(widget.flightMode),
+                ),
+              ),
             Expanded(
               child: SingleChildScrollView(
                 physics: _mapPointerActive
@@ -686,6 +746,19 @@ class _TrackingScreenState extends State<TrackingScreen>
                       clubDefaultMinutes: _clubTrailMinutesDefault,
                       onSelected: _onSelectTrail,
                     ),
+                    if (distress != null) ...[
+                      const SizedBox(height: 16),
+                      DistressButton(
+                        controller: distress,
+                        signedIn: signedIn,
+                        onConfirmRaise: () => distress.raiseAlert(
+                          deviceTokenProvider: () =>
+                              widget.repo.readDeviceTokenForMode(
+                            widget.flightMode,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

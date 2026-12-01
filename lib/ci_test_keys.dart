@@ -161,4 +161,32 @@ abstract final class FlightVisTestKeys {
             ? 'flightvis_trail_chip_default'
             : 'flightvis_trail_chip_$minutes',
       );
+
+  static const distressButton = ValueKey<String>('flightvis_distress_button');
+  static const distressHoldProgress =
+      ValueKey<String>('flightvis_distress_hold_progress');
+  static const distressSignedOutNotice =
+      ValueKey<String>('flightvis_distress_signed_out');
+  static const distressDisclaimerText =
+      ValueKey<String>('flightvis_distress_disclaimer');
+  static const distressConfirmDisclaimer =
+      ValueKey<String>('flightvis_distress_confirm_disclaimer');
+  static const distressConfirmRaise =
+      ValueKey<String>('flightvis_distress_confirm_raise');
+  static const distressConfirmCancel =
+      ValueKey<String>('flightvis_distress_confirm_cancel');
+  static const distressFirstUseDisclaimer =
+      ValueKey<String>('flightvis_distress_first_use_disclaimer');
+  static const distressFirstUseAck =
+      ValueKey<String>('flightvis_distress_first_use_ack');
+  static const distressActiveBanner =
+      ValueKey<String>('flightvis_distress_active_banner');
+  static const distressSendStatus =
+      ValueKey<String>('flightvis_distress_send_status');
+  static const distressCancelButton =
+      ValueKey<String>('flightvis_distress_cancel_button');
+  static const distressCancelDialogConfirm =
+      ValueKey<String>('flightvis_distress_cancel_dialog_confirm');
+  static const distressCancelDialogDismiss =
+      ValueKey<String>('flightvis_distress_cancel_dialog_dismiss');
 }

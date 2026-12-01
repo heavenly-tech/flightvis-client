@@ -15,7 +15,12 @@ import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_start_mode.dart';
 import '../services/local_flight_recorder.dart';
+import '../storage/distress_queue_store.dart';
 import '../storage/local_flight_store.dart';
+import '../services/distress_controller.dart';
+import '../services/distress_worker.dart';
+import '../widgets/distress_active_banner.dart';
+import '../widgets/distress_button.dart';
 import '../widgets/tracking_map_card.dart';
 
 /// Active local-only flight recording screen.
@@ -42,6 +47,7 @@ class LocalFlightScreen extends StatefulWidget {
     this.initialOwnFixes = const [],
     this.initialRemoteFlights = const [],
     this.clock,
+    this.distressController,
   });
 
   final AppRepository repo;
@@ -59,6 +65,7 @@ class LocalFlightScreen extends StatefulWidget {
   final List<LocalFix> initialOwnFixes;
   final List<LiveTrailFlight> initialRemoteFlights;
   final DateTime Function()? clock;
+  final DistressController? distressController;
 
   @override
   State<LocalFlightScreen> createState() => _LocalFlightScreenState();
@@ -72,6 +79,10 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   bool _mapPointerActive = false;
   final List<LocalFix> _liveFixes = [];
   StreamSubscription<LocalFix>? _fixSub;
+  DistressController? _ownedDistressController;
+
+  DistressController? get _distress =>
+      widget.distressController ?? _ownedDistressController;
 
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
 
@@ -80,17 +91,47 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
     super.initState();
     _startedAtMs = _now().millisecondsSinceEpoch;
     _liveFixes.addAll(widget.initialOwnFixes);
+    _initDistressController();
     _fixSub = widget.localRecorder.fixSource.watchFixes().listen((fix) {
       if (fix.hasValidCoordinates) {
         _liveFixes.add(fix);
+        _distress?.onFix(fix);
       }
     });
     unawaited(_startRecording());
   }
 
+  void _initDistressController() {
+    if (widget.distressController != null) return;
+    if (AppConfig.screenshotTest) return;
+    final queue = FileDistressQueueStore();
+    final worker = DistressWorker(
+      queue: queue,
+      postDistress: (body, {deviceToken}) =>
+          widget.repo.client.postMeDistress(body, deviceToken: deviceToken),
+    );
+    _ownedDistressController = DistressController(
+      client: widget.repo.client,
+      prefs: widget.repo.prefs,
+      queue: queue,
+      worker: worker,
+    );
+    _ownedDistressController!.setContext(
+      DistressFlightContext(
+        signedIn: widget.repo.client.hasAnySession,
+        registration: widget.tail,
+        flightMode: 'personal',
+      ),
+    );
+    _ownedDistressController!.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
     unawaited(_fixSub?.cancel());
+    _ownedDistressController?.dispose();
     super.dispose();
   }
 
@@ -208,6 +249,9 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
             ? PublicOnlyLiveTrailsSource(widget.repo.client)
             : AuthenticatedLiveTrailsSource(widget.repo.client);
 
+    final distress = _distress;
+    final signedIn = widget.repo.client.hasAnySession;
+
     return Scaffold(
       key: FlightVisTestKeys.localFlightScreen,
       appBar: AppBar(title: Text(l10n.localFlightScreenTitle)),
@@ -215,6 +259,14 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (distress != null)
+              DistressActiveBanner(
+                controller: distress,
+                onCancelConfirmed: () => distress.confirmCancelAlert(
+                  deviceTokenProvider: () =>
+                      widget.repo.readDeviceTokenForMode('personal'),
+                ),
+              ),
             Expanded(
               child: SingleChildScrollView(
                 physics: _mapPointerActive
@@ -306,6 +358,17 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                         }
                       },
                     ),
+                    if (distress != null) ...[
+                      const SizedBox(height: 16),
+                      DistressButton(
+                        controller: distress,
+                        signedIn: signedIn,
+                        onConfirmRaise: () => distress.raiseAlert(
+                          deviceTokenProvider: () =>
+                              widget.repo.readDeviceTokenForMode('personal'),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
