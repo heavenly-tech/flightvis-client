@@ -119,6 +119,7 @@ abstract class DistressQueueStore {
   Future<bool> hasAnyForAccount(String? accountId);
   Future<bool> hasNonCancelWorkForAccount(String accountId);
   Future<bool> tryMarkRaiseDispatchStarted(int id);
+  Future<void> flushPendingWrites();
   Future<bool> raiseWasAttemptedFor(String alertUuid);
   Future<bool> hasAnyForAlert(String alertUuid);
   Future<bool> hasCancelForAlert(String alertUuid);
@@ -134,6 +135,8 @@ class FileDistressQueueStore implements DistressQueueStore {
             directoryProvider ?? getApplicationDocumentsDirectory,
         _clock = clock ?? DateTime.now;
 
+  static final Map<String, Future<void>> _diskWriteChains = {};
+
   final Future<Directory> Function() _directoryProvider;
   final DateTime Function() _clock;
 
@@ -141,6 +144,7 @@ class FileDistressQueueStore implements DistressQueueStore {
   int _nextId = 1;
   final List<DistressQueuedRequest> _items = [];
   Future<void> _opChain = Future<void>.value();
+  int _persistSeq = 0;
 
   Future<T> _serialized<T>(Future<T> Function() action) {
     final next = _opChain.then((_) => action());
@@ -182,14 +186,45 @@ class FileDistressQueueStore implements DistressQueueStore {
 
   Future<void> _persist() async {
     final file = await _queueFile();
+    final path = file.path;
+    final prior = _diskWriteChains[path] ?? Future<void>.value();
+    final write = prior.then((_) => _writeQueueFile(file));
+    _diskWriteChains[path] = write.catchError((_) {});
+    await write;
+  }
+
+  Future<void> _writeQueueFile(File file) async {
+    final parent = file.parent;
+    if (!await parent.exists()) {
+      await parent.create(recursive: true);
+    }
     final payload = {
       'version': 1,
       'nextId': _nextId,
       'items': [for (final i in _items) i.toStorageJson()],
     };
-    final tmp = File('${file.path}.tmp');
+    final tmp = File(
+      '${file.path}.${++_persistSeq}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
     await tmp.writeAsString(jsonEncode(payload), flush: true);
-    await tmp.rename(file.path);
+    try {
+      await tmp.rename(file.path);
+    } catch (_) {
+      if (await tmp.exists()) {
+        await tmp.delete();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> flushPendingWrites() async {
+    await _opChain;
+    final file = await _queueFile();
+    final pending = _diskWriteChains[file.path];
+    if (pending != null) {
+      await pending;
+    }
   }
 
   @override

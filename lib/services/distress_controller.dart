@@ -366,9 +366,6 @@ class DistressController extends ChangeNotifier {
       if (await queue.hasUnackedRaiseFor(savedUuid, accountId: acct)) {
         return true;
       }
-      if (prefs.distressAlertAcknowledgedFor(acct, savedUuid)) {
-        return true;
-      }
       return await queue.hasNonCancelWorkForAccount(acct);
     }
     if (await queue.hasUnackedRaiseFor(savedUuid, accountId: acct)) {

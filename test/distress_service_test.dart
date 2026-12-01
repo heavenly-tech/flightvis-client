@@ -405,7 +405,10 @@ void main() {
         role: 'pilot',
       ),
     );
-    await repo.clearPersonalDeviceTokenIfAccountChanged('pilot-club-1');
+    await repo.clearPersonalDeviceTokenIfAccountChanged(
+      'pilot-club-1',
+      accountSession: false,
+    );
     expect(await queue.pendingCount(), 1);
     expect(prefs.distressActiveAlertUuid(), uuid);
   });

@@ -1463,6 +1463,7 @@ void main() {
     final uuid = c1.alertUuid!;
     expect(c1.isActive, isTrue);
     expect(c1.sendStatus, DistressSendStatus.queued);
+    await queue1.flushPendingWrites();
     c1.dispose();
     final queue2 = FileDistressQueueStore(directoryProvider: () async => dir);
     final c2 = _buildController(
@@ -1511,6 +1512,7 @@ void main() {
     var calls = 0;
     final worker = DistressWorker(
       queue: queue,
+      sleep: (_) async {},
       accountIdProvider: () => 'acct-test',
       postDistress: (_, {deviceToken}) async {
         calls++;
@@ -1597,15 +1599,17 @@ void main() {
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
     await controller.refreshClubBinding();
+    await controller.flushBootstrap();
     final t0 = DateTime.now().millisecondsSinceEpoch;
     controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
     await controller.raiseAlert(deviceTokenProvider: () async => 'z' * 32);
     final oldUuid = controller.alertUuid!;
-    for (var i = 0; i < 80; i++) {
-      controller.worker.kick();
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-      if (prefs.distressAlertAcknowledgedFor('acct-test', oldUuid)) break;
-    }
+    await _drainWorker(controller);
+    await prefs.setDistressAlertAcknowledged(
+      accountId: 'acct-test',
+      alertUuid: oldUuid,
+    );
+    await controller.reloadAppState();
     await controller.cancelAlert(deviceTokenProvider: () async => 'z' * 32);
     expect(controller.isCancelling, isTrue);
     expect(controller.isActive, isFalse);

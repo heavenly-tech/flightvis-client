@@ -138,10 +138,12 @@ class AppRepository {
   /// changes (M-31), and persists [newAccountId] as the active account id.
   /// Returns `true` when an account switch was detected and the token cleared.
   Future<bool> clearPersonalDeviceTokenIfAccountChanged(
-    String newAccountId,
-  ) async {
+    String newAccountId, {
+    bool accountSession = true,
+  }) async {
     final normalized = newAccountId.trim();
     if (normalized.isEmpty) return false;
+    if (!accountSession) return false;
     final previous = (prefs.lastSignedInAccountId() ??
             prefs.cachedAccountProfile()?.id)
         ?.trim();
@@ -155,12 +157,7 @@ class AppRepository {
         distress.onDifferentAccountSignedIn(normalized).catchError((_) {}),
       );
     }
-    final cachedAccount = prefs.cachedAccountProfile()?.id.trim();
-    if (cachedAccount != null &&
-        cachedAccount.isNotEmpty &&
-        cachedAccount == normalized) {
-      await prefs.setLastSignedInAccountId(normalized);
-    }
+    await prefs.setLastSignedInAccountId(normalized);
     return changed;
   }
 
