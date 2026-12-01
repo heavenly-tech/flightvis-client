@@ -370,4 +370,43 @@ void main() {
     expect(c2.sendStatus, DistressSendStatus.queued);
     c2.dispose();
   });
+
+  test('club pilot id does not purge account distress queue (M-47)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    const uuid = '650e8400-e29b-41d4-a716-4466554400ad';
+    final item = await queue.allocate(
+      alertUuid: uuid,
+      action: DistressAction.raise,
+      bodyJson: {'action': 'raise', 'alertUuid': uuid},
+      raiseMustAck: true,
+      accountId: 'acct-test',
+    );
+    await queue.enqueue(item);
+    await prefs.setDistressActiveAlert(uuid: uuid, accountId: 'acct-test');
+    await prefs.setCachedPilotProfile(
+      PilotProfile(
+        id: 'pilot-club-1',
+        name: 'Club Pilot',
+        email: 'p@club.test',
+        status: 'active',
+        role: 'pilot',
+      ),
+    );
+    await repo.clearPersonalDeviceTokenIfAccountChanged('pilot-club-1');
+    expect(await queue.pendingCount(), 1);
+    expect(prefs.distressActiveAlertUuid(), uuid);
+  });
 }

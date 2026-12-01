@@ -143,11 +143,11 @@ class AppRepository {
     final normalized = newAccountId.trim();
     if (normalized.isEmpty) return false;
     final previous = (prefs.lastSignedInAccountId() ??
-            prefs.cachedAccountProfile()?.id ??
-            prefs.cachedPilotProfile()?.id)
+            prefs.cachedAccountProfile()?.id)
         ?.trim();
-    final changed =
-        previous != null && previous.isNotEmpty && previous != normalized;
+    final hadPreviousAccount =
+        previous != null && previous.isNotEmpty;
+    final changed = hadPreviousAccount && previous != normalized;
     if (changed) {
       await clearPersonalDeviceToken();
       await onAccountSwitchedForL93?.call();
@@ -155,7 +155,12 @@ class AppRepository {
         distress.onDifferentAccountSignedIn(normalized).catchError((_) {}),
       );
     }
-    await prefs.setLastSignedInAccountId(normalized);
+    final cachedAccount = prefs.cachedAccountProfile()?.id.trim();
+    if (cachedAccount != null &&
+        cachedAccount.isNotEmpty &&
+        cachedAccount == normalized) {
+      await prefs.setLastSignedInAccountId(normalized);
+    }
     return changed;
   }
 

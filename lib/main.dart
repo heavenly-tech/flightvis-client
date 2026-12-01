@@ -234,7 +234,6 @@ class _FlightVisAppState extends State<FlightVisApp>
           final me = await widget.repo.client.meProfile();
           if (me != null) pilot = me;
         } catch (_) {}
-        await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
         await widget.repo.clearPendingMagicLinkRequest();
         await widget.repo.persistSession();
         await widget.repo.prefs.setCachedPilotProfile(pilot);
@@ -773,7 +772,6 @@ class _FlightVisAppState extends State<FlightVisApp>
       final pilot = await widget.repo.client.meProfile();
       if (!mounted) return;
       if (pilot != null) {
-        await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
         await widget.repo.prefs.setCachedPilotProfile(pilot);
         await widget.repo.prefs.setClubTrailMinutesDefault(
           widget.repo.client.clubTrailMinutesDefault,
@@ -934,7 +932,6 @@ class _FlightVisAppState extends State<FlightVisApp>
       try {
         pilot = await widget.repo.client.meProfile();
         if (pilot != null) {
-          await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
           await widget.repo.prefs.setCachedPilotProfile(pilot);
           await widget.repo.prefs.setClubTrailMinutesDefault(
             widget.repo.client.clubTrailMinutesDefault,

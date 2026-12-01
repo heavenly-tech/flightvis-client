@@ -117,6 +117,7 @@ abstract class DistressQueueStore {
   Future<void> purgeExceptAccount(String accountId);
   Future<bool> hasUnackedRaiseFor(String alertUuid, {String? accountId});
   Future<bool> hasAnyForAccount(String? accountId);
+  Future<bool> hasNonCancelWorkForAccount(String accountId);
   Future<bool> tryMarkRaiseDispatchStarted(int id);
   Future<bool> raiseWasAttemptedFor(String alertUuid);
   Future<bool> hasAnyForAlert(String alertUuid);
@@ -383,6 +384,19 @@ class FileDistressQueueStore implements DistressQueueStore {
         await _ensureLoaded();
         if (accountId == null || accountId.isEmpty) return false;
         return _items.any((e) => e.accountId?.trim() == accountId);
+      });
+
+  @override
+  Future<bool> hasNonCancelWorkForAccount(String accountId) =>
+      _serialized(() async {
+        await _ensureLoaded();
+        final acct = accountId.trim();
+        if (acct.isEmpty) return false;
+        return _items.any(
+          (e) =>
+              e.accountId?.trim() == acct &&
+              e.action != DistressAction.cancel,
+        );
       });
 
   @override

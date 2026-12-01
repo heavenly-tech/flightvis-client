@@ -18,6 +18,7 @@ import '../services/local_flight_recorder.dart';
 import '../storage/local_flight_store.dart';
 import '../services/distress_controller.dart';
 import '../widgets/distress_active_banner.dart';
+import '../widgets/distress_cancelling_banner.dart';
 import '../widgets/distress_failure_banner.dart';
 import '../widgets/distress_button.dart';
 import '../widgets/tracking_map_card.dart';
@@ -263,6 +264,8 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                   controller: distress,
                   onDismiss: distress.dismissSessionWarning,
                 ),
+              if (distress.isCancelling && !distress.isActive)
+                DistressCancellingBanner(controller: distress),
               if (distress.isActive)
                 DistressActiveBanner(
                   controller: distress,

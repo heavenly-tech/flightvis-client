@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../ci_test_keys.dart';
+import '../l10n/app_localizations.dart';
 import '../l10n/pilot_l10n.dart';
 import '../services/distress_controller.dart';
+import '../services/distress_failure_reason.dart';
 
 /// Hold-to-activate distress control (3 s from touch down); releasing early cancels.
 class DistressButton extends StatefulWidget {
@@ -18,7 +20,7 @@ class DistressButton extends StatefulWidget {
 
   final DistressController controller;
   final bool signedIn;
-  final Future<void> Function() onConfirmRaise;
+  final Future<DistressRaiseResult> Function() onConfirmRaise;
   final Duration holdDuration;
 
   @override
@@ -50,6 +52,16 @@ class _DistressButtonState extends State<DistressButton> {
       }
       setState(() => _holdProgress = p.clamp(0.0, 1.0));
     });
+  }
+
+  String _failureMessage(String code, AppLocalizations l10n) {
+    return switch (code) {
+      DistressFailureReason.raiseNoClub => l10n.distressFailureRaiseNoClub,
+      DistressFailureReason.raiseNoFix => l10n.distressFailureRaiseNoFix,
+      DistressFailureReason.sessionExpired =>
+        l10n.distressFailureSessionExpired,
+      _ => l10n.distressFailureRaiseRejected,
+    };
   }
 
   Future<void> _openConfirm() async {
@@ -91,7 +103,29 @@ class _DistressButtonState extends State<DistressButton> {
         disclaimer: widget.controller.disclaimerSentence,
         onConfirm: () async {
           Navigator.pop(ctx);
-          await widget.onConfirmRaise();
+          final result = await widget.onConfirmRaise();
+          if (!ctx.mounted) return;
+          final messenger = ScaffoldMessenger.maybeOf(ctx);
+          if (messenger == null) return;
+          switch (result.status) {
+            case DistressRaiseStatus.raised:
+              break;
+            case DistressRaiseStatus.existingAlert:
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text(l10n.distressRaiseExistingAlertNotice),
+                ),
+              );
+            case DistressRaiseStatus.failed:
+              final code = result.failureCode;
+              if (code != null) {
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(_failureMessage(code, l10n)),
+                  ),
+                );
+              }
+          }
         },
       ),
     );

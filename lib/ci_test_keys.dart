@@ -193,6 +193,10 @@ abstract final class FlightVisTestKeys {
       ValueKey<String>('flightvis_distress_first_use_ack');
   static const distressActiveBanner =
       ValueKey<String>('flightvis_distress_active_banner');
+  static const distressCancellingBanner =
+      ValueKey<String>('flightvis_distress_cancelling_banner');
+  static const distressCancellingStatus =
+      ValueKey<String>('flightvis_distress_cancelling_status');
   static const distressSendStatus =
       ValueKey<String>('flightvis_distress_send_status');
   static const distressCancelButton =

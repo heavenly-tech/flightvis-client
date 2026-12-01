@@ -20,6 +20,24 @@ import 'distress_upload_gate.dart';
 
 enum DistressSendStatus { idle, sent, queued, retrying, failed }
 
+enum DistressRaiseStatus { raised, existingAlert, failed }
+
+class DistressRaiseResult {
+  const DistressRaiseResult._(this.status, this.failureCode);
+
+  const DistressRaiseResult.raised() : this._(DistressRaiseStatus.raised, null);
+  const DistressRaiseResult.existingAlert()
+      : this._(DistressRaiseStatus.existingAlert, null);
+  const DistressRaiseResult.failed(String code)
+      : this._(DistressRaiseStatus.failed, code);
+
+  final DistressRaiseStatus status;
+  final String? failureCode;
+
+  bool get raised => status == DistressRaiseStatus.raised;
+  bool get ok => raised;
+}
+
 typedef DistressClubIdResolver = Future<String?> Function();
 
 class DistressFlightContext {
@@ -204,6 +222,14 @@ class DistressController extends ChangeNotifier {
   @visibleForTesting
   void showFailureForTest(String code) => _showFailure(code);
 
+  @visibleForTesting
+  void setCancellingForTest(bool value) {
+    _cancelling = value;
+    _active = false;
+    _sendStatus = DistressSendStatus.queued;
+    _safeNotify();
+  }
+
   void setEmergencyNumbers(EmergencyNumbersConfig config) {
     _emergencyNumbers = config;
     _safeNotify();
@@ -300,43 +326,107 @@ class DistressController extends ChangeNotifier {
     );
   }
 
-  Future<bool> raiseAlert({
+  Future<void> _clearStaleSavedAlertIfNeeded() async {
+    final savedUuid = prefs.distressActiveAlertUuid();
+    if (savedUuid == null || savedUuid.isEmpty) return;
+    final acct = accountId?.trim();
+    final owner = prefs.distressAlertAccountId();
+    if (owner != null &&
+        acct != null &&
+        owner.isNotEmpty &&
+        owner != acct) {
+      return;
+    }
+    final hasQueue = await queue.hasAnyForAlert(savedUuid);
+    final acked =
+        acct != null && prefs.distressAlertAcknowledgedFor(acct, savedUuid);
+    final pendingRaise = await queue.hasUnackedRaiseFor(
+      savedUuid,
+      accountId: acct,
+    );
+    final cancelling =
+        acct != null && prefs.distressCancellingForAccount(acct);
+    if (!hasQueue && !acked && !pendingRaise && !cancelling) {
+      await prefs.setDistressActiveAlert(uuid: null, accountId: null);
+    }
+  }
+
+  Future<bool> _hasExistingAlertBlockingNewRaise() async {
+    if (_active) return true;
+    final acct = accountId?.trim();
+    final savedUuid = prefs.distressActiveAlertUuid();
+    if (savedUuid == null || savedUuid.isEmpty || acct == null) {
+      return false;
+    }
+    final owner = prefs.distressAlertAccountId();
+    if (owner != null && owner.isNotEmpty && owner != acct) {
+      return false;
+    }
+    if (_cancelling) {
+      if (await queue.hasUnackedRaiseFor(savedUuid, accountId: acct)) {
+        return true;
+      }
+      if (prefs.distressAlertAcknowledgedFor(acct, savedUuid)) {
+        return true;
+      }
+      return await queue.hasNonCancelWorkForAccount(acct);
+    }
+    if (await queue.hasUnackedRaiseFor(savedUuid, accountId: acct)) {
+      return true;
+    }
+    if (prefs.distressAlertAcknowledgedFor(acct, savedUuid)) {
+      return true;
+    }
+    if (await queue.hasNonCancelWorkForAccount(acct)) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _reassertExistingAlertUi() async {
+    await reloadAppState();
+    _safeNotify();
+  }
+
+  Future<DistressRaiseResult> raiseAlert({
     required Future<String?> Function() deviceTokenProvider,
   }) async {
     _failureReasonCode = null;
     unawaited(prefs.clearDistressSavedFailure());
     if (!_context.signedIn || !client.hasAnySession) {
       _showFailure(DistressFailureReason.sessionExpired);
-      return false;
+      return const DistressRaiseResult.failed(DistressFailureReason.sessionExpired);
     }
-    if (_active || _cancelling) return false;
     final acct = accountId?.trim();
-    if (acct != null && acct.isNotEmpty) {
-      final savedUuid = prefs.distressActiveAlertUuid();
-      final owner = prefs.distressAlertAccountId();
-      if (savedUuid != null &&
-          savedUuid.isNotEmpty &&
-          (owner == null || owner == acct)) {
-        return false;
-      }
-      if (await queue.hasAnyForAccount(acct)) return false;
+    await _clearStaleSavedAlertIfNeeded();
+    if (await _hasExistingAlertBlockingNewRaise()) {
+      await _reassertExistingAlertUi();
+      return const DistressRaiseResult.existingAlert();
     }
     await refreshClubBinding();
     if (!canNotifyClub) {
       _showFailure(DistressFailureReason.raiseNoClub);
-      return false;
+      return const DistressRaiseResult.failed(DistressFailureReason.raiseNoClub);
     }
     final fixPayload = _fixForDistressAction();
     if (fixPayload == null) {
       _showFailure(DistressFailureReason.raiseNoFix);
-      return false;
+      return const DistressRaiseResult.failed(DistressFailureReason.raiseNoFix);
     }
     await _persistLastKnownFix(fixPayload);
     final uuid = newDistressAlertUuid();
     _alertUuid = uuid;
     _active = true;
+    _cancelling = false;
     _resolvedBy = null;
     _sendStatus = DistressSendStatus.queued;
+    if (acct != null && acct.isNotEmpty) {
+      await prefs.setDistressCancelling(
+        accountId: acct,
+        alertUuid: '',
+        value: false,
+      );
+    }
     await prefs.setDistressActiveAlert(uuid: uuid, accountId: accountId);
     final fixes = _fixBuffer.fixesForRaise();
     final body = _buildBody(
@@ -361,7 +451,7 @@ class DistressController extends ChangeNotifier {
     worker.kick();
     _startUpdateTimer();
     _safeNotify();
-    return true;
+    return const DistressRaiseResult.raised();
   }
 
   void _startUpdateTimer() {
