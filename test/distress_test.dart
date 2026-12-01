@@ -1657,6 +1657,7 @@ void main() {
       ),
       isTrue,
     );
+    await controller.worker.awaitIdle();
     controller.dispose();
   });
 
@@ -1715,6 +1716,7 @@ void main() {
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
     await controller.refreshClubBinding();
+    await controller.flushBootstrap();
     controller.onFix(
       LocalFix(
         timeMs: DateTime.now().millisecondsSinceEpoch,
@@ -1732,6 +1734,7 @@ void main() {
     );
     expect(again.status, DistressRaiseStatus.existingAlert);
     expect(controller.isActive, isTrue);
+    await controller.worker.awaitIdle();
     controller.dispose();
   });
 }
