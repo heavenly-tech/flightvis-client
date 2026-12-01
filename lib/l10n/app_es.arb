@@ -323,7 +323,23 @@
       "minutes": {"type": "int"}
     }
   },
-  "localFlightUploadSoon": "Guardado localmente. La subida al servidor estará disponible pronto.",
+  "localFlightUploadSoon": "Guardado localmente en GPX en tu teléfono.",
+  "localFlightSyncLocalOnly": "Solo en el teléfono",
+  "localFlightSyncPending": "Pendiente",
+  "localFlightSyncUploading": "Subiendo",
+  "localFlightSyncCloudSaved": "Guardado en la nube",
+  "localFlightSyncFailed": "Error",
+  "localFlightSyncRetry": "Reintentar",
+  "localFlightUploadToAccount": "Subir a mi cuenta",
+  "localFlightShareAction": "Compartir",
+  "localFlightSaveDownloadsAction": "Guardar en Descargas",
+  "localFlightExportOk": "Archivo guardado: {fileName}",
+  "@localFlightExportOk": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+  "localFlightExportFailed": "No se pudo guardar el archivo GPX.",
   "pilotPublicRequiresVerifiedEmail": "Verifica tu correo para transmitir de forma pública.",
   "clubUnavailableNotice": "Tu club no está disponible por ahora. Contacta a tu club.",
   "errorEmailNotVerified": "Verifica tu correo para compartir vuelos en público.",
@@ -337,7 +353,7 @@
   "localFlightsKeepOnPhoneAction": "Dejarlos en este teléfono",
   "localFlightDeleteTooltip": "Eliminar vuelo",
   "localFlightDeleteConfirmTitle": "¿Eliminar este vuelo?",
-  "localFlightDeleteConfirmBody": "Se eliminará de este teléfono y no se podrá recuperar.",
+  "localFlightDeleteConfirmBody": "Se eliminará de este teléfono y no se podrá recuperar. No se puede deshacer.",
   "localFlightDeleteConfirmAction": "Eliminar",
   "localFlightsLegacyTitle": "{count, plural, =1{Tienes 1 vuelo guardado de una versión anterior.} other{Tienes {count} vuelos guardados de una versión anterior.}}",
   "@localFlightsLegacyTitle": {
