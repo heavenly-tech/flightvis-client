@@ -9,6 +9,7 @@ import '../map/own_trail_buffer.dart';
 import '../models/emergency_numbers.dart';
 import '../storage/distress_queue_store.dart';
 import '../storage/preferences_store.dart';
+import 'distress_failure_reason.dart';
 import 'distress_fix_buffer.dart';
 import 'distress_id.dart';
 import 'distress_payload.dart';
@@ -72,17 +73,19 @@ class DistressController extends ChangeNotifier {
   StreamSubscription<LocalFix>? _fixSub;
   Timer? _updateTimer;
 
+  bool _disposed = false;
   bool _active = false;
   String? _alertUuid;
   String? _resolvedBy;
   String? _resolvedClubId;
-  String? _lastError;
+  String? _failureReasonCode;
   DistressSendStatus _sendStatus = DistressSendStatus.idle;
 
   bool get isActive => _active;
   String? get alertUuid => _alertUuid;
   String? get resolvedBy => _resolvedBy;
-  String? get lastError => _lastError;
+  String? get failureReasonCode => _failureReasonCode;
+  bool get showFailureBanner => _failureReasonCode != null;
   DistressSendStatus get sendStatus => _sendStatus;
   EmergencyNumbersConfig get emergencyNumbers => _emergencyNumbers;
   DistressFixBuffer get fixBufferForTest => _fixBuffer;
@@ -93,18 +96,32 @@ class DistressController extends ChangeNotifier {
       _resolvedClubId != null &&
       _resolvedClubId!.isNotEmpty;
 
+  void _safeNotify() {
+    if (_disposed) return;
+    notifyListeners();
+  }
+
   String get disclaimerSentence => _emergencyNumbers.distressDisclaimerSentence();
 
   bool needsFirstUseDisclaimer() => !prefs.distressDisclaimerAcknowledged();
 
   Future<void> acknowledgeDisclaimer() async {
     await prefs.setDistressDisclaimerAcknowledged(true);
-    notifyListeners();
+    _safeNotify();
   }
+
+  void dismissFailureBanner() {
+    _failureReasonCode = null;
+    _sendStatus = DistressSendStatus.idle;
+    _safeNotify();
+  }
+
+  @visibleForTesting
+  void showFailureForTest(String code) => _showFailure(code);
 
   void setEmergencyNumbers(EmergencyNumbersConfig config) {
     _emergencyNumbers = config;
-    notifyListeners();
+    _safeNotify();
   }
 
   void applyServerEmergencyNumbers(Map<String, dynamic>? json) {
@@ -113,7 +130,7 @@ class DistressController extends ChangeNotifier {
       json,
       fallback: _emergencyNumbers,
     );
-    notifyListeners();
+    _safeNotify();
   }
 
   void setContext(DistressFlightContext context) {
@@ -126,7 +143,7 @@ class DistressController extends ChangeNotifier {
         _context.clubId ??
         prefs.activeClubId();
     _resolvedClubId = (resolved != null && resolved.isNotEmpty) ? resolved : null;
-    notifyListeners();
+    _safeNotify();
   }
 
   void attachFixStream(Stream<LocalFix> stream) {
@@ -136,6 +153,12 @@ class DistressController extends ChangeNotifier {
 
   void onFix(LocalFix fix) => _fixBuffer.addFix(fix);
 
+  void _showFailure(String code) {
+    _failureReasonCode = code;
+    _sendStatus = DistressSendStatus.failed;
+    _safeNotify();
+  }
+
   Future<void> _resumeFromPrefs() async {
     final saved = prefs.distressActiveAlertUuid();
     if (saved == null || saved.isEmpty) return;
@@ -144,7 +167,7 @@ class DistressController extends ChangeNotifier {
     _sendStatus = DistressSendStatus.queued;
     _startUpdateTimer();
     worker.kick();
-    notifyListeners();
+    _safeNotify();
   }
 
   DistressRequestBody _buildBody({
@@ -171,19 +194,20 @@ class DistressController extends ChangeNotifier {
   Future<bool> raiseAlert({
     required Future<String?> Function() deviceTokenProvider,
   }) async {
-    _lastError = null;
-    if (!_context.signedIn || !client.hasAnySession) return false;
+    _failureReasonCode = null;
+    if (!_context.signedIn || !client.hasAnySession) {
+      _showFailure(DistressFailureReason.sessionExpired);
+      return false;
+    }
     if (_active) return false;
     await refreshClubBinding();
     if (!canNotifyClub) {
-      _lastError = 'no_club';
-      notifyListeners();
+      _showFailure(DistressFailureReason.raiseNoClub);
       return false;
     }
     final fixPayload = distressFixFromBuffer(_fixBuffer);
     if (fixPayload == null) {
-      _lastError = 'no_fix';
-      notifyListeners();
+      _showFailure(DistressFailureReason.raiseNoFix);
       return false;
     }
     final uuid = newDistressAlertUuid();
@@ -207,15 +231,14 @@ class DistressController extends ChangeNotifier {
       accountId: accountId,
     );
     await queue.enqueue(item);
-    DistressUploadGate.hasUnackedRaise = () => true;
-    DistressUploadGate.armBoundedBlock(
+    DistressUploadGate.armRaiseUploadBlock(
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     worker.deviceTokenProvider = deviceTokenProvider;
     worker.accountIdProvider = () => accountId;
     worker.kick();
     _startUpdateTimer();
-    notifyListeners();
+    _safeNotify();
     return true;
   }
 
@@ -227,7 +250,8 @@ class DistressController extends ChangeNotifier {
   }
 
   Future<void> _sendUpdateIfNeeded() async {
-    if (!_active || _alertUuid == null) return;
+    if (_disposed || !_active || _alertUuid == null) return;
+    if (await queue.hasUnackedRaiseFor(_alertUuid!)) return;
     final delta = _fixBuffer.fixesSinceLastSend();
     if (delta.isEmpty) return;
     final fixPayload = distressFixFromBuffer(_fixBuffer);
@@ -248,7 +272,7 @@ class DistressController extends ChangeNotifier {
     _fixBuffer.markSent(delta);
     _sendStatus = DistressSendStatus.queued;
     worker.kick();
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> cancelAlert({
@@ -256,8 +280,17 @@ class DistressController extends ChangeNotifier {
   }) async {
     if (!_active || _alertUuid == null) return;
     final uuid = _alertUuid!;
+    if (await queue.hasUnackedRaiseFor(uuid)) {
+      await queue.removeAllForAlert(uuid);
+      _stopActiveAlert(clearPersisted: true);
+      _safeNotify();
+      return;
+    }
     final fixPayload = distressFixFromBuffer(_fixBuffer);
-    if (fixPayload == null) return;
+    if (fixPayload == null) {
+      _showFailure(DistressFailureReason.cancelNoFix);
+      return;
+    }
     final body = _buildBody(
       action: DistressAction.cancel,
       alertUuid: uuid,
@@ -272,41 +305,42 @@ class DistressController extends ChangeNotifier {
     await queue.enqueue(item);
     worker.deviceTokenProvider = deviceTokenProvider;
     worker.kick();
-    notifyListeners();
+    _safeNotify();
   }
 
   void _onServerResponse(DistressResponse response) {
+    if (_disposed) return;
     if (response.emergencyNumbers != null) {
       _emergencyNumbers = response.emergencyNumbers!;
     }
     if (response.isTerminal) {
-      _clearLocalAlert(resolvedBy: response.resolvedBy);
+      _stopActiveAlert(clearPersisted: true, resolvedBy: response.resolvedBy);
       return;
     }
     _sendStatus = worker.pendingCount > 0
         ? DistressSendStatus.retrying
         : DistressSendStatus.sent;
-    notifyListeners();
+    _safeNotify();
   }
 
   void _onPermanentFailure(DistressQueuedRequest item, Object error) {
-    if (item.action == DistressAction.raise && item.raiseMustAck) {
-      _clearLocalAlert();
-      _lastError = error.toString();
-      _sendStatus = DistressSendStatus.failed;
-    }
-    notifyListeners();
+    if (_disposed) return;
+    _stopActiveAlert(clearPersisted: true);
+    _showFailure(DistressFailureReason.fromPermanentError(error));
   }
 
-  void _clearLocalAlert({String? resolvedBy}) {
+  void _stopActiveAlert({required bool clearPersisted, String? resolvedBy}) {
     _active = false;
     _alertUuid = null;
     _resolvedBy = resolvedBy;
-    _sendStatus = DistressSendStatus.idle;
     _updateTimer?.cancel();
     _updateTimer = null;
-    unawaited(prefs.setDistressActiveAlertUuid(null));
-    notifyListeners();
+    if (clearPersisted) {
+      unawaited(prefs.setDistressActiveAlertUuid(null));
+    }
+    if (resolvedBy == null && _sendStatus != DistressSendStatus.failed) {
+      _sendStatus = DistressSendStatus.idle;
+    }
   }
 
   void onWorkerPendingChanged(int pending) {
@@ -316,7 +350,7 @@ class DistressController extends ChangeNotifier {
     } else if (_sendStatus != DistressSendStatus.sent) {
       _sendStatus = DistressSendStatus.sent;
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> confirmCancelAlert({
@@ -327,6 +361,7 @@ class DistressController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _updateTimer?.cancel();
     unawaited(_fixSub?.cancel());
     if (ownsWorker) {

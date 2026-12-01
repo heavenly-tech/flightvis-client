@@ -5,6 +5,8 @@ class EmergencyNumber {
   final String number;
   final String label;
 
+  static final _numberPattern = RegExp(r'^[0-9+ ]{2,15}$');
+
   static EmergencyNumber? fromJson(dynamic raw) {
     if (raw is! Map<String, dynamic>) return null;
     final number = (raw['number'] as String?)?.trim();
@@ -12,6 +14,8 @@ class EmergencyNumber {
     if (number == null || number.isEmpty || label == null || label.isEmpty) {
       return null;
     }
+    if (!_numberPattern.hasMatch(number)) return null;
+    if (label.length > 40) return null;
     return EmergencyNumber(number: number, label: label);
   }
 
@@ -61,9 +65,15 @@ class EmergencyNumbersConfig {
     if (json == null) return fallback;
     final raw = json['emergencyNumbers'];
     if (raw == null) return fallback;
-    final parsed = fromJsonList(raw);
-    if (parsed.entries.isEmpty) return fallback;
-    return mergeEntries(chileDefault, parsed);
+    final sanitized = <EmergencyNumber>[];
+    if (raw is List<dynamic>) {
+      for (final item in raw) {
+        final n = EmergencyNumber.fromJson(item);
+        if (n != null) sanitized.add(n);
+      }
+    }
+    if (sanitized.isEmpty) return fallback;
+    return mergeEntries(chileDefault, EmergencyNumbersConfig(sanitized));
   }
 
   String formatEntriesClause() {

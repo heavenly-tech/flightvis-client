@@ -201,4 +201,12 @@ abstract final class FlightVisTestKeys {
       ValueKey<String>('flightvis_distress_cancel_dialog_confirm');
   static const distressCancelDialogDismiss =
       ValueKey<String>('flightvis_distress_cancel_dialog_dismiss');
+  static const distressFailureBanner =
+      ValueKey<String>('flightvis_distress_failure_banner');
+  static const distressFailureReason =
+      ValueKey<String>('flightvis_distress_failure_reason');
+  static const distressFailureEmergencyLine =
+      ValueKey<String>('flightvis_distress_failure_emergency');
+  static const distressFailureDismiss =
+      ValueKey<String>('flightvis_distress_failure_dismiss');
 }

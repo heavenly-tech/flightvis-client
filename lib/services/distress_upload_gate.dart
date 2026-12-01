@@ -1,27 +1,28 @@
-/// When distress has unacked raise work, fix ingest uploads may briefly yield.
+/// Brief yield for fix ingest while a raise is first in flight (L-121).
 abstract final class DistressUploadGate {
   static const uploadBlockMaxMs = 15000;
 
-  /// True while a raise is still waiting for first 2xx acknowledgement.
-  static bool Function()? hasUnackedRaise;
+  /// Hard cap from first raise enqueue; uploads resume after 15s even if raise retries.
+  static int? raiseUploadBlockUntilMs;
 
-  /// Wall-clock millis until which uploads stay blocked (bounded backoff window).
-  static int? blockUntilMs;
+  /// Test hook for deterministic gate timing (L-121).
+  static int Function()? nowMsProvider;
+
+  static int _nowMs() =>
+      nowMsProvider?.call() ?? DateTime.now().millisecondsSinceEpoch;
 
   static bool get blocksFixUpload {
-    if (hasUnackedRaise?.call() ?? false) return true;
-    final until = blockUntilMs;
+    final until = raiseUploadBlockUntilMs;
     if (until == null) return false;
-    return DateTime.now().millisecondsSinceEpoch < until;
+    return _nowMs() < until;
   }
 
-  static void armBoundedBlock({required int nowMs, int? durationMs}) {
-    final d = durationMs ?? uploadBlockMaxMs;
-    blockUntilMs = nowMs + d;
+  static void armRaiseUploadBlock({required int nowMs}) {
+    raiseUploadBlockUntilMs = nowMs + uploadBlockMaxMs;
   }
 
   static void clear() {
-    hasUnackedRaise = null;
-    blockUntilMs = null;
+    raiseUploadBlockUntilMs = null;
+    nowMsProvider = null;
   }
 }

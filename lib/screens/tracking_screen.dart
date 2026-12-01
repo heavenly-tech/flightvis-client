@@ -27,6 +27,7 @@ import '../widgets/globe_view.dart';
 import '../services/distress_controller.dart';
 import '../widgets/distress_active_banner.dart';
 import '../widgets/distress_button.dart';
+import '../widgets/distress_failure_banner.dart';
 import '../widgets/tracking_map_card.dart';
 import '../widgets/trail_length_chips.dart';
 
@@ -620,14 +621,21 @@ class _TrackingScreenState extends State<TrackingScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (distress != null)
-              DistressActiveBanner(
-                controller: distress,
-                onCancelConfirmed: () => distress.confirmCancelAlert(
-                  deviceTokenProvider: () =>
-                      widget.repo.readDeviceTokenForMode(widget.flightMode),
+            if (distress != null) ...[
+              if (distress.showFailureBanner)
+                DistressFailureBanner(
+                  controller: distress,
+                  onDismiss: distress.dismissFailureBanner,
                 ),
-              ),
+              if (distress.isActive)
+                DistressActiveBanner(
+                  controller: distress,
+                  onCancelConfirmed: () => distress.confirmCancelAlert(
+                    deviceTokenProvider: () =>
+                        widget.repo.readDeviceTokenForMode(widget.flightMode),
+                  ),
+                ),
+            ],
             Expanded(
               child: SingleChildScrollView(
                 physics: _mapPointerActive

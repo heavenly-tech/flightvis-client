@@ -18,6 +18,7 @@ import '../services/local_flight_recorder.dart';
 import '../storage/local_flight_store.dart';
 import '../services/distress_controller.dart';
 import '../widgets/distress_active_banner.dart';
+import '../widgets/distress_failure_banner.dart';
 import '../widgets/distress_button.dart';
 import '../widgets/tracking_map_card.dart';
 
@@ -251,14 +252,21 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (distress != null)
-              DistressActiveBanner(
-                controller: distress,
-                onCancelConfirmed: () => distress.confirmCancelAlert(
-                  deviceTokenProvider: () =>
-                      widget.repo.readDeviceTokenForMode('personal'),
+            if (distress != null) ...[
+              if (distress.showFailureBanner)
+                DistressFailureBanner(
+                  controller: distress,
+                  onDismiss: distress.dismissFailureBanner,
                 ),
-              ),
+              if (distress.isActive)
+                DistressActiveBanner(
+                  controller: distress,
+                  onCancelConfirmed: () => distress.confirmCancelAlert(
+                    deviceTokenProvider: () =>
+                        widget.repo.readDeviceTokenForMode('personal'),
+                  ),
+                ),
+            ],
             Expanded(
               child: SingleChildScrollView(
                 physics: _mapPointerActive

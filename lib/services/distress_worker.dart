@@ -4,7 +4,6 @@ import '../api/distress_types.dart';
 import '../api/flight_vis_client.dart';
 import '../storage/distress_queue_store.dart';
 import 'distress_retry_policy.dart';
-import 'distress_upload_gate.dart';
 
 typedef DistressPostCallback = Future<DistressResponse> Function(
   DistressRequestBody body, {
@@ -53,43 +52,17 @@ class DistressWorker {
 
   void Function(DistressResponse response)? onServerResponse;
 
+  DistressPermanentFailureHandler? onPermanentFailure;
+
   int get pendingCount => _pending;
 
   void dispose() {
     _disposed = true;
-    _refreshGate();
-  }
-
-  void _refreshGate() {
     unawaited(refreshPending());
   }
 
-  DistressPermanentFailureHandler? onPermanentFailure;
-
   Future<void> refreshPending() async {
     _pending = await queue.pendingCount();
-    final accountId = accountIdProvider?.call();
-    await _syncUploadGate(accountId);
-  }
-
-  Future<void> _syncUploadGate(String? accountId) async {
-    final items = await queue.allItems();
-    final scoped = accountId == null
-        ? items
-        : items
-            .where((i) => i.accountId == null || i.accountId == accountId)
-            .toList();
-    final unackedRaise = scoped.any(
-      (i) => i.action == DistressAction.raise && i.raiseMustAck,
-    );
-    if (unackedRaise) {
-      DistressUploadGate.hasUnackedRaise = () => true;
-    } else if (_pending == 0) {
-      DistressUploadGate.hasUnackedRaise = null;
-      DistressUploadGate.blockUntilMs = null;
-    } else {
-      DistressUploadGate.hasUnackedRaise = null;
-    }
   }
 
   void kick() {
@@ -100,8 +73,17 @@ class DistressWorker {
   Future<void> _dropItem(
     DistressQueuedRequest head, {
     required Object error,
+    bool dropSiblings = false,
   }) async {
+    final stillQueued = await queue.containsId(head.id);
+    if (!stillQueued) {
+      await refreshPending();
+      return;
+    }
     await queue.remove(head.id);
+    if (dropSiblings) {
+      await queue.removeAllForAlert(head.alertUuid);
+    }
     onPermanentFailure?.call(head, error);
     await refreshPending();
   }
@@ -126,21 +108,27 @@ class DistressWorker {
           continue;
         }
         try {
+          if (!await queue.containsId(head.id)) continue;
           final token = await deviceTokenProvider?.call();
+          if (!await queue.containsId(head.id)) continue;
           final response = await postDistress(
             _bodyFromStored(head.bodyJson, head.action, head.alertUuid),
             deviceToken: token,
           );
+          if (!await queue.containsId(head.id)) continue;
           await queue.remove(head.id);
           onServerResponse?.call(response);
-          if (head.action == DistressAction.raise) {
-            DistressUploadGate.hasUnackedRaise = null;
-            DistressUploadGate.blockUntilMs = null;
-          }
         } on FlightVisException catch (e) {
-          if (distressExceptionIsPermanent(e) ||
-              head.attempt >= distressMaxSendAttempts) {
-            await _dropItem(head, error: e);
+          if (!await queue.containsId(head.id)) continue;
+          final permanent = distressExceptionIsPermanent(e);
+          final capped = distressItemAllowsMaxAttemptDrop(head) &&
+              head.attempt >= distressMaxSendAttempts;
+          if (permanent || capped) {
+            await _dropItem(
+              head,
+              error: e,
+              dropSiblings: head.action == DistressAction.raise,
+            );
             continue;
           }
           Duration? retryAfter;
@@ -158,15 +146,17 @@ class DistressWorker {
           await queue.update(
             head.copyWith(attempt: attempt, nextAttemptMs: nextMs),
           );
-          if (head.action != DistressAction.cancel) {
-            DistressUploadGate.armBoundedBlock(
-              nowMs: _clock().millisecondsSinceEpoch,
-            );
-          }
           await _sleep(delay);
         } catch (e) {
-          if (head.attempt >= distressMaxSendAttempts) {
-            await _dropItem(head, error: e);
+          if (!await queue.containsId(head.id)) continue;
+          final capped = distressItemAllowsMaxAttemptDrop(head) &&
+              head.attempt >= distressMaxSendAttempts;
+          if (capped) {
+            await _dropItem(
+              head,
+              error: e,
+              dropSiblings: head.action == DistressAction.raise,
+            );
             continue;
           }
           final attempt = head.attempt + 1;

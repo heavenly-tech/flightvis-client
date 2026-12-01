@@ -17,10 +17,12 @@ class DistressFixBuffer {
   final DateTime Function() _clock;
 
   final List<LocalFix> _fixes = [];
+  LocalFix? _lastEverValidFix;
   int _lastSentTimeMs = 0;
 
   void addFix(LocalFix fix) {
     if (!fix.hasValidCoordinates) return;
+    _lastEverValidFix = fix;
     _fixes.add(fix);
     _prune();
   }
@@ -37,7 +39,7 @@ class DistressFixBuffer {
 
   LocalFix? latestFix() => _fixes.isEmpty ? null : _fixes.last;
 
-  LocalFix? latestValidFix() => latestFix();
+  LocalFix? latestValidFix() => _lastEverValidFix ?? latestFix();
 
   List<LocalFix> fixesForRaise() {
     _prune();

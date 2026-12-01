@@ -101,11 +101,14 @@ abstract class DistressQueueStore {
     String? accountId,
   });
   Future<void> remove(int id);
+  Future<bool> containsId(int id);
   Future<void> update(DistressQueuedRequest item);
   Future<int> pendingCount();
   Future<List<DistressQueuedRequest>> allItems();
   Future<void> purgeAll();
   Future<void> purgeExceptAccount(String accountId);
+  Future<bool> hasUnackedRaiseFor(String alertUuid);
+  Future<void> removeAllForAlert(String alertUuid);
 }
 
 class FileDistressQueueStore implements DistressQueueStore {
@@ -212,30 +215,63 @@ class FileDistressQueueStore implements DistressQueueStore {
   }) =>
       _serialized(() async {
         await _ensureLoaded();
-        final ready = <DistressQueuedRequest>[];
+        if (_items.isEmpty) return null;
+        final byAlert = <String, List<DistressQueuedRequest>>{};
         for (final item in _items) {
           if (accountId != null &&
               item.accountId != null &&
               item.accountId != accountId) {
             continue;
           }
-          final next = item.nextAttemptMs;
-          if (next == null || next <= nowMs) ready.add(item);
+          byAlert.putIfAbsent(item.alertUuid, () => []).add(item);
         }
-        if (ready.isEmpty) return null;
-        ready.sort((a, b) {
-          final pa = _priority(a);
-          final pb = _priority(b);
-          if (pa != pb) return pa.compareTo(pb);
-          return a.enqueuedAtMs.compareTo(b.enqueuedAtMs);
-        });
-        return ready.first;
+        final alertOrder = byAlert.keys.toList()
+          ..sort((a, b) {
+            final aMin = byAlert[a]!
+                .map((e) => e.enqueuedAtMs)
+                .reduce((x, y) => x < y ? x : y);
+            final bMin = byAlert[b]!
+                .map((e) => e.enqueuedAtMs)
+                .reduce((x, y) => x < y ? x : y);
+            return aMin.compareTo(bMin);
+          });
+        for (final alertUuid in alertOrder) {
+          final items = byAlert[alertUuid]!;
+          final hasRaise = items.any(
+            (i) => i.action == DistressAction.raise && i.raiseMustAck,
+          );
+          if (hasRaise) {
+            final raiseReady = items.where((i) {
+              if (i.action != DistressAction.raise) return false;
+              final next = i.nextAttemptMs;
+              return next == null || next <= nowMs;
+            }).toList();
+            if (raiseReady.isNotEmpty) {
+              raiseReady.sort((a, b) => a.enqueuedAtMs.compareTo(b.enqueuedAtMs));
+              return raiseReady.first;
+            }
+            continue;
+          }
+          final alertReady = items.where((i) {
+            final next = i.nextAttemptMs;
+            return next == null || next <= nowMs;
+          }).toList();
+          if (alertReady.isEmpty) continue;
+          alertReady.sort((a, b) {
+            final pa = _actionOrder(a.action);
+            final pb = _actionOrder(b.action);
+            if (pa != pb) return pa.compareTo(pb);
+            return a.enqueuedAtMs.compareTo(b.enqueuedAtMs);
+          });
+          return alertReady.first;
+        }
+        return null;
       });
 
-  int _priority(DistressQueuedRequest item) => switch (item.action) {
-        DistressAction.cancel => 0,
+  int _actionOrder(DistressAction action) => switch (action) {
+        DistressAction.raise => 0,
         DistressAction.update => 1,
-        DistressAction.raise => 2,
+        DistressAction.cancel => 2,
       };
 
   @override
@@ -243,6 +279,12 @@ class FileDistressQueueStore implements DistressQueueStore {
         await _ensureLoaded();
         _items.removeWhere((e) => e.id == id);
         await _persist();
+      });
+
+  @override
+  Future<bool> containsId(int id) => _serialized(() async {
+        await _ensureLoaded();
+        return _items.any((e) => e.id == id);
       });
 
   @override
@@ -298,6 +340,24 @@ class FileDistressQueueStore implements DistressQueueStore {
   Future<void> purgeExceptAccount(String accountId) => _serialized(() async {
         await _ensureLoaded();
         _items.removeWhere((e) => e.accountId != accountId);
+        await _persist();
+      });
+
+  @override
+  Future<bool> hasUnackedRaiseFor(String alertUuid) => _serialized(() async {
+        await _ensureLoaded();
+        return _items.any(
+          (e) =>
+              e.alertUuid == alertUuid &&
+              e.action == DistressAction.raise &&
+              e.raiseMustAck,
+        );
+      });
+
+  @override
+  Future<void> removeAllForAlert(String alertUuid) => _serialized(() async {
+        await _ensureLoaded();
+        _items.removeWhere((e) => e.alertUuid == alertUuid);
         await _persist();
       });
 }
