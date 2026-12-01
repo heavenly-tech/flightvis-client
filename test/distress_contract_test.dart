@@ -69,6 +69,7 @@ void main() {
     final cfg = EmergencyNumbersConfig.mergeFromServer({
       'emergencyNumbers': [
         {'number': '12<script>', 'label': 'x' * 50},
+        {'number': '   ', 'label': 'spaces'},
         {'number': '199', 'label': 'bomberos'},
       ],
     });

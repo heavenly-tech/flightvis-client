@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,11 +18,13 @@ import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
 import 'package:flight_vis/models/emergency_numbers.dart';
 import 'package:flight_vis/services/distress_controller.dart';
+import 'package:flight_vis/services/distress_retry_policy.dart';
 import 'package:flight_vis/storage/distress_queue_store.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
 import 'package:flight_vis/widgets/distress_button.dart';
 import 'package:flight_vis/map/own_trail_buffer.dart';
 import 'package:flight_vis/services/distress_fix_buffer.dart';
+import 'package:flight_vis/services/distress_payload.dart';
 
 Directory _tempQueueDir() {
   final d = Directory.systemTemp.createTempSync('distress_q_');
@@ -908,6 +911,385 @@ void main() {
     );
     final items = await queue.allItems();
     expect(items.any((i) => i.action == DistressAction.cancel), isTrue);
+    controller.dispose();
+  });
+
+  test('403 body.error maps to specific failure codes (L-122)', () {
+    expect(
+      DistressFailureReason.fromPermanentError(
+        FlightVisException(
+          'no club',
+          statusCode: 403,
+          body: {'error': 'raise_no_club'},
+        ),
+      ),
+      DistressFailureReason.raiseNoClub,
+    );
+    expect(
+      DistressFailureReason.fromPermanentError(
+        FlightVisException(
+          'no membership',
+          statusCode: 403,
+          body: {'error': 'raise_no_membership'},
+        ),
+      ),
+      DistressFailureReason.raiseNoMembership,
+    );
+    expect(
+      DistressFailureReason.fromPermanentError(
+        FlightVisException(
+          'no recipients',
+          statusCode: 403,
+          body: {'error': 'raise_no_recipients'},
+        ),
+      ),
+      DistressFailureReason.raiseNoRecipients,
+    );
+  });
+
+  test('failed update does not stop active alert (H-13)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        final action =
+            (jsonDecode(request.body) as Map<String, dynamic>)['action'];
+        if (action == 'raise') {
+          return http.Response(
+            jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+            201,
+          );
+        }
+        if (action == 'update') {
+          return http.Response(jsonEncode({'error': 'invalid'}), 400);
+        }
+        return http.Response('ok', 200);
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+      sleep: (_) async {},
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    controller.onFix(
+      LocalFix(timeMs: t0 + 1000, latitude: -33.1, longitude: -70.1),
+    );
+    await controller.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    await _drainWorker(controller);
+    expect(controller.isActive, isTrue);
+    final fixPayload = distressFixFromBuffer(controller.fixBufferForTest)!;
+    final updateItem = await queue.allocate(
+      alertUuid: controller.alertUuid!,
+      action: DistressAction.update,
+      bodyJson: {
+        'action': 'update',
+        'alertUuid': controller.alertUuid,
+        'fix': fixPayload.toJson(),
+        'track': [],
+        'appVersion': '1.5.1+8',
+      },
+      accountId: 'acct-test',
+    );
+    await queue.enqueue(
+      updateItem.copyWith(attempt: distressMaxSendAttempts),
+    );
+    controller.worker.kick();
+    for (var i = 0; i < 50; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      if (!(await queue.allItems()).any((e) => e.action == DistressAction.update)) {
+        break;
+      }
+    }
+    expect(controller.isActive, isTrue);
+    expect(controller.showFailureBanner, isFalse);
+    expect(calls, greaterThanOrEqualTo(2));
+    controller.dispose();
+  });
+
+  test('cancel retries past 12 transient failures (H-13)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'e' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        final action =
+            (jsonDecode(request.body) as Map<String, dynamic>)['action'];
+        if (action == 'raise') {
+          return http.Response(
+            jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+            201,
+          );
+        }
+        if (action == 'cancel' && calls < 16) {
+          return http.Response('offline', 503);
+        }
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    var ms = 1_000_000;
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+      sleep: (_) async {},
+      clock: () {
+        ms += 8_000;
+        return DateTime.fromMillisecondsSinceEpoch(ms);
+      },
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => 'e' * 32);
+    await _drainWorker(controller);
+    await controller.cancelAlert(deviceTokenProvider: () async => 'e' * 32);
+    for (var i = 0; i < 80; i++) {
+      controller.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (!controller.isActive && await queue.pendingCount() == 0) break;
+    }
+    expect(calls, greaterThan(15));
+    expect(controller.isActive, isFalse);
+    controller.dispose();
+  });
+
+  test('cancel 404 counts as success (H-13)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'f' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        final action =
+            (jsonDecode(request.body) as Map<String, dynamic>)['action'];
+        if (action == 'raise') {
+          return http.Response(
+            jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+            201,
+          );
+        }
+        return http.Response(jsonEncode({'error': 'missing'}), 404);
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => 'f' * 32);
+    await _drainWorker(controller);
+    await controller.cancelAlert(deviceTokenProvider: () async => 'f' * 32);
+    await _drainWorker(controller);
+    expect(controller.isActive, isFalse);
+    expect(await queue.pendingCount(), 0);
+    controller.dispose();
+  });
+
+  test('cancel during in-flight raise queues cancel (M-44)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    final raiseGate = Completer<http.Response>();
+    final posted = <String>[];
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'g' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        final action =
+            (jsonDecode(request.body) as Map<String, dynamic>)['action']
+                as String;
+        posted.add(action);
+        if (action == 'raise') return raiseGate.future;
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => 'g' * 32);
+    for (var i = 0; i < 200; i++) {
+      if (await queue.raiseWasAttemptedFor(controller.alertUuid!)) break;
+      controller.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(await queue.raiseWasAttemptedFor(controller.alertUuid!), isTrue);
+    await controller.cancelAlert(deviceTokenProvider: () async => 'g' * 32);
+    expect(
+      (await queue.allItems()).any((i) => i.action == DistressAction.cancel),
+      isTrue,
+    );
+    raiseGate.complete(
+      http.Response(
+        jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+        201,
+      ),
+    );
+    await _drainWorker(controller);
+    expect(posted, contains('cancel'));
+    expect(controller.isActive, isFalse);
+    controller.dispose();
+  });
+
+  test('cancel after raise timeout queues cancel (M-44)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    var calls = 0;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'h' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        calls++;
+        final action =
+            (jsonDecode(request.body) as Map<String, dynamic>)['action'];
+        if (action == 'raise' && calls == 1) {
+          return http.Response('timeout', 503);
+        }
+        if (action == 'raise') {
+          return http.Response(
+            jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
+            201,
+          );
+        }
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    var ms = 5_000_000;
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+      sleep: (_) async {},
+      clock: () {
+        ms += 6_000;
+        return DateTime.fromMillisecondsSinceEpoch(ms);
+      },
+    );
+    controller.setContext(
+      const DistressFlightContext(signedIn: true, flightId: 'f'),
+    );
+    await controller.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await controller.raiseAlert(deviceTokenProvider: () async => 'h' * 32);
+    for (var i = 0; i < 300; i++) {
+      if (calls >= 1 ||
+          await queue.raiseWasAttemptedFor(controller.alertUuid!)) {
+        break;
+      }
+      controller.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      calls >= 1 || await queue.raiseWasAttemptedFor(controller.alertUuid!),
+      isTrue,
+    );
+    await controller.cancelAlert(deviceTokenProvider: () async => 'h' * 32);
+    final items = await queue.allItems();
+    expect(items.any((i) => i.action == DistressAction.cancel), isTrue);
+    await _drainWorker(controller);
+    expect(calls, greaterThanOrEqualTo(2));
+    controller.dispose();
+  });
+
+  test('resumed alert cancel uses persisted last fix (L-123)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedActiveClub(prefs);
+    const uuid = '650e8400-e29b-41d4-a716-446655440099';
+    const fixT = 1_600_000_000_000;
+    await prefs.setDistressActiveAlertUuid(uuid);
+    await prefs.setDistressLastFix(
+      accountId: 'acct-test',
+      fixJson: {'t': fixT, 'lat': -33.0, 'lon': -70.0, 'altM': 900},
+    );
+    Map<String, dynamic>? cancelBody;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'i' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'cancel') cancelBody = body;
+        return http.Response(
+          jsonEncode({'alertId': 'a1', 'status': 'cancelled'}),
+          200,
+        );
+      }),
+    );
+    final queue = await _fileStore();
+    final controller = _buildController(
+      client: client,
+      prefs: prefs,
+      queue: queue,
+      seen: [],
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.isActive, isTrue);
+    await controller.cancelAlert(deviceTokenProvider: () async => 'i' * 32);
+    await _drainWorker(controller);
+    expect(cancelBody, isNotNull);
+    final fixMap = cancelBody!['fix'] as Map<String, dynamic>;
+    expect(fixMap['t'], fixT);
+    expect(controller.isActive, isFalse);
     controller.dispose();
   });
 

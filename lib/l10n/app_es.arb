@@ -456,6 +456,7 @@
   "distressFailureRaiseNoClub": "No hay un club activo al que avisar. Elige un club y regístrate antes de usar SOS.",
   "distressFailureRaiseNoFix": "No tenemos una posición GPS reciente. Espera un fix o revisa permisos de ubicación.",
   "distressFailureRaiseNoMembership": "Tu cuenta no tiene membresía activa en un club.",
+  "distressFailureRaiseNoRecipients": "Tu club no tiene destinatarios configurados para avisos de emergencia.",
   "distressFailureSessionExpired": "Tu sesión caducó. Vuelve a iniciar sesión para alertar al club.",
   "distressFailureRaiseRejected": "El servidor rechazó la alerta. Usa 121.5 MHz o los números de emergencia.",
   "distressFailureRaiseForbidden": "No tienes permiso para enviar esta alerta.",

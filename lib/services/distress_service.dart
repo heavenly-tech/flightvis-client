@@ -85,6 +85,7 @@ class DistressService {
 
   Future<void> clearOnAuthReset() async {
     await repo.prefs.setDistressActiveAlertUuid(null);
+    await repo.prefs.clearDistressLastFix();
     _started = false;
     DistressUploadGate.clear();
   }

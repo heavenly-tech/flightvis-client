@@ -151,7 +151,42 @@ class DistressController extends ChangeNotifier {
     _fixSub = stream.listen(onFix);
   }
 
-  void onFix(LocalFix fix) => _fixBuffer.addFix(fix);
+  void onFix(LocalFix fix) {
+    _fixBuffer.addFix(fix);
+    if (_active) {
+      unawaited(_persistLastKnownFix(distressFixFromLocal(fix)));
+    }
+  }
+
+  Future<void> _persistLastKnownFix(DistressFixPayload fix) async {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return;
+    await prefs.setDistressLastFix(
+      accountId: acct,
+      fixJson: fix.toJson(),
+    );
+  }
+
+  DistressFixPayload? _fixForDistressAction() {
+    final live = distressFixFromBuffer(_fixBuffer);
+    if (live != null) return live;
+    final persisted = DistressFixPayload.fromJsonMap(
+      prefs.distressLastFixForAccount(accountId),
+    );
+    if (persisted != null) {
+      _fixBuffer.seedLastKnownFix(
+        LocalFix(
+          timeMs: persisted.t,
+          latitude: persisted.lat,
+          longitude: persisted.lon,
+          altitude: persisted.altM,
+          speed: persisted.speedKt,
+          bearing: persisted.courseDeg,
+        ),
+      );
+    }
+    return persisted;
+  }
 
   void _showFailure(String code) {
     _failureReasonCode = code;
@@ -165,6 +200,21 @@ class DistressController extends ChangeNotifier {
     _alertUuid = saved;
     _active = true;
     _sendStatus = DistressSendStatus.queued;
+    final persistedFix = DistressFixPayload.fromJsonMap(
+      prefs.distressLastFixForAccount(accountId),
+    );
+    if (persistedFix != null) {
+      _fixBuffer.seedLastKnownFix(
+        LocalFix(
+          timeMs: persistedFix.t,
+          latitude: persistedFix.lat,
+          longitude: persistedFix.lon,
+          altitude: persistedFix.altM,
+          speed: persistedFix.speedKt,
+          bearing: persistedFix.courseDeg,
+        ),
+      );
+    }
     _startUpdateTimer();
     worker.kick();
     _safeNotify();
@@ -205,11 +255,12 @@ class DistressController extends ChangeNotifier {
       _showFailure(DistressFailureReason.raiseNoClub);
       return false;
     }
-    final fixPayload = distressFixFromBuffer(_fixBuffer);
+    final fixPayload = _fixForDistressAction();
     if (fixPayload == null) {
       _showFailure(DistressFailureReason.raiseNoFix);
       return false;
     }
+    await _persistLastKnownFix(fixPayload);
     final uuid = newDistressAlertUuid();
     _alertUuid = uuid;
     _active = true;
@@ -254,8 +305,9 @@ class DistressController extends ChangeNotifier {
     if (await queue.hasUnackedRaiseFor(_alertUuid!)) return;
     final delta = _fixBuffer.fixesSinceLastSend();
     if (delta.isEmpty) return;
-    final fixPayload = distressFixFromBuffer(_fixBuffer);
+    final fixPayload = _fixForDistressAction();
     if (fixPayload == null) return;
+    await _persistLastKnownFix(fixPayload);
     final body = _buildBody(
       action: DistressAction.update,
       alertUuid: _alertUuid!,
@@ -278,19 +330,28 @@ class DistressController extends ChangeNotifier {
   Future<void> cancelAlert({
     required Future<String?> Function() deviceTokenProvider,
   }) async {
-    if (!_active || _alertUuid == null) return;
-    final uuid = _alertUuid!;
-    if (await queue.hasUnackedRaiseFor(uuid)) {
+    final uuid = _alertUuid;
+    if (uuid == null) return;
+    final outstanding = await queue.hasUnackedRaiseFor(uuid);
+  if (outstanding && !await queue.raiseWasAttemptedFor(uuid)) {
       await queue.removeAllForAlert(uuid);
       _stopActiveAlert(clearPersisted: true);
       _safeNotify();
       return;
     }
-    final fixPayload = distressFixFromBuffer(_fixBuffer);
+    if (outstanding) {
+      _active = false;
+      _updateTimer?.cancel();
+      _updateTimer = null;
+    } else if (!_active) {
+      return;
+    }
+    final fixPayload = _fixForDistressAction();
     if (fixPayload == null) {
       _showFailure(DistressFailureReason.cancelNoFix);
       return;
     }
+    await _persistLastKnownFix(fixPayload);
     final body = _buildBody(
       action: DistressAction.cancel,
       alertUuid: uuid,
@@ -325,6 +386,7 @@ class DistressController extends ChangeNotifier {
 
   void _onPermanentFailure(DistressQueuedRequest item, Object error) {
     if (_disposed) return;
+    if (item.action != DistressAction.raise || !item.raiseMustAck) return;
     _stopActiveAlert(clearPersisted: true);
     _showFailure(DistressFailureReason.fromPermanentError(error));
   }
@@ -337,6 +399,7 @@ class DistressController extends ChangeNotifier {
     _updateTimer = null;
     if (clearPersisted) {
       unawaited(prefs.setDistressActiveAlertUuid(null));
+      unawaited(prefs.clearDistressLastFix());
     }
     if (resolvedBy == null && _sendStatus != DistressSendStatus.failed) {
       _sendStatus = DistressSendStatus.idle;

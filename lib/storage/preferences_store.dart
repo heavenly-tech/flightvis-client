@@ -120,6 +120,7 @@ class PreferencesStore {
   static const lastSignedInAccountIdKey = 'fv_last_signed_in_account_id';
   static const distressDisclaimerAckKey = 'fv_distress_disclaimer_ack';
   static const distressActiveAlertUuidKey = 'fv_distress_active_alert_uuid';
+  static const distressLastFixKey = 'fv_distress_last_fix';
 
   /// Expiry window for a locally recorded magic-link / signup request marker
   /// (M-30: auto-complete allowed only while fresh). Matches server token TTL.
@@ -525,5 +526,39 @@ class PreferencesStore {
     } else {
       await _prefs.setString(distressActiveAlertUuidKey, trimmed);
     }
+  }
+
+  /// Last known distress fix for resume/cancel without live GPS (L-123).
+  Future<void> setDistressLastFix({
+    required String accountId,
+    required Map<String, dynamic> fixJson,
+  }) async {
+    final acct = accountId.trim();
+    if (acct.isEmpty) return;
+    await _prefs.setString(
+      distressLastFixKey,
+      jsonEncode({'accountId': acct, 'fix': fixJson}),
+    );
+  }
+
+  Map<String, dynamic>? distressLastFixForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return null;
+    final raw = _prefs.getString(distressLastFixKey)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['accountId']?.toString() != acct) return null;
+      final fix = decoded['fix'];
+      if (fix is! Map<String, dynamic>) return null;
+      return fix;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> clearDistressLastFix() async {
+    await _prefs.remove(distressLastFixKey);
   }
 }

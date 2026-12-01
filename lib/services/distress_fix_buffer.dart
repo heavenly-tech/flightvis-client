@@ -41,6 +41,11 @@ class DistressFixBuffer {
 
   LocalFix? latestValidFix() => _lastEverValidFix ?? latestFix();
 
+  void seedLastKnownFix(LocalFix fix) {
+    if (!fix.hasValidCoordinates) return;
+    _lastEverValidFix = fix;
+  }
+
   List<LocalFix> fixesForRaise() {
     _prune();
     final slice = _fixes.length > maxRaisePoints

@@ -74,6 +74,7 @@ class DistressWorker {
     DistressQueuedRequest head, {
     required Object error,
     bool dropSiblings = false,
+    bool notifyPermanentFailure = true,
   }) async {
     final stillQueued = await queue.containsId(head.id);
     if (!stillQueued) {
@@ -84,7 +85,19 @@ class DistressWorker {
     if (dropSiblings) {
       await queue.removeAllForAlert(head.alertUuid);
     }
-    onPermanentFailure?.call(head, error);
+    if (notifyPermanentFailure &&
+        distressPermanentFailureShowsBanner(head)) {
+      onPermanentFailure?.call(head, error);
+    }
+    await refreshPending();
+  }
+
+  Future<void> _removeQuietly(DistressQueuedRequest head) async {
+    if (!await queue.containsId(head.id)) {
+      await refreshPending();
+      return;
+    }
+    await queue.remove(head.id);
     await refreshPending();
   }
 
@@ -111,6 +124,9 @@ class DistressWorker {
           if (!await queue.containsId(head.id)) continue;
           final token = await deviceTokenProvider?.call();
           if (!await queue.containsId(head.id)) continue;
+          if (head.action == DistressAction.raise && head.raiseMustAck) {
+            await queue.markRaiseDispatchStarted(head.id);
+          }
           final response = await postDistress(
             _bodyFromStored(head.bodyJson, head.action, head.alertUuid),
             deviceToken: token,
@@ -120,16 +136,39 @@ class DistressWorker {
           onServerResponse?.call(response);
         } on FlightVisException catch (e) {
           if (!await queue.containsId(head.id)) continue;
-          final permanent = distressExceptionIsPermanent(e);
-          final capped = distressItemAllowsMaxAttemptDrop(head) &&
-              head.attempt >= distressMaxSendAttempts;
-          if (permanent || capped) {
-            await _dropItem(
-              head,
-              error: e,
-              dropSiblings: head.action == DistressAction.raise,
+          if (head.action == DistressAction.cancel &&
+              distressCancelTreatsAsSuccess(e)) {
+            await queue.remove(head.id);
+            onServerResponse?.call(
+              DistressResponse(
+                alertId: head.alertUuid,
+                status: 'cancelled',
+              ),
             );
+            await refreshPending();
             continue;
+          }
+          if (head.action == DistressAction.update) {
+            final capped = distressItemAllowsMaxAttemptDrop(head) &&
+                head.attempt >= distressMaxSendAttempts;
+            if (distressExceptionIsPermanent(e) || capped) {
+              await _removeQuietly(head);
+              continue;
+            }
+          } else if (head.action == DistressAction.cancel) {
+            // H-13: cancel retries without attempt cap (backoff only).
+          } else {
+            final permanent = distressExceptionIsPermanent(e);
+            final capped = distressItemAllowsMaxAttemptDrop(head) &&
+                head.attempt >= distressMaxSendAttempts;
+            if (permanent || capped) {
+              await _dropItem(
+                head,
+                error: e,
+                dropSiblings: head.action == DistressAction.raise,
+              );
+              continue;
+            }
           }
           Duration? retryAfter;
           if (e.retryAfterSeconds != null) {
@@ -149,15 +188,24 @@ class DistressWorker {
           await _sleep(delay);
         } catch (e) {
           if (!await queue.containsId(head.id)) continue;
-          final capped = distressItemAllowsMaxAttemptDrop(head) &&
-              head.attempt >= distressMaxSendAttempts;
-          if (capped) {
-            await _dropItem(
-              head,
-              error: e,
-              dropSiblings: head.action == DistressAction.raise,
-            );
-            continue;
+          if (head.action == DistressAction.update) {
+            final capped = distressItemAllowsMaxAttemptDrop(head) &&
+                head.attempt >= distressMaxSendAttempts;
+            if (capped) {
+              await _removeQuietly(head);
+              continue;
+            }
+          } else if (head.action != DistressAction.cancel) {
+            final capped = distressItemAllowsMaxAttemptDrop(head) &&
+                head.attempt >= distressMaxSendAttempts;
+            if (capped) {
+              await _dropItem(
+                head,
+                error: e,
+                dropSiblings: head.action == DistressAction.raise,
+              );
+              continue;
+            }
           }
           final attempt = head.attempt + 1;
           final delay = distressBackoffForAttempt(attempt);

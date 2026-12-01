@@ -6,6 +6,7 @@ class EmergencyNumber {
   final String label;
 
   static final _numberPattern = RegExp(r'^[0-9+ ]{2,15}$');
+  static final _hasDigit = RegExp(r'[0-9]');
 
   static EmergencyNumber? fromJson(dynamic raw) {
     if (raw is! Map<String, dynamic>) return null;
@@ -15,6 +16,7 @@ class EmergencyNumber {
       return null;
     }
     if (!_numberPattern.hasMatch(number)) return null;
+    if (!_hasDigit.hasMatch(number)) return null;
     if (label.length > 40) return null;
     return EmergencyNumber(number: number, label: label);
   }

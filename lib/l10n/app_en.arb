@@ -456,6 +456,7 @@
   "distressFailureRaiseNoClub": "No active club to notify. Check in to a club before using SOS.",
   "distressFailureRaiseNoFix": "No recent GPS position. Wait for a fix or check location permissions.",
   "distressFailureRaiseNoMembership": "Your account has no active club membership.",
+  "distressFailureRaiseNoRecipients": "Your club has no emergency notification recipients configured.",
   "distressFailureSessionExpired": "Your session expired. Sign in again to alert your club.",
   "distressFailureRaiseRejected": "The server rejected the alert. Use 121.5 MHz or emergency numbers.",
   "distressFailureRaiseForbidden": "You do not have permission to send this alert.",

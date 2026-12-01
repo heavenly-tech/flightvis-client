@@ -40,6 +40,23 @@ class DistressFixPayload {
         if (speedKt != null && speedKt!.isFinite) 'speedKt': speedKt,
         if (courseDeg != null && courseDeg!.isFinite) 'courseDeg': courseDeg,
       };
+
+  static DistressFixPayload? fromJsonMap(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final t = (json['t'] as num?)?.toInt();
+    final lat = (json['lat'] as num?)?.toDouble();
+    final lon = (json['lon'] as num?)?.toDouble();
+    if (t == null || lat == null || lon == null) return null;
+    if (!lat.isFinite || !lon.isFinite) return null;
+    return DistressFixPayload(
+      t: t,
+      lat: lat,
+      lon: lon,
+      altM: (json['altM'] as num?)?.toDouble(),
+      speedKt: (json['speedKt'] as num?)?.toDouble(),
+      courseDeg: (json['courseDeg'] as num?)?.toDouble(),
+    );
+  }
 }
 
 class DistressRequestBody {

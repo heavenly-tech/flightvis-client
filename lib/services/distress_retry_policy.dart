@@ -17,8 +17,14 @@ bool distressExceptionIsPermanent(FlightVisException e) =>
     distressHttpErrorIsPermanent(e.statusCode);
 
 bool distressItemAllowsMaxAttemptDrop(DistressQueuedRequest item) {
-  if (item.action == DistressAction.raise && item.raiseMustAck) return false;
-  return true;
+  return item.action == DistressAction.update;
+}
+
+bool distressCancelTreatsAsSuccess(FlightVisException e) =>
+    e.statusCode == 404;
+
+bool distressPermanentFailureShowsBanner(DistressQueuedRequest item) {
+  return item.action == DistressAction.raise && item.raiseMustAck;
 }
 
 int distressActionSendPriority(DistressAction action) => switch (action) {

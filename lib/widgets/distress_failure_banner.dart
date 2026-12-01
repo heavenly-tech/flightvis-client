@@ -22,6 +22,8 @@ class DistressFailureBanner extends StatelessWidget {
       DistressFailureReason.raiseNoFix => l10n.distressFailureRaiseNoFix,
       DistressFailureReason.raiseNoMembership =>
         l10n.distressFailureRaiseNoMembership,
+      DistressFailureReason.raiseNoRecipients =>
+        l10n.distressFailureRaiseNoRecipients,
       DistressFailureReason.sessionExpired => l10n.distressFailureSessionExpired,
       DistressFailureReason.raiseForbidden => l10n.distressFailureRaiseForbidden,
       DistressFailureReason.raiseNotFound => l10n.distressFailureRaiseNotFound,

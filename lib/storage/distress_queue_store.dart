@@ -17,6 +17,7 @@ class DistressQueuedRequest {
     this.nextAttemptMs,
     required this.enqueuedAtMs,
     this.raiseMustAck = false,
+    this.raiseDispatchStarted = false,
     this.accountId,
   });
 
@@ -30,6 +31,9 @@ class DistressQueuedRequest {
 
   /// When true (raise), remove only after a 2xx acknowledgement.
   final bool raiseMustAck;
+
+  /// True once the worker has started a POST for this raise (M-44).
+  final bool raiseDispatchStarted;
 
   /// Owning account id for multi-user device isolation (M-42).
   final String? accountId;
@@ -47,6 +51,7 @@ class DistressQueuedRequest {
         if (nextAttemptMs != null) 'nextAttemptMs': nextAttemptMs,
         'enqueuedAtMs': enqueuedAtMs,
         'raiseMustAck': raiseMustAck,
+        'raiseDispatchStarted': raiseDispatchStarted,
         if (accountId != null && accountId!.isNotEmpty) 'accountId': accountId,
       };
 
@@ -72,6 +77,7 @@ class DistressQueuedRequest {
       enqueuedAtMs: (json['enqueuedAtMs'] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch,
       raiseMustAck: json['raiseMustAck'] == true,
+      raiseDispatchStarted: json['raiseDispatchStarted'] == true,
       accountId: json['accountId'] as String?,
     );
   }
@@ -80,6 +86,7 @@ class DistressQueuedRequest {
     int? attempt,
     int? nextAttemptMs,
     Map<String, dynamic>? bodyJson,
+    bool? raiseDispatchStarted,
   }) =>
       DistressQueuedRequest(
         id: id,
@@ -90,6 +97,7 @@ class DistressQueuedRequest {
         nextAttemptMs: nextAttemptMs,
         enqueuedAtMs: enqueuedAtMs,
         raiseMustAck: raiseMustAck,
+        raiseDispatchStarted: raiseDispatchStarted ?? this.raiseDispatchStarted,
         accountId: accountId,
       );
 }
@@ -108,6 +116,8 @@ abstract class DistressQueueStore {
   Future<void> purgeAll();
   Future<void> purgeExceptAccount(String accountId);
   Future<bool> hasUnackedRaiseFor(String alertUuid);
+  Future<bool> raiseWasAttemptedFor(String alertUuid);
+  Future<void> markRaiseDispatchStarted(int id);
   Future<void> removeAllForAlert(String alertUuid);
 }
 
@@ -324,6 +334,7 @@ class FileDistressQueueStore implements DistressQueueStore {
       bodyJson: bodyJson,
       enqueuedAtMs: _nowMs(),
       raiseMustAck: raiseMustAck,
+      raiseDispatchStarted: false,
       accountId: accountId,
     );
     return item;
@@ -352,6 +363,29 @@ class FileDistressQueueStore implements DistressQueueStore {
               e.action == DistressAction.raise &&
               e.raiseMustAck,
         );
+      });
+
+  @override
+  Future<bool> raiseWasAttemptedFor(String alertUuid) => _serialized(() async {
+        await _ensureLoaded();
+        return _items.any(
+          (e) =>
+              e.alertUuid == alertUuid &&
+              e.action == DistressAction.raise &&
+              e.raiseMustAck &&
+              (e.raiseDispatchStarted || e.attempt > 0),
+        );
+      });
+
+  @override
+  Future<void> markRaiseDispatchStarted(int id) => _serialized(() async {
+        await _ensureLoaded();
+        final idx = _items.indexWhere((e) => e.id == id);
+        if (idx < 0) return;
+        final item = _items[idx];
+        if (item.raiseDispatchStarted) return;
+        _items[idx] = item.copyWith(raiseDispatchStarted: true);
+        await _persist();
       });
 
   @override
