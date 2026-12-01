@@ -83,6 +83,10 @@ abstract final class FlightVisTestKeys {
       ValueKey<String>('flightvis_local_flight_no_club_note');
   static const localFlightStop =
       ValueKey<String>('flightvis_local_flight_stop');
+  static const localFlightBeginRecording =
+      ValueKey<String>('flightvis_local_flight_begin_recording');
+  static const localFlightLeaveIdle =
+      ValueKey<String>('flightvis_local_flight_leave_idle');
   static const localFlightStopConfirm =
       ValueKey<String>('flightvis_local_flight_stop_confirm');
   static const localFlightsListScreen =
@@ -177,6 +181,8 @@ abstract final class FlightVisTestKeys {
   static const distressButton = ValueKey<String>('flightvis_distress_button');
   static const distressHoldProgress =
       ValueKey<String>('flightvis_distress_hold_progress');
+  static const distressSosLabel =
+      ValueKey<String>('flightvis_distress_sos_label');
   static const distressSignedOutNotice =
       ValueKey<String>('flightvis_distress_signed_out');
   static const distressDisclaimerText =

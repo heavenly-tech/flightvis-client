@@ -552,22 +552,33 @@ void main() {
     );
     final recorder = FakeLocalFlightRecorder(initialFixes: _demoOwnFixes());
     addTearDown(recorder.dispose);
-    await _golden(
-      tester,
-      LocalFlightScreen(
-        autoStartDistress: false,
-        repo: repo,
-        localRecorder: recorder,
-        localFlightStore: InMemoryLocalFlightStore(),
-        localReason: LocalFlightReason.noClubCheckin,
-        tail: 'CC-LOC',
-        onStopped: () {},
-        tileProvider: FakeTileProvider(),
-        enableMapPolling: false,
-        initialOwnFixes: _demoOwnFixes(),
-        initialRemoteFlights: _demoRemoteFlights(),
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    await tester.pumpWidget(
+      PilotAppShell(
+        locale: const Locale('es'),
+        home: LocalFlightScreen(
+          autoStartDistress: false,
+          repo: repo,
+          localRecorder: recorder,
+          localFlightStore: InMemoryLocalFlightStore(),
+          localReason: LocalFlightReason.noClubCheckin,
+          tail: 'CC-LOC',
+          onStopped: () {},
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+          initialOwnFixes: _demoOwnFixes(),
+          initialRemoteFlights: _demoRemoteFlights(),
+        ),
       ),
-      '13-local-flight',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(FlightVisTestKeys.localFlightBeginRecording));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('../docs/screenshots/13-local-flight.png'),
     );
     await _maybeExportShot(tester, '13-local-flight.png');
   });

@@ -653,6 +653,18 @@ class _TrackingScreenState extends State<TrackingScreen>
 
     final distress = _distress;
     final signedIn = widget.repo.client.hasAnySession;
+    final distressMapOverlay = distress == null
+        ? null
+        : DistressButton(
+            layout: DistressButtonLayout.mapOverlay,
+            controller: distress,
+            signedIn: signedIn,
+            onConfirmRaise: () => distress.raiseAlert(
+              deviceTokenProvider: () => widget.repo.readDeviceTokenForMode(
+                widget.flightMode,
+              ),
+            ),
+          );
 
     return Scaffold(
       key: FlightVisTestKeys.trackingScreen,
@@ -787,6 +799,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                           setState(() => _mapPointerActive = active);
                         }
                       },
+                      mapOverlay: distressMapOverlay,
                     ),
                     const SizedBox(height: 10),
                     TrailLengthChips(
@@ -794,19 +807,6 @@ class _TrackingScreenState extends State<TrackingScreen>
                       clubDefaultMinutes: _clubTrailMinutesDefault,
                       onSelected: _onSelectTrail,
                     ),
-                    if (distress != null) ...[
-                      const SizedBox(height: 16),
-                      DistressButton(
-                        controller: distress,
-                        signedIn: signedIn,
-                        onConfirmRaise: () => distress.raiseAlert(
-                          deviceTokenProvider: () =>
-                              widget.repo.readDeviceTokenForMode(
-                            widget.flightMode,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
