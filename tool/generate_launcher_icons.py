@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate Android mipmap PNGs, iOS AppIcon PNGs, and docs launcher preview from assets/branding SVGs."""
+"""Regenerate launcher / notification assets from assets/branding/site-icon*.svg."""
 
 from __future__ import annotations
 
@@ -12,9 +12,16 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 BRAND = ROOT / "assets" / "branding"
-COMPOSITE = BRAND / "flightvis-launcher-icon.svg"
-NOTIF = BRAND / "flightvis-notification-icon.svg"
-MONO_FORE = BRAND / "flightvis-launcher-foreground.svg"
+
+SITE_ICON = BRAND / "site-icon.svg"
+SITE_MASKABLE = BRAND / "site-icon-maskable.svg"
+SITE_FAVICON = SITE_ICON
+MONO_SILHOUETTE = BRAND / "site-icon-silhouette.svg"
+NOTIF_SILHOUETTE = BRAND / "site-icon-notification.svg"
+
+# public/site.webmanifest theme_color
+ADAPTIVE_BACKGROUND = "#152B52"
+FOREGROUND_PX = 432  # 108dp @ xxxhdpi
 
 ANDROID_DENSITIES = {
     "mipmap-mdpi": 48,
@@ -22,6 +29,14 @@ ANDROID_DENSITIES = {
     "mipmap-xhdpi": 96,
     "mipmap-xxhdpi": 144,
     "mipmap-xxxhdpi": 192,
+}
+
+NOTIFICATION_DENSITIES = {
+    "drawable-mdpi": 24,
+    "drawable-hdpi": 36,
+    "drawable-xhdpi": 48,
+    "drawable-xxhdpi": 72,
+    "drawable-xxxhdpi": 96,
 }
 
 IOS_ICONS = {
@@ -60,17 +75,33 @@ def save_android_mipmaps() -> None:
     for folder, px in ANDROID_DENSITIES.items():
         out_dir = ROOT / "android" / "app" / "src" / "main" / "res" / folder
         out_dir.mkdir(parents=True, exist_ok=True)
-        img = svg_to_png(COMPOSITE, px)
+        img = svg_to_png(SITE_ICON, px)
         img.save(out_dir / "ic_launcher.png", optimize=True)
+
+
+def save_adaptive_layers() -> None:
+    drawable = ROOT / "android" / "app" / "src" / "main" / "res" / "drawable"
+    drawable.mkdir(parents=True, exist_ok=True)
+    fg = svg_to_png(SITE_MASKABLE, FOREGROUND_PX)
+    fg.save(drawable / "ic_launcher_foreground.png", optimize=True)
+    mono = svg_to_png(MONO_SILHOUETTE, FOREGROUND_PX)
+    mono.save(drawable / "ic_launcher_monochrome.png", optimize=True)
+
+
+def save_notification_pngs() -> None:
+    for folder, px in NOTIFICATION_DENSITIES.items():
+        out_dir = ROOT / "android" / "app" / "src" / "main" / "res" / folder
+        out_dir.mkdir(parents=True, exist_ok=True)
+        img = svg_to_png(NOTIF_SILHOUETTE, px)
+        img.save(out_dir / "ic_tracker_notification.png", optimize=True)
 
 
 def save_ios_appicon() -> None:
     out_dir = ROOT / "ios" / "Runner" / "Assets.xcassets" / "AppIcon.appiconset"
     for name, px in IOS_ICONS.items():
-        img = svg_to_png(COMPOSITE, px)
-        # iOS marketing icon must not use alpha for App Store in some configs; flatten on brand blue.
+        img = svg_to_png(SITE_ICON, px)
         if name == "1024.png":
-            flat = Image.new("RGB", (px, px), "#1B4D89")
+            flat = Image.new("RGB", (px, px), ADAPTIVE_BACKGROUND)
             flat.paste(img, mask=img.split()[3])
             flat.save(out_dir / name, optimize=True)
         else:
@@ -85,7 +116,6 @@ def circle_mask(size: int) -> Image.Image:
 
 
 def squircle_mask(size: int) -> Image.Image:
-    """Approximate Android adaptive squircle with a superellipse."""
     mask = Image.new("L", (size, size), 0)
     cx = cy = (size - 1) / 2.0
     a = b = size / 2.0
@@ -105,8 +135,21 @@ def apply_mask(icon: Image.Image, mask: Image.Image) -> Image.Image:
     return out
 
 
+def launcher_composite(size: int) -> Image.Image:
+    """Maskable foreground over manifest background (matches adaptive icon)."""
+    base = Image.new("RGBA", (size, size), _hex_rgb(ADAPTIVE_BACKGROUND) + (255,))
+    fg = svg_to_png(SITE_MASKABLE, size)
+    base.alpha_composite(fg)
+    return base
+
+
+def _hex_rgb(h: str) -> tuple[int, int, int]:
+    h = h.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4))
+
+
 def themed_monochrome(size: int, tint: tuple[int, int, int], wallpaper: tuple[int, int, int]) -> Image.Image:
-    silhouette = svg_to_png(MONO_FORE, size)
+    silhouette = svg_to_png(MONO_SILHOUETTE, size)
     alpha = silhouette.split()[3]
     base = Image.new("RGBA", (size, size), wallpaper + (255,))
     tinted = Image.new("RGBA", (size, size), tint + (255,))
@@ -117,6 +160,16 @@ def themed_monochrome(size: int, tint: tuple[int, int, int], wallpaper: tuple[in
 
 def draw_label(draw: ImageDraw.ImageDraw, text: str, xy: tuple[int, int]) -> None:
     draw.text(xy, text, fill=(30, 30, 30, 255))
+
+
+def _notification_on_status_bar(notif: Image.Image, cell: int) -> Image.Image:
+    bar_h = cell // 3
+    canvas = Image.new("RGBA", (cell, cell), (0, 0, 0, 0))
+    bar = Image.new("RGBA", (cell, bar_h), (28, 32, 38, 255))
+    canvas.paste(bar, (0, 0))
+    icon = notif.resize((bar_h - 16, bar_h - 16), Image.Resampling.LANCZOS)
+    canvas.paste(icon, (12, 8), icon)
+    return canvas
 
 
 def build_preview() -> Path:
@@ -132,7 +185,7 @@ def build_preview() -> Path:
         "themed light (squircle)",
         "themed dark (circle)",
         "notification",
-        "source SVG",
+        "site favicon (48)",
     ]
 
     width = cols * cell + (cols + 1) * pad
@@ -140,9 +193,10 @@ def build_preview() -> Path:
     sheet = Image.new("RGBA", (width, height), (245, 247, 250, 255))
     draw = ImageDraw.Draw(sheet)
 
-    mdpi = svg_to_png(COMPOSITE, 48)
-    xxx = svg_to_png(COMPOSITE, 192)
-    notif = svg_to_png(NOTIF, 48)
+    mdpi = launcher_composite(48)
+    xxx = launcher_composite(192)
+    notif = svg_to_png(NOTIF_SILHOUETTE, 48)
+    favicon = svg_to_png(SITE_FAVICON, 48)
 
     variants = [
         apply_mask(mdpi.resize((cell, cell), Image.Resampling.LANCZOS), squircle_mask(cell)),
@@ -150,18 +204,15 @@ def build_preview() -> Path:
         apply_mask(xxx.resize((cell, cell), Image.Resampling.LANCZOS), squircle_mask(cell)),
         apply_mask(xxx.resize((cell, cell), Image.Resampling.LANCZOS), circle_mask(cell)),
         apply_mask(
-            themed_monochrome(cell, (27, 77, 137), (250, 250, 252)),
+            themed_monochrome(cell, (21, 43, 82), (250, 250, 252)),
             squircle_mask(cell),
         ),
         apply_mask(
-            themed_monochrome(cell, (200, 220, 255), (18, 20, 28)),
+            themed_monochrome(cell, (160, 190, 235), (18, 20, 28)),
             circle_mask(cell),
         ),
         _notification_on_status_bar(notif, cell),
-        apply_mask(
-            svg_to_png(COMPOSITE, 48).resize((cell, cell), Image.Resampling.LANCZOS),
-            circle_mask(cell),
-        ),
+        favicon.resize((cell, cell), Image.Resampling.LANCZOS),
     ]
 
     for i, img in enumerate(variants):
@@ -178,22 +229,14 @@ def build_preview() -> Path:
     return out
 
 
-def _notification_on_status_bar(notif: Image.Image, cell: int) -> Image.Image:
-    bar_h = cell // 3
-    canvas = Image.new("RGBA", (cell, cell), (0, 0, 0, 0))
-    bar = Image.new("RGBA", (cell, bar_h), (28, 32, 38, 255))
-    canvas.paste(bar, (0, 0))
-    icon = notif.resize((bar_h - 16, bar_h - 16), Image.Resampling.LANCZOS)
-    canvas.paste(icon, (12, 8), icon)
-    return canvas
-
-
 def main() -> None:
     os.chdir(ROOT)
     save_android_mipmaps()
+    save_adaptive_layers()
+    save_notification_pngs()
     save_ios_appicon()
     preview = build_preview()
-    print(f"Wrote Android mipmaps, iOS AppIcon PNGs, and {preview.relative_to(ROOT)}")
+    print(f"Wrote launcher assets and {preview.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

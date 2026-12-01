@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Monochrome / notification: glider only (from flight_vis logo), no map or track. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <g transform="translate(54 54) scale(0.052) translate(-759 -334)">
+    <path fill="#FFFFFF" d="M 536 280 L 982 118 L 815 446 L 745 398 L 672 450 L 650 328 Z"/>
+  </g>
+</svg>
