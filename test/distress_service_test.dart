@@ -481,7 +481,11 @@ void main() {
       client: client,
     );
     final queue = await _fileStore();
-    final service = DistressService(repo: repo, queue: queue);
+    final service = DistressService(
+      repo: repo,
+      queue: queue,
+      workerSleep: (_) async {},
+    );
     final c = service.createController();
     c.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
     await c.refreshClubBinding();
@@ -494,7 +498,11 @@ void main() {
     await c.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
     final newUuid = c.alertUuid!;
     expect(newUuid, isNot(oldUuid));
-    await _drainService(service);
+    for (var i = 0; i < 80; i++) {
+      service.worker.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (prefs.distressAlertAcknowledgedFor('acct-test', newUuid)) break;
+    }
     expect(
       prefs.distressAlertAcknowledgedFor('acct-test', newUuid),
       isTrue,

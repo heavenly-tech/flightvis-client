@@ -21,10 +21,16 @@ class DistressService {
   DistressService({
     required this.repo,
     FileDistressQueueStore? queue,
-  }) : queue = queue ?? FileDistressQueueStore();
+    DistressBackoffSleep? workerSleep,
+    DateTime Function()? workerClock,
+  })  : queue = queue ?? FileDistressQueueStore(),
+        _workerSleep = workerSleep,
+        _workerClock = workerClock;
 
   final AppRepository repo;
   final FileDistressQueueStore queue;
+  final DistressBackoffSleep? _workerSleep;
+  final DateTime Function()? _workerClock;
 
   DistressWorker? _worker;
   bool _started = false;
@@ -39,6 +45,8 @@ class DistressService {
           repo.client.postMeDistress(body, deviceToken: deviceToken),
       deviceTokenProvider: _deviceTokenForActiveMode,
       accountIdProvider: _currentAccountId,
+      sleep: _workerSleep,
+      clock: _workerClock,
     );
     _wireWorkerHandlersOnce();
     return _worker!;
