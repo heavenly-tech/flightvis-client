@@ -26,21 +26,23 @@ class DistressButton extends StatefulWidget {
 }
 
 class _DistressButtonState extends State<DistressButton> {
+  static const _holdTickMs = 50;
+
   Timer? _holdTimer;
-  Stopwatch? _holdWatch;
+  int _holdTicks = 0;
   double _holdProgress = 0;
 
   void _onHoldStart() {
     if (widget.controller.isActive) return;
-    _holdWatch = Stopwatch()..start();
+    _holdTicks = 0;
     _holdTimer?.cancel();
-    _holdTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-      final elapsed = _holdWatch?.elapsed ?? Duration.zero;
-      final p = elapsed.inMilliseconds / widget.holdDuration.inMilliseconds;
+    _holdTimer = Timer.periodic(const Duration(milliseconds: _holdTickMs), (_) {
+      _holdTicks++;
+      final elapsedMs = _holdTicks * _holdTickMs;
+      final p = elapsedMs / widget.holdDuration.inMilliseconds;
       if (p >= 1.0) {
         _holdTimer?.cancel();
         _holdTimer = null;
-        _holdWatch?.stop();
         setState(() => _holdProgress = 1.0);
         unawaited(_openConfirm());
         return;
@@ -97,8 +99,7 @@ class _DistressButtonState extends State<DistressButton> {
   void _onHoldEnd() {
     _holdTimer?.cancel();
     _holdTimer = null;
-    _holdWatch?.stop();
-    _holdWatch = null;
+    _holdTicks = 0;
     if (_holdProgress < 1.0) {
       setState(() => _holdProgress = 0);
     }

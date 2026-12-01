@@ -27,12 +27,11 @@ class DistressWorker {
   DistressWorker({
     required this.queue,
     required this.postDistress,
-    Future<String?> Function()? deviceTokenProvider,
+    this.deviceTokenProvider,
     DistressBackoffSleep? sleep,
     DateTime Function()? clock,
   })  : _sleep = sleep ?? ((d) => Future<void>.delayed(d)),
-        _clock = clock ?? DateTime.now,
-        deviceTokenProvider = deviceTokenProvider;
+        _clock = clock ?? DateTime.now;
 
   final DistressQueueStore queue;
   final DistressPostCallback postDistress;

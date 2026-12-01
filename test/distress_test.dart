@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -50,13 +49,20 @@ DistressController _buildController({
     prefs: prefs,
     queue: queue as FileDistressQueueStore,
     worker: worker,
-    clock: clock,
   );
 }
 
 Future<FileDistressQueueStore> _fileStore() async {
   final dir = _tempQueueDir();
   return FileDistressQueueStore(directoryProvider: () async => dir);
+}
+
+Future<void> _drainWorker(DistressController controller) async {
+  controller.worker.kick();
+  for (var i = 0; i < 50; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    if (await controller.worker.queue.pendingCount() == 0) return;
+  }
 }
 
 void main() {
@@ -131,17 +137,16 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 2900));
       expect(find.byKey(FlightVisTestKeys.distressConfirmRaise), findsNothing);
-
-      await tester.pump(const Duration(milliseconds: 150));
       await gesture.up();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(FlightVisTestKeys.distressConfirmRaise), findsNothing);
 
       final gesture2 = await tester.startGesture(
         tester.getCenter(find.byKey(FlightVisTestKeys.distressButton)),
       );
-      await tester.pump(const Duration(milliseconds: 3050));
+      await tester.pump(const Duration(milliseconds: 3100));
       await gesture2.up();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(FlightVisTestKeys.distressConfirmDisclaimer), findsOneWidget);
       controller.dispose();
     });
@@ -215,7 +220,7 @@ void main() {
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'fid'),
     );
-    final now = DateTime.utc(2025, 1, 1, 12, 0, 0).millisecondsSinceEpoch;
+    final now = DateTime.now().millisecondsSinceEpoch;
     for (var i = 0; i < 650; i++) {
       controller.onFix(
         LocalFix(
@@ -227,8 +232,7 @@ void main() {
       );
     }
     await controller.raiseAlert(deviceTokenProvider: () async => '1' * 32);
-    controller.worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await _drainWorker(controller);
 
     expect(postedBody, isNotNull);
     expect(postedBody!['action'], 'raise');
@@ -262,27 +266,37 @@ void main() {
     final dir = _tempQueueDir();
     final queue1 = FileDistressQueueStore(directoryProvider: () async => dir);
     final sleeps = <Duration>[];
+    var blockDrain = false;
     final controller1 = _buildController(
       client: client,
       prefs: prefs,
       queue: queue1,
       seen: [],
-      sleep: (d) async => sleeps.add(d),
+      sleep: (d) async {
+        sleeps.add(d);
+        if (blockDrain) {
+          await Future<void>.delayed(const Duration(days: 1));
+        }
+      },
     );
     controller1.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
+    final t0 = DateTime.now().millisecondsSinceEpoch;
     controller1.onFix(
-      const LocalFix(timeMs: 1, latitude: -33, longitude: -70),
+      LocalFix(timeMs: t0, latitude: -33, longitude: -70),
     );
+    blockDrain = true;
     await controller1.raiseAlert(deviceTokenProvider: () async => '2' * 32);
     controller1.worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(calls, 1);
     expect(await queue1.pendingCount(), greaterThan(0));
     controller1.dispose();
 
     final queue2 = FileDistressQueueStore(directoryProvider: () async => dir);
     expect(await queue2.pendingCount(), greaterThan(0));
+    blockDrain = false;
     final controller2 = _buildController(
       client: client,
       prefs: prefs,
@@ -290,8 +304,7 @@ void main() {
       seen: [],
       sleep: (d) async => sleeps.add(d),
     );
-    controller2.worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await _drainWorker(controller2);
     expect(calls, greaterThanOrEqualTo(2));
     expect(await queue2.pendingCount(), 0);
     controller2.dispose();
@@ -311,7 +324,7 @@ void main() {
           return http.Response(
             'rate limited',
             429,
-            headers: {'retry-after': '30'},
+            headers: {'retry-after': '2'},
           );
         }
         return http.Response(
@@ -327,16 +340,21 @@ void main() {
       prefs: prefs,
       queue: queue,
       seen: [],
-      sleep: (d) async => sleeps.add(d),
+      sleep: (d) async {
+        sleeps.add(d);
+        await Future<void>.delayed(Duration.zero);
+      },
     );
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
-    controller.onFix(const LocalFix(timeMs: 1, latitude: -33, longitude: -70));
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(
+      LocalFix(timeMs: t0, latitude: -33, longitude: -70),
+    );
     await controller.raiseAlert(deviceTokenProvider: () async => '3' * 32);
-    controller.worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(sleeps.any((d) => d.inSeconds >= 30), isTrue);
+    await _drainWorker(controller);
+    expect(sleeps.any((d) => d.inSeconds >= 2), isTrue);
     controller.dispose();
   });
 
@@ -368,28 +386,33 @@ void main() {
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
-    controller.onFix(const LocalFix(timeMs: 1, latitude: -33, longitude: -70));
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(
+      LocalFix(timeMs: t0, latitude: -33, longitude: -70),
+    );
     await controller.raiseAlert(deviceTokenProvider: () async => '4' * 32);
-    controller.worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await _drainWorker(controller);
     expect(controller.isActive, isFalse);
     expect(controller.resolvedBy, 'Diego');
     controller.dispose();
   });
 
   test('distress fix tap does not mutate unrelated counters', () {
+    final now = DateTime.now().millisecondsSinceEpoch;
     final buffer = DistressFixBuffer();
     var recorderCount = 0;
     void onRecorderFix(LocalFix fix) {
       if (fix.hasValidCoordinates) recorderCount++;
     }
 
-    const fix = LocalFix(timeMs: 1, latitude: -33, longitude: -70);
+    final fix = LocalFix(timeMs: now, latitude: -33, longitude: -70);
     onRecorderFix(fix);
     buffer.addFix(fix);
     expect(recorderCount, 1);
     expect(buffer.fixCount, 1);
-    buffer.addFix(const LocalFix(timeMs: 2, latitude: -33.1, longitude: -70.1));
+    buffer.addFix(
+      LocalFix(timeMs: now + 1000, latitude: -33.1, longitude: -70.1),
+    );
     expect(recorderCount, 1);
     expect(buffer.fixCount, 2);
   });
@@ -397,13 +420,11 @@ void main() {
   test('cancel enqueues cancel action', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
-  final bodies = <Map<String, dynamic>>[];
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
       sessionId: 'sess',
       deviceToken: '6' * 32,
       httpClient: http_testing.MockClient((request) async {
-        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(
           jsonEncode({'alertId': 'a1', 'status': 'active', 'created': true}),
           201,
@@ -420,7 +441,10 @@ void main() {
     controller.setContext(
       const DistressFlightContext(signedIn: true, flightId: 'f'),
     );
-    controller.onFix(const LocalFix(timeMs: 1, latitude: -33, longitude: -70));
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    controller.onFix(
+      LocalFix(timeMs: t0, latitude: -33, longitude: -70),
+    );
     await controller.raiseAlert(deviceTokenProvider: () async => '6' * 32);
     await controller.confirmCancelAlert(
       deviceTokenProvider: () async => '6' * 32,
@@ -468,11 +492,12 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 3100));
     await gesture.up();
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(FlightVisTestKeys.distressFirstUseDisclaimer), findsOneWidget);
     await tester.tap(find.byKey(FlightVisTestKeys.distressFirstUseAck));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(prefs.distressDisclaimerAcknowledged(), isTrue);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(FlightVisTestKeys.distressConfirmDisclaimer), findsOneWidget);
     final confirm = tester.widget<Text>(
       find.byKey(FlightVisTestKeys.distressConfirmDisclaimer),

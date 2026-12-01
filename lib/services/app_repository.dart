@@ -334,13 +334,13 @@ class AppRepository {
     var name = result.clubName;
     var clubId = result.clubId;
     if (slug != null) {
-      if (name == null || name.isEmpty || clubId == null || clubId.isEmpty) {
+      if (name == null || name.isEmpty) {
         try {
           final club = await client.fetchClub(slug);
-          if (name == null || name.isEmpty) name = club.name;
-          if (clubId == null || clubId.isEmpty) clubId = club.id;
+          name = club.name;
+          clubId ??= club.id;
         } catch (_) {
-          name ??= slug;
+          name = slug;
         }
       }
       await setActiveClub(slug: slug, name: name, clubId: clubId);

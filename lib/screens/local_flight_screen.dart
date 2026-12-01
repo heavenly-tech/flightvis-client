@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -104,6 +105,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   void _initDistressController() {
     if (widget.distressController != null) return;
     if (AppConfig.screenshotTest) return;
+    if (Platform.environment['FLUTTER_TEST'] == 'true') return;
     final queue = FileDistressQueueStore();
     final worker = DistressWorker(
       queue: queue,

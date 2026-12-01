@@ -173,6 +173,7 @@ class _TrackingScreenState extends State<TrackingScreen>
   void _initDistressController() {
     if (widget.distressController != null) return;
     if (AppConfig.screenshotTest) return;
+    if (Platform.environment['FLUTTER_TEST'] == 'true') return;
     final queue = FileDistressQueueStore();
     final worker = DistressWorker(
       queue: queue,

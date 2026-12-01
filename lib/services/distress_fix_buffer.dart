@@ -2,8 +2,10 @@ import '../map/own_trail_buffer.dart';
 
 /// Ring buffer of recent fixes for distress payloads (forked from recording).
 class DistressFixBuffer {
+  static const defaultWindowMs = 5 * 60 * 1000;
+
   DistressFixBuffer({
-    this.windowMs = const Duration(minutes: 5).inMilliseconds,
+    this.windowMs = defaultWindowMs,
     this.maxRaisePoints = 600,
     this.maxUpdatePoints = 120,
     DateTime Function()? clock,
