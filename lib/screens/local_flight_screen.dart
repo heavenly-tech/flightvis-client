@@ -17,13 +17,14 @@ import '../util/flight_uuid.dart';
 import '../services/app_repository.dart';
 import '../services/device_location_provider.dart';
 import '../services/flight_start_mode.dart';
-import '../services/local_flight_recorder.dart';
+import '../services/forked_local_fix_source.dart';
 import '../services/distress_controller.dart';
+import '../services/local_flight_recorder.dart';
 import '../widgets/distress_active_banner.dart';
+import '../widgets/distress_button.dart';
 import '../widgets/distress_cancelling_banner.dart';
 import '../widgets/distress_failure_banner.dart';
-import '../widgets/distress_button.dart';
-import '../widgets/tracking_map_card.dart';
+import '../widgets/in_flight_map_view.dart';
 
 /// Active local-only flight recording screen.
 ///
@@ -95,6 +96,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   bool _mapPointerActive = false;
   final List<LocalFix> _liveFixes = [];
   StreamSubscription<LocalFix>? _fixSub;
+  late final ForkedLocalFixSource _mapFixFork;
   DistressController? _ownedDistressController;
 
   DistressController? get _distress =>
@@ -108,6 +110,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
     _flightUuid = widget.flightUuid ?? newFlightUuidV4();
     _startedAtMs = _now().millisecondsSinceEpoch;
     _liveFixes.addAll(widget.initialOwnFixes);
+    _mapFixFork = ForkedLocalFixSource(widget.localRecorder.fixSource);
     _initDistressController();
     _fixSub = widget.localRecorder.fixSource.watchFixes().listen((fix) {
       if (fix.hasValidCoordinates) {
@@ -138,6 +141,7 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
   @override
   void dispose() {
     unawaited(_fixSub?.cancel());
+    unawaited(_mapFixFork.dispose());
     _ownedDistressController?.dispose();
     super.dispose();
   }
@@ -366,13 +370,13 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                       ),
                     ],
                     const SizedBox(height: 8),
-                    TrackingMapCard(
+                    InFlightMapView(
                       client: widget.repo.client,
                       prefs: widget.repo.prefs,
+                      mapFixSource: _mapFixFork,
                       ownTail: sanitizedTail,
                       trailMinutesOverride: -1,
                       clubDefaultMinutes: null,
-                      fixSource: widget.localRecorder.fixSource,
                       trailsSource: trailsSource,
                       deviceLocationProvider: widget.deviceLocationProvider,
                       onSessionExpired:

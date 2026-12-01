@@ -11,6 +11,7 @@ import 'package:flight_vis/map/globe_bridge.dart';
 import 'package:flight_vis/services/app_repository.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
 import 'package:flight_vis/storage/secure_store.dart';
+import 'package:flight_vis/widgets/globe_view.dart';
 import 'package:flight_vis/widgets/tracking_map_card.dart';
 
 import 'helpers/fake_globe_webview.dart';
@@ -45,6 +46,9 @@ Widget _wrap(Widget child) => PilotAppShell(home: Scaffold(body: child));
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+    GlobeViewTestHooks.livenessSilenceLimitOverride = null;
+    GlobeViewTestHooks.livenessProbeIntervalOverride = null;
+    GlobeViewTestHooks.lastLivenessWatchdog = null;
   });
 
   testWidgets('2D/3D toggle persists and loads exact embed URL', (tester) async {
@@ -134,6 +138,47 @@ void main() {
         .map(_decodeJsPayload)
         .firstWhere((m) => m['type'] == 'flights');
     expect(flights['mode'], 'full');
+  });
+
+  testWidgets('liveness watchdog triggers fallback when probes stay dead', (tester) async {
+    GlobeViewTestHooks.livenessSilenceLimitOverride =
+        const Duration(milliseconds: 120);
+    GlobeViewTestHooks.livenessProbeIntervalOverride =
+        const Duration(milliseconds: 40);
+    final fake = FakeGlobeWebViewController(
+      autoEmitReady: true,
+      readyDelay: const Duration(milliseconds: 20),
+    );
+    fake.javaScriptEngineAlive = false;
+    GlobeFallbackReason? reason;
+    await tester.pumpWidget(
+      _wrap(
+        GlobeView(
+          embedUri: Uri.parse(
+            'https://flight.heavenly.cl/embed/3d?ui=mobile&v=1',
+          ),
+          lang: 'es',
+          flights: const [],
+          hasOwnAircraft: false,
+          paused: false,
+          onFallback: (r) => reason = r,
+          controllerFactory: () => fake,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    fake.emitReady();
+    await tester.pump();
+    await tester.runAsync(() async {
+      final watchdog = GlobeViewTestHooks.lastLivenessWatchdog;
+      expect(watchdog, isNotNull);
+      await watchdog!.runProbeCycleForTest();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await watchdog.runProbeCycleForTest();
+    });
+    await tester.pump();
+    expect(reason, GlobeFallbackReason.bridgeLivenessTimeout);
   });
 
   testWidgets('fallback on offline does not persist 3D preference', (tester) async {

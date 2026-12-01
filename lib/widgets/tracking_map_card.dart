@@ -12,6 +12,7 @@ import '../app_config.dart';
 import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
 import '../map/globe_bridge.dart';
+import '../map/inflight_own_trail_buffer.dart';
 import '../map/live_trails_source.dart';
 import '../map/map_tile_config.dart';
 import '../map/own_trail_buffer.dart';
@@ -47,6 +48,9 @@ class TrackingMapCard extends StatefulWidget {
     this.onSessionExpired,
     this.showLayerControls = true,
     this.enable3dToggle = false,
+    this.inflightOwnTrail,
+    this.inflightFallbackMessages = false,
+    this.followOwnIn3dInitially = false,
     this.mapHeight = 230,
     this.tileProvider,
     this.pollInterval = const Duration(seconds: 5),
@@ -92,6 +96,16 @@ class TrackingMapCard extends StatefulWidget {
   /// Whether to show the 2D / 3D segmented toggle (`LiveMapScreen` &
   /// `TrackingScreen` only; local flight screens remain 2D).
   final bool enable3dToggle;
+
+  /// When set, 3D own-trail bridge payloads use the full in-flight buffer
+  /// (decimated) instead of the rolling 2D window.
+  final InflightOwnTrailBuffer? inflightOwnTrail;
+
+  /// Use in-flight fallback copy when the 3D WebView fails during recording.
+  final bool inflightFallbackMessages;
+
+  /// When `true`, 3D follow mode starts enabled (in-flight screens).
+  final bool followOwnIn3dInitially;
 
   final double mapHeight;
   final TileProvider? tileProvider;
@@ -301,9 +315,11 @@ class _TrackingMapCardState extends State<TrackingMapCard>
   void _handleGlobeFallback(GlobeFallbackReason reason) {
     if (!mounted) return;
     final l10n = context.pilotL10n;
-    final message = reason == GlobeFallbackReason.offline
-        ? l10n.map3dOffline
-        : l10n.map3dLoadFailed;
+    final message = widget.inflightFallbackMessages
+        ? l10n.map3dInflightFallback
+        : (reason == GlobeFallbackReason.offline
+            ? l10n.map3dOffline
+            : l10n.map3dLoadFailed);
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() {
       _is3d = false;
@@ -782,10 +798,12 @@ class _TrackingMapCardState extends State<TrackingMapCard>
 
   List<GlobeBridgeFlight> _buildGlobeFlights() {
     final ownWindowed = _showOwn
-        ? _ownBuffer.windowedTrail(
-            overrideMinutes: widget.trailMinutesOverride,
-            clubDefaultMinutes: widget.clubDefaultMinutes,
-          )
+        ? (widget.inflightOwnTrail != null
+            ? widget.inflightOwnTrail!.fixesForGlobeBridge()
+            : _ownBuffer.windowedTrail(
+                overrideMinutes: widget.trailMinutesOverride,
+                clubDefaultMinutes: widget.clubDefaultMinutes,
+              ))
         : const <LocalFix>[];
     return buildGlobeBridgeFlights(
       showOwn: _showOwn,
@@ -1148,6 +1166,7 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                         flights: _buildGlobeFlights(),
                         hasOwnAircraft: _hasOwnAircraft,
                         paused: !_isForeground,
+                        followOwnInitially: widget.followOwnIn3dInitially,
                         onFallback: _handleGlobeFallback,
                         controllerFactory: widget.globeControllerFactory,
                         externalUrlLauncher: widget.externalUrlLauncher,

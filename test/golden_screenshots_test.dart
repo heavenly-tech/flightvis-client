@@ -539,6 +539,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       PreferencesStore.mapLayerOwnKey: true,
       PreferencesStore.mapLayerPublicKey: true,
+      PreferencesStore.mapViewModeKey: '2d',
     });
     final prefs = await PreferencesStore.open();
     final repo = AppRepository(
