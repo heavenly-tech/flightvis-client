@@ -762,6 +762,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: TrackingScreen(
+            autoStartDistress: false,
             repo: repo,
             flightId: _flightUuid,
             tail: 'CC-ABC',
@@ -999,6 +1000,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: TrackingScreen(
+            autoStartDistress: false,
             repo: repo,
             flightId: _flightUuid,
             tail: 'CC-ABC',

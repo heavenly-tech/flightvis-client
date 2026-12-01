@@ -276,6 +276,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             pilot: null,
             onStartFlight: (_, _) => fail('must not use broadcast callback'),
@@ -406,6 +407,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             pilot: pilot,
             onStartFlight: (_, _) => fail('must not broadcast without check-in'),
@@ -504,6 +506,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             pilot: pilot,
             onStartFlight: (id, tail) {
@@ -556,6 +559,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: HomeHubScreen(
+            autoStartDistress: false,
             repo: repo,
             pilot: null,
             onStartFlight: (_, _) {},
@@ -1002,6 +1006,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           bindPlatformDeepLinks: false,
           stopStickyTrackerOnRestore: false,
@@ -1416,6 +1421,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           bindPlatformDeepLinks: false,
           stopStickyTrackerOnRestore: false,
@@ -1499,6 +1505,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           key: const ValueKey('app-session-1'),
           repo: repo,
           bindPlatformDeepLinks: false,
@@ -1566,6 +1573,7 @@ void main() {
       );
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           key: const ValueKey('app-session-2'),
           repo: repo2,
           bindPlatformDeepLinks: false,
@@ -1614,6 +1622,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           bindPlatformDeepLinks: false,
           stopStickyTrackerOnRestore: false,
@@ -1705,6 +1714,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           bindPlatformDeepLinks: false,
           stopStickyTrackerOnRestore: false,

@@ -76,7 +76,6 @@ class _LoginScreenState extends State<LoginScreen> {
       });
       return;
     }
-    await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
     await widget.repo.clearPendingMagicLinkRequest();
     await widget.repo.persistSession();
     await widget.repo.prefs.setCachedPilotProfile(pilot);

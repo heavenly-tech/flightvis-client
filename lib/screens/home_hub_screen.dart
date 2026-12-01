@@ -58,6 +58,7 @@ class HomeHubScreen extends StatefulWidget {
     this.tileProvider,
     this.enableMapPolling,
     this.initialPermissionHintGap,
+    this.autoStartDistress = true,
   });
 
   final AppRepository repo;
@@ -109,6 +110,9 @@ class HomeHubScreen extends StatefulWidget {
 
   /// Optional pre-seeded OEM permission hint for deterministic golden tests.
   final PermissionGap? initialPermissionHintGap;
+
+  /// When false, local flight routes skip auto distress init (widget tests).
+  final bool autoStartDistress;
 
   @override
   State<HomeHubScreen> createState() => _HomeHubScreenState();
@@ -338,6 +342,7 @@ class _HomeHubScreenState extends State<HomeHubScreen>
             widget.onRequestLogin();
           },
           onStopped: () => Navigator.of(routeContext).pop(),
+          autoStartDistress: widget.autoStartDistress,
         ),
       ),
     );
