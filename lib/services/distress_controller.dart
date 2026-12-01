@@ -10,6 +10,7 @@ import '../models/emergency_numbers.dart';
 import '../storage/distress_queue_store.dart';
 import '../storage/preferences_store.dart';
 import 'distress_failure_reason.dart';
+import 'distress_persist_scope.dart';
 import 'distress_fix_buffer.dart';
 import 'distress_id.dart';
 import 'distress_payload.dart';
@@ -545,12 +546,46 @@ class DistressController extends ChangeNotifier {
       _emergencyNumbers = response.emergencyNumbers!;
     }
     if (response.isTerminal) {
+      unawaited(queue.removeAllForAlert(item.alertUuid));
+      if (!distressResponseTargetsSavedAlert(prefs, item.alertUuid) &&
+          _alertUuid != item.alertUuid) {
+        final acct = accountId?.trim();
+        if (acct != null && acct.isNotEmpty) {
+          final cancellingUuid = prefs.distressCancellingAlertUuid(acct);
+          if (cancellingUuid == item.alertUuid) {
+            unawaited(
+              prefs.setDistressCancelling(
+                accountId: acct,
+                alertUuid: '',
+                value: false,
+              ),
+            );
+            if (_cancelling && _alertUuid != item.alertUuid) {
+              _cancelling = false;
+            }
+          }
+        }
+        _safeNotify();
+        return;
+      }
       _cancelling = false;
-      _stopActiveAlert(clearPersisted: true, resolvedBy: response.resolvedBy);
-      unawaited(prefs.clearDistressSavedFailure());
+      final clearPersisted =
+          distressResponseTargetsSavedAlert(prefs, item.alertUuid);
+      _stopActiveAlert(
+        clearPersisted: clearPersisted,
+        resolvedBy: response.resolvedBy,
+      );
+      if (clearPersisted) {
+        unawaited(prefs.clearDistressSavedFailure());
+      }
       return;
     }
     if (item.action == DistressAction.raise) {
+      if (!distressResponseTargetsSavedAlert(prefs, item.alertUuid) &&
+          _alertUuid != item.alertUuid) {
+        _safeNotify();
+        return;
+      }
       _cancelling = false;
       final acct = item.accountId ?? accountId;
       if (acct != null && acct.isNotEmpty) {
@@ -578,6 +613,11 @@ class DistressController extends ChangeNotifier {
   void _onPermanentFailure(DistressQueuedRequest item, Object error) {
     if (_disposed) return;
     if (item.action != DistressAction.raise || !item.raiseMustAck) return;
+    unawaited(queue.removeAllForAlert(item.alertUuid));
+    if (!distressResponseTargetsSavedAlert(prefs, item.alertUuid) &&
+        _alertUuid != item.alertUuid) {
+      return;
+    }
     _stopActiveAlert(clearPersisted: true);
     final code = DistressFailureReason.fromPermanentError(error);
     unawaited(
@@ -591,6 +631,25 @@ class DistressController extends ChangeNotifier {
 
   void _onCancelPermanentFailure(DistressQueuedRequest item, Object error) {
     if (_disposed) return;
+    if (!distressResponseTargetsSavedAlert(prefs, item.alertUuid) &&
+        _alertUuid != item.alertUuid) {
+      final acct = accountId?.trim();
+      if (acct != null && acct.isNotEmpty) {
+        final cancellingUuid = prefs.distressCancellingAlertUuid(acct);
+        if (cancellingUuid == item.alertUuid) {
+          unawaited(
+            prefs.setDistressCancelling(
+              accountId: acct,
+              alertUuid: item.alertUuid,
+              value: false,
+            ),
+          );
+          _cancelling = false;
+          _safeNotify();
+        }
+      }
+      return;
+    }
     _cancelling = false;
     _showFailure(DistressFailureReason.cancelFailed);
     unawaited(

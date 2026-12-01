@@ -10,6 +10,7 @@ import 'distress_app_state.dart';
 import 'distress_club_resolver.dart';
 import 'distress_controller.dart';
 import 'distress_failure_reason.dart';
+import 'distress_persist_scope.dart';
 import 'distress_retry_policy.dart';
 import 'distress_upload_gate.dart';
 import 'distress_worker.dart';
@@ -137,8 +138,12 @@ class DistressService {
   ) {
     final accountId = item.accountId ?? _currentAccountId();
     if (response.isTerminal) {
-      unawaited(_clearDistressPersisted(accountId: accountId));
+      unawaited(_handleTerminalServerResponse(item, accountId));
     } else if (item.action == DistressAction.raise) {
+      if (!distressResponseTargetsSavedAlert(repo.prefs, item.alertUuid)) {
+        _notifyControllers();
+        return;
+      }
       if (accountId != null && accountId.isNotEmpty) {
         unawaited(repo.prefs.setDistressAlertAcknowledged(
           accountId: accountId,
@@ -154,12 +159,45 @@ class DistressService {
     _notifyControllers();
   }
 
+  Future<void> _handleTerminalServerResponse(
+    DistressQueuedRequest item,
+    String? accountId,
+  ) async {
+    try {
+      await queue.removeAllForAlert(item.alertUuid);
+    } catch (_) {}
+    if (!distressResponseTargetsSavedAlert(repo.prefs, item.alertUuid)) {
+      final acct = accountId?.trim();
+      if (acct != null && acct.isNotEmpty) {
+        final cancellingUuid =
+            repo.prefs.distressCancellingAlertUuid(acct)?.trim();
+        if (cancellingUuid != null &&
+            cancellingUuid == item.alertUuid.trim()) {
+          await repo.prefs.setDistressCancelling(
+            accountId: acct,
+            alertUuid: '',
+            value: false,
+          );
+        }
+      }
+      return;
+    }
+    await _clearDistressPersisted(accountId: accountId);
+  }
+
   Future<void> _handlePermanentFailure(
     DistressQueuedRequest item,
     Object error,
   ) async {
     if (!distressPermanentFailureShowsBanner(item)) return;
     final accountId = item.accountId ?? _currentAccountId();
+    try {
+      await queue.removeAllForAlert(item.alertUuid);
+    } catch (_) {}
+    if (!distressResponseTargetsSavedAlert(repo.prefs, item.alertUuid)) {
+      _notifyControllers();
+      return;
+    }
     final code = DistressFailureReason.fromPermanentError(error);
     await _clearDistressPersisted(accountId: accountId);
     if (accountId != null && accountId.isNotEmpty) {
@@ -173,11 +211,21 @@ class DistressService {
     Object error,
   ) async {
     final accountId = item.accountId ?? _currentAccountId();
-    await repo.prefs.setDistressCancelling(
-      accountId: accountId ?? '',
-      alertUuid: item.alertUuid,
-      value: false,
-    );
+    final acct = accountId?.trim() ?? '';
+    if (acct.isNotEmpty) {
+      final cancellingUuid = repo.prefs.distressCancellingAlertUuid(acct);
+      if (cancellingUuid != null && cancellingUuid == item.alertUuid) {
+        await repo.prefs.setDistressCancelling(
+          accountId: acct,
+          alertUuid: item.alertUuid,
+          value: false,
+        );
+      }
+    }
+    if (!distressResponseTargetsSavedAlert(repo.prefs, item.alertUuid)) {
+      _notifyControllers();
+      return;
+    }
     if (accountId != null && accountId.isNotEmpty) {
       await repo.prefs.setDistressSavedFailure(
         accountId: accountId,

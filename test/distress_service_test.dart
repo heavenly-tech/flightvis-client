@@ -62,6 +62,15 @@ Future<FileDistressQueueStore> _fileStore() async {
   return FileDistressQueueStore(directoryProvider: () async => dir);
 }
 
+Future<void> _drainService(DistressService service, {int rounds = 80}) async {
+  for (var i = 0; i < rounds; i++) {
+    service.worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await service.worker.awaitIdle();
+    if (await service.queue.pendingCount() == 0) return;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -371,6 +380,135 @@ void main() {
     c2.dispose();
   });
 
+  test('stale cancel terminal ack keeps newer SOS active (H-17 cancel first)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'cancel') {
+          return http.Response(
+            jsonEncode({
+              'alertId': body['alertUuid'],
+              'status': 'cancelled',
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'alertId': body['alertUuid'],
+            'status': 'active',
+            'created': true,
+          }),
+          201,
+        );
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    final c = service.createController();
+    c.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
+    await c.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    c.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await c.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    final oldUuid = c.alertUuid!;
+    await _drainService(service);
+    await c.cancelAlert(deviceTokenProvider: () async => 'd' * 32);
+    expect(c.isCancelling, isTrue);
+    final second = await c.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    expect(second.raised, isTrue);
+    final newUuid = c.alertUuid!;
+    expect(newUuid, isNot(oldUuid));
+    expect(prefs.distressActiveAlertUuid(), newUuid);
+    await _drainService(service);
+    await c.reloadAppState();
+    expect(c.isActive, isTrue);
+    expect(c.alertUuid, newUuid);
+    expect(prefs.distressActiveAlertUuid(), newUuid);
+    await c.cancelAlert(deviceTokenProvider: () async => 'd' * 32);
+    expect(c.isCancelling, isTrue);
+    c.dispose();
+  });
+
+  test('new raise 201 before stale cancel ack keeps new SOS (H-17 raise first)',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.open();
+    await _seedClub(prefs);
+    var delayStaleCancel = true;
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      sessionId: 'sess',
+      deviceToken: 'd' * 32,
+      httpClient: http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['action'] == 'cancel' && delayStaleCancel) {
+          return http.Response('offline', 503);
+        }
+        if (body['action'] == 'cancel') {
+          return http.Response(
+            jsonEncode({
+              'alertId': body['alertUuid'],
+              'status': 'cancelled',
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'alertId': body['alertUuid'],
+            'status': 'active',
+            'created': true,
+          }),
+          201,
+        );
+      }),
+    );
+    final repo = AppRepository(
+      secure: _MemSecure(),
+      prefs: prefs,
+      client: client,
+    );
+    final queue = await _fileStore();
+    final service = DistressService(repo: repo, queue: queue);
+    final c = service.createController();
+    c.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
+    await c.refreshClubBinding();
+    final t0 = DateTime.now().millisecondsSinceEpoch;
+    c.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
+    await c.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    final oldUuid = c.alertUuid!;
+    await _drainService(service);
+    await c.cancelAlert(deviceTokenProvider: () async => 'd' * 32);
+    await c.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
+    final newUuid = c.alertUuid!;
+    expect(newUuid, isNot(oldUuid));
+    await _drainService(service);
+    expect(
+      prefs.distressAlertAcknowledgedFor('acct-test', newUuid),
+      isTrue,
+    );
+    expect(c.isActive, isTrue);
+    delayStaleCancel = false;
+    await _drainService(service);
+    expect(prefs.distressActiveAlertUuid(), newUuid);
+    await c.reloadAppState();
+    expect(c.isActive, isTrue);
+    expect(c.alertUuid, newUuid);
+    c.dispose();
+  });
+
   test('club pilot id does not purge account distress queue (M-47)', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.open();
@@ -405,10 +543,7 @@ void main() {
         role: 'pilot',
       ),
     );
-    await repo.clearPersonalDeviceTokenIfAccountChanged(
-      'pilot-club-1',
-      accountSession: false,
-    );
+    await repo.clearPersonalDeviceTokenIfAccountChanged('pilot-club-1');
     expect(await queue.pendingCount(), 1);
     expect(prefs.distressActiveAlertUuid(), uuid);
   });

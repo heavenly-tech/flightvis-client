@@ -193,6 +193,61 @@ void main() {
       expect(find.byKey(FlightVisTestKeys.distressConfirmDisclaimer), findsOneWidget);
       controller.dispose();
     });
+
+    testWidgets('failure SnackBar uses scaffold messenger after sheet pop (L-129)',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.distressDisclaimerAckKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      await _seedActiveClub(prefs);
+      final client = FlightVisClient(
+        baseUrl: 'https://example.test',
+        sessionId: 's',
+        deviceToken: '0' * 32,
+      );
+      final queue = await _fileStore();
+      final controller = _buildController(
+        client: client,
+        prefs: prefs,
+        queue: queue,
+        seen: [],
+      );
+      controller.setContext(
+        const DistressFlightContext(signedIn: true, flightId: 'f1'),
+      );
+      await controller.refreshClubBinding();
+
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: Scaffold(
+            body: DistressButton(
+              controller: controller,
+              signedIn: true,
+              onConfirmRaise: () async => const DistressRaiseResult.failed(
+                DistressFailureReason.raiseNoClub,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(FlightVisTestKeys.distressButton)),
+      );
+      await tester.pump(const Duration(milliseconds: 3100));
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(FlightVisTestKeys.distressConfirmRaise));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.textContaining('No hay un club activo'),
+        findsOneWidget,
+      );
+      controller.dispose();
+    });
   });
 
   testWidgets('signed out shows reminder without 112 and posts nothing', (tester) async {

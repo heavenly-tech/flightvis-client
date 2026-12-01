@@ -102,11 +102,10 @@ class _DistressButtonState extends State<DistressButton> {
       builder: (ctx) => _DistressConfirmSheet(
         disclaimer: widget.controller.disclaimerSentence,
         onConfirm: () async {
+          final messenger = ScaffoldMessenger.of(context);
           Navigator.pop(ctx);
           final result = await widget.onConfirmRaise();
-          if (!ctx.mounted) return;
-          final messenger = ScaffoldMessenger.maybeOf(ctx);
-          if (messenger == null) return;
+          if (!mounted) return;
           switch (result.status) {
             case DistressRaiseStatus.raised:
               break;

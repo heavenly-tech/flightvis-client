@@ -660,6 +660,12 @@ class PreferencesStore {
         null;
   }
 
+  String? distressCancellingAlertUuid(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return null;
+    return _readScopedString(distressCancellingKey, acct, field: 'alertUuid');
+  }
+
   Future<void> setDistressSessionWarning({
     required String accountId,
     required bool value,
