@@ -114,6 +114,27 @@ void main() {
       final point = (remote['points'] as List).single as List;
       expect(point[3], 900);
     });
+
+    test('includes own layer with LOCAL tail when ownTail is null', () {
+      final flights = buildGlobeBridgeFlights(
+        showOwn: true,
+        ownFlightId: 'flt-local',
+        ownTail: null,
+        ownTrailPoints: const [
+          LocalFix(
+            timeMs: 1_700_000_000_000,
+            latitude: -33.45,
+            longitude: -70.66,
+            altitude: 800,
+          ),
+        ],
+      );
+      expect(flights, hasLength(1));
+      final own = flights.single;
+      expect(own.layer, 'own');
+      expect(own.tail, globeBridgeLocalOwnTailPlaceholder);
+      expect(own.id, 'flt-local');
+    });
   });
 
   group('decimateTrailFixesForBridge', () {

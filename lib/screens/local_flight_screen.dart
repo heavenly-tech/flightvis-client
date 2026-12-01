@@ -8,6 +8,7 @@ import '../api/flight_vis_client.dart';
 import '../app_config.dart';
 import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
+import '../map/globe_bridge.dart';
 import '../map/live_trails_source.dart';
 import '../map/own_trail_buffer.dart';
 import '../models/local_flight.dart';
@@ -375,6 +376,9 @@ class _LocalFlightScreenState extends State<LocalFlightScreen> {
                       prefs: widget.repo.prefs,
                       mapFixSource: _mapFixFork,
                       ownTail: sanitizedTail,
+                      ownFlightId: sanitizeGlobeBridgeId(_flightUuid),
+                      ownFlightMode: 'personal',
+                      minOwnFixTimeMs: _startedAtMs,
                       trailMinutesOverride: -1,
                       clubDefaultMinutes: null,
                       trailsSource: trailsSource,

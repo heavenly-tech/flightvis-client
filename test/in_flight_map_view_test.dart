@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flight_vis/api/flight_vis_client.dart';
 import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
+import 'package:flight_vis/map/globe_bridge.dart';
 import 'package:flight_vis/map/inflight_own_trail_buffer.dart';
 import 'package:flight_vis/map/own_trail_buffer.dart';
 import 'package:flight_vis/services/local_fix_source.dart';
@@ -189,6 +190,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.mapViewIs3d(), isFalse);
   });
+
+  testWidgets(
+    'local recording without tail sends own full snapshot after ready',
+    (tester) async {
+      final prefs = await PreferencesStore.open();
+      final fixSource = InMemoryLocalFixSource();
+      final fake = FakeGlobeWebViewController(autoEmitReady: false);
+
+      await tester.pumpWidget(
+        _wrap(
+          InFlightMapView(
+            client: FlightVisClient(baseUrl: 'https://flight.heavenly.cl'),
+            prefs: prefs,
+            mapFixSource: fixSource,
+            ownTail: null,
+            ownFlightId: 'local-flt-uuid',
+            ownFlightMode: 'personal',
+            enablePolling: false,
+            isOnline: () async => true,
+            globeControllerFactory: () => fake,
+            tileProvider: FakeTileProvider(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      fixSource.emit(
+        const LocalFix(
+          timeMs: 1_700_000_000_000,
+          latitude: -33.45,
+          longitude: -70.55,
+          altitude: 500,
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(FlightVisTestKeys.mapViewToggle3d));
+      await tester.pump();
+
+      final beforeReady = fake.javaScriptCalls
+          .map(_decodeJsPayload)
+          .where((m) => m['type'] == 'flights')
+          .length;
+      expect(beforeReady, 0);
+
+      fake.emitReady();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1100));
+
+      final full = fake.javaScriptCalls
+          .map(_decodeJsPayload)
+          .where((m) => m['type'] == 'flights' && m['mode'] == 'full')
+          .toList();
+      expect(full, isNotEmpty);
+      final own = (full.last['flights'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((f) => f['layer'] == 'own');
+      expect(own['tail'], globeBridgeLocalOwnTailPlaceholder);
+      expect(own['id'], 'local-flt-uuid');
+      expect(own['tailSource'], 'pilot');
+      expect((own['points'] as List), isNotEmpty);
+
+      final init = fake.javaScriptCalls
+          .map(_decodeJsPayload)
+          .where((m) => m['type'] == 'init')
+          .toList();
+      expect(init, isNotEmpty);
+      expect(init.last['ownFlightId'], 'local-flt-uuid');
+    },
+  );
 
   testWidgets('bridge flight updates are throttled to about 1 Hz', (tester) async {
     final prefs = await PreferencesStore.open();

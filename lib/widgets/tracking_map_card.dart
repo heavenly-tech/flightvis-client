@@ -818,9 +818,17 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     );
   }
 
-  bool get _hasOwnAircraft =>
-      (widget.ownFlightId != null && widget.ownFlightId!.trim().isNotEmpty) ||
-      (widget.ownTail != null && widget.ownTail!.trim().isNotEmpty);
+  bool get _hasOwnAircraft {
+    if (widget.ownFlightId != null && widget.ownFlightId!.trim().isNotEmpty) {
+      return true;
+    }
+    if (widget.ownTail != null && widget.ownTail!.trim().isNotEmpty) {
+      return true;
+    }
+    if (_ownBuffer.latestFix != null) return true;
+    final inflight = widget.inflightOwnTrail;
+    return inflight != null && inflight.length > 0;
+  }
 
   List<Polyline> _buildPolylines() {
     final polylines = <Polyline>[];
