@@ -1371,11 +1371,12 @@ void main() {
     expect(raised.raised, isTrue);
     final uuid = controller.alertUuid;
     expect(uuid, isNotNull);
-    for (var i = 0; i < 200; i++) {
-      if (await queue.raiseWasAttemptedFor(uuid!)) break;
+    for (var i = 0; i < 400; i++) {
       controller.worker.kick();
       await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (await queue.raiseWasAttemptedFor(uuid!)) break;
     }
+    expect(await queue.raiseWasAttemptedFor(uuid!), isTrue);
     await controller.cancelAlert(deviceTokenProvider: () async => 'j' * 32);
     await _drainWorker(controller);
     final cancelIdx = posted.indexOf('cancel');
