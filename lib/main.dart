@@ -67,6 +67,7 @@ class FlightVisApp extends StatefulWidget {
     this.enableMapPolling,
     this.profileRetryDelay = const Duration(seconds: 5),
     this.clock,
+    this.autoStartDistress = true,
   });
 
   final AppRepository repo;
@@ -114,6 +115,10 @@ class FlightVisApp extends StatefulWidget {
 
   /// Optional injectable wall clock for deterministic expiry checks (M-30).
   final DateTime Function()? clock;
+
+  /// When false, tracking/local flight screens skip auto distress init (widget tests).
+  @visibleForTesting
+  final bool autoStartDistress;
 
   @override
   State<FlightVisApp> createState() => _FlightVisAppState();
@@ -208,6 +213,9 @@ class _FlightVisAppState extends State<FlightVisApp>
     if (widget.bindPlatformDeepLinks) {
       _deepLinks.bind(_onDeepLink);
     }
+    if (widget.autoStartDistress && !AppConfig.screenshotTest) {
+      widget.repo.distress.ensureStarted();
+    }
     _restore();
     flightVisAppOnLoggedInTestHook = _onLoggedIn;
   }
@@ -271,7 +279,6 @@ class _FlightVisAppState extends State<FlightVisApp>
           final me = await widget.repo.client.meProfile();
           if (me != null) pilot = me;
         } catch (_) {}
-        await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
         await widget.repo.clearPendingMagicLinkRequest();
         await widget.repo.persistSession();
         await widget.repo.prefs.setCachedPilotProfile(pilot);
@@ -656,7 +663,13 @@ class _FlightVisAppState extends State<FlightVisApp>
 
   /// L-93: purge native durable queue, active flight tag, and prior-account
   /// Dart upload queues on logout, session expiry, or account switch.
-  Future<void> _clearL93AuthState() async {
+  Future<void> _clearL93AuthState({bool wipeDistress = false}) async {
+    if (wipeDistress) {
+      await widget.repo.distress.clearOnAuthReset();
+      unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
+    } else {
+      await widget.repo.distress.onSessionExpired();
+    }
     await _tracking.nativeFixQueue.clearAll();
     if (widget.uploadQueue != null) {
       await clearFixUploadQueueCoordinated(
@@ -714,7 +727,7 @@ class _FlightVisAppState extends State<FlightVisApp>
     _profileRetryPending = false;
     _clubUnavailableNotice = false;
     _sessionExpiredNotice = true;
-    await _clearL93AuthState();
+    await _clearL93AuthState(wipeDistress: false);
   }
 
   void _scheduleProfileRetry() {
@@ -804,7 +817,6 @@ class _FlightVisAppState extends State<FlightVisApp>
       final pilot = await widget.repo.client.meProfile();
       if (!mounted) return;
       if (pilot != null) {
-        await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
         await widget.repo.prefs.setCachedPilotProfile(pilot);
         await widget.repo.prefs.setClubTrailMinutesDefault(
           widget.repo.client.clubTrailMinutesDefault,
@@ -965,7 +977,6 @@ class _FlightVisAppState extends State<FlightVisApp>
       try {
         pilot = await widget.repo.client.meProfile();
         if (pilot != null) {
-          await widget.repo.clearPersonalDeviceTokenIfAccountChanged(pilot.id);
           await widget.repo.prefs.setCachedPilotProfile(pilot);
           await widget.repo.prefs.setClubTrailMinutesDefault(
             widget.repo.client.clubTrailMinutesDefault,
@@ -1471,6 +1482,28 @@ class _FlightVisAppState extends State<FlightVisApp>
   }
 
   Future<void> _logout() async {
+    if (await widget.repo.distress.needsLogoutWarning()) {
+      if (!mounted) return;
+      final l10n = context.pilotL10n;
+      final proceed = await showDialog<bool>(
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            title: Text(l10n.distressLogoutWarningTitle),
+            content: Text(l10n.distressLogoutWarningBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, false),
+                child: Text(l10n.distressLogoutStay),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: Text(l10n.distressLogoutProceed),
+              ),
+            ],
+          ),
+        );
+      if (proceed != true) return;
+    }
     try {
       await widget.repo.client.logout();
     } catch (_) {}
@@ -1497,7 +1530,7 @@ class _FlightVisAppState extends State<FlightVisApp>
     _profileRetryPending = false;
     _profileRetryTimer?.cancel();
     _profileRetryTimer = null;
-    await _clearL93AuthState();
+    await _clearL93AuthState(wipeDistress: false);
     _gpxUploadWorker?.onSignedOut();
     await _restore();
   }
@@ -1576,6 +1609,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           gpxUploadWorker: _gpxUploadWorker,
           tileProvider: widget.tileProvider,
           enableMapPolling: widget.enableMapPolling,
+          autoStartDistress: widget.autoStartDistress,
         ),
       _Flow.tracking => TrackingScreen(
           key: ValueKey<String>('tracking_${_flightId!}'),
@@ -1592,6 +1626,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           deviceLocationProvider: widget.deviceLocationProvider,
           tileProvider: widget.tileProvider,
           enableMapPolling: widget.enableMapPolling,
+          autoStartDistress: widget.autoStartDistress,
         ),
       _Flow.localTracking => LocalFlightScreen(
           repo: widget.repo,
@@ -1606,6 +1641,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           deviceLocationProvider: widget.deviceLocationProvider,
           tileProvider: widget.tileProvider,
           enableMapPolling: widget.enableMapPolling,
+          autoStartDistress: widget.autoStartDistress,
         ),
     };
   }

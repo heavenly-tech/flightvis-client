@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/widgets.dart';
 
@@ -10,6 +12,7 @@ import '../storage/local_flight_store.dart';
 import '../storage/pending_magic_link_markers.dart';
 import '../storage/preferences_store.dart';
 import '../storage/secure_store.dart';
+import 'distress_service.dart';
 
 typedef InstallIdProvider = Future<String> Function();
 typedef DeviceModelProvider = Future<String?> Function();
@@ -33,6 +36,9 @@ class AppRepository {
   final InstallIdProvider _installIdProvider;
   final DeviceModelProvider _deviceModelProvider;
   final DateTime Function() _clock;
+
+  DistressService? _distressService;
+  DistressService get distress => _distressService ??= DistressService(repo: this);
 
   int nowMs() => _clock().millisecondsSinceEpoch;
 
@@ -88,8 +94,8 @@ class AppRepository {
     client.setClubSlug(prefs.activeClubSlug());
   }
 
-  Future<void> setActiveClub({required String slug, String? name}) async {
-    await prefs.setActiveClub(slug: slug, name: name);
+  Future<void> setActiveClub({required String slug, String? name, String? clubId}) async {
+    await prefs.setActiveClub(slug: slug, name: name, clubId: clubId);
     client.setClubSlug(slug);
   }
 
@@ -136,15 +142,26 @@ class AppRepository {
   ) async {
     final normalized = newAccountId.trim();
     if (normalized.isEmpty) return false;
+    final pilotId = prefs.cachedPilotProfile()?.id.trim();
+    final accountId = prefs.cachedAccountProfile()?.id.trim();
+    if (pilotId != null &&
+        pilotId.isNotEmpty &&
+        normalized == pilotId &&
+        (accountId == null || accountId.isEmpty || normalized != accountId)) {
+      return false;
+    }
     final previous = (prefs.lastSignedInAccountId() ??
-            prefs.cachedAccountProfile()?.id ??
-            prefs.cachedPilotProfile()?.id)
+            prefs.cachedAccountProfile()?.id)
         ?.trim();
-    final changed =
-        previous != null && previous.isNotEmpty && previous != normalized;
+    final hadPreviousAccount =
+        previous != null && previous.isNotEmpty;
+    final changed = hadPreviousAccount && previous != normalized;
     if (changed) {
       await clearPersonalDeviceToken();
       await onAccountSwitchedForL93?.call();
+      unawaited(
+        distress.onDifferentAccountSignedIn(normalized).catchError((_) {}),
+      );
     }
     await prefs.setLastSignedInAccountId(normalized);
     return changed;
@@ -439,15 +456,18 @@ class AppRepository {
   Future<void> applyCheckinClub(CheckinResult result, {String? fallbackSlug}) async {
     final slug = result.clubSlug ?? fallbackSlug;
     var name = result.clubName;
+    var clubId = result.clubId;
     if (slug != null) {
       if (name == null || name.isEmpty) {
         try {
-          name = (await client.fetchClub(slug)).name;
+          final club = await client.fetchClub(slug);
+          name = club.name;
+          clubId ??= club.id;
         } catch (_) {
           name = slug;
         }
       }
-      await setActiveClub(slug: slug, name: name);
+      await setActiveClub(slug: slug, name: name, clubId: clubId);
     }
   }
 }

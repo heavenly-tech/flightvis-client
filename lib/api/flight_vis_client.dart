@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../app_config.dart';
 import '../map/trail_styles.dart';
+import 'distress_types.dart';
 import '../models/import_flight_result.dart';
 import '../models/local_flight.dart';
 import 'flight_vis_api_paths.dart';
@@ -426,22 +427,27 @@ class TailOption {
 }
 
 class ClubSummary {
-  ClubSummary({required this.slug, required this.name});
+  ClubSummary({required this.slug, required this.name, this.id});
 
   final String slug;
   final String name;
+  final String? id;
 
   factory ClubSummary.fromJson(Map<String, dynamic> json) {
     final club = json['club'];
     if (club is Map<String, dynamic>) {
+      final rawId = (club['id'] as String?)?.trim();
       return ClubSummary(
         slug: club['slug'] as String? ?? '',
         name: club['name'] as String? ?? club['slug'] as String? ?? '',
+        id: (rawId != null && rawId.isNotEmpty) ? rawId : null,
       );
     }
+    final rawId = (json['id'] as String?)?.trim();
     return ClubSummary(
       slug: json['slug'] as String? ?? json['id'] as String? ?? '',
       name: json['name'] as String? ?? json['slug'] as String? ?? '',
+      id: (rawId != null && rawId.isNotEmpty) ? rawId : null,
     );
   }
 }
@@ -1674,6 +1680,22 @@ class FlightVisClient {
     if (response.statusCode != 200) _throwForError(response);
     final body = _decodeJson(response);
     return _parseTrailMinutes(body['trailMinutes']);
+  }
+
+  /// Pilot distress signal (`POST /api/me/distress`).
+  Future<DistressResponse> postMeDistress(
+    DistressRequestBody body, {
+    String? deviceToken,
+  }) async {
+    final response = await _http.post(
+      _uri(FlightVisApiPaths.meDistress),
+      headers: _headers(jsonBody: true, bearerOverride: deviceToken),
+      body: jsonEncode(body.toJson()),
+    );
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      _throwForError(response);
+    }
+    return DistressResponse.fromJson(_decodeJson(response));
   }
 
   /// Ends flight; treats 409/404 as already ended (C-3).

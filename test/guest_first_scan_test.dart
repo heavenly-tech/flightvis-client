@@ -213,6 +213,7 @@ void main() {
       );
 
       await tester.pumpWidget(FlightVisApp(
+        autoStartDistress: false,
         repo: repo,
         bindPlatformDeepLinks: false,
         stopStickyTrackerOnRestore: false,
@@ -299,6 +300,7 @@ void main() {
       );
 
       await tester.pumpWidget(FlightVisApp(
+        autoStartDistress: false,
         repo: repo,
         bindPlatformDeepLinks: false,
         stopStickyTrackerOnRestore: false,
@@ -476,6 +478,7 @@ void main() {
       final repo = AppRepository(secure: secure, prefs: prefs, client: client);
 
       await tester.pumpWidget(FlightVisApp(
+        autoStartDistress: false,
         repo: repo,
         bindPlatformDeepLinks: false,
         stopStickyTrackerOnRestore: false,

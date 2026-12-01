@@ -384,6 +384,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: TrackingScreen(
+            autoStartDistress: false,
             key: const ValueKey('track-flt-A'),
             repo: repo,
             flightId: 'flt-A',
@@ -518,6 +519,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: TrackingScreen(
+            autoStartDistress: false,
             key: const ValueKey('track-flt-A'),
             repo: repo,
             flightId: 'flt-A',
@@ -574,6 +576,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: TrackingScreen(
+            autoStartDistress: false,
             key: const ValueKey('track-flt-B'),
             repo: repo,
             flightId: 'flt-B',
@@ -897,6 +900,7 @@ void main() {
         PilotAppShell(
           locale: const Locale('es', 'CL'),
           home: TrackingScreen(
+            autoStartDistress: false,
             key: const ValueKey('native-track-B'),
             repo: repo,
             flightId: 'flt-B',
@@ -1145,6 +1149,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           clock: () => clockNow,
           bindPlatformDeepLinks: false,
@@ -1240,6 +1245,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           clock: () => clockNow,
           bindPlatformDeepLinks: false,
@@ -1354,6 +1360,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           clock: () => clockNow,
           bindPlatformDeepLinks: false,
@@ -1516,6 +1523,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           clock: () => clockNow,
           bindPlatformDeepLinks: false,
@@ -1988,6 +1996,7 @@ void main() {
 
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           repo: repo,
           bindPlatformDeepLinks: false,
           stopStickyTrackerOnRestore: false,
@@ -2041,6 +2050,7 @@ void main() {
       );
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           key: const ValueKey('expiry-401-app'),
           repo: AppRepository(secure: secure1, prefs: prefs1, client: client1),
           bindPlatformDeepLinks: false,
@@ -2082,6 +2092,7 @@ void main() {
       );
       await tester.pumpWidget(
         FlightVisApp(
+          autoStartDistress: false,
           key: const ValueKey('expiry-pilot-null-app'),
           repo: AppRepository(secure: secure2, prefs: prefs2, client: client2),
           bindPlatformDeepLinks: false,

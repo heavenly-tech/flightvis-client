@@ -108,6 +108,7 @@ class PreferencesStore {
   }
   static const activeClubSlugKey = 'fv_active_club_slug';
   static const activeClubNameKey = 'fv_active_club_name';
+  static const activeClubIdKey = 'fv_active_club_id';
   static const pendingCheckinSlugKey = 'fv_pending_checkin_slug';
   static const pendingCheckinTokenKey = 'fv_pending_checkin_token';
   static const cachedPilotProfileKey = 'fv_cached_pilot_profile';
@@ -117,6 +118,14 @@ class PreferencesStore {
       'fv_legacy_flights_claimant_bucket';
   static const guestFlightsKeptOnPhoneKey = 'fv_guest_flights_kept_on_phone';
   static const lastSignedInAccountIdKey = 'fv_last_signed_in_account_id';
+  static const distressDisclaimerAckKey = 'fv_distress_disclaimer_ack';
+  static const distressActiveAlertUuidKey = 'fv_distress_active_alert_uuid';
+  static const distressAlertAccountIdKey = 'fv_distress_alert_account_id';
+  static const distressLastFixKey = 'fv_distress_last_fix';
+  static const distressSavedFailureKey = 'fv_distress_saved_failure';
+  static const distressAlertAckKey = 'fv_distress_alert_ack';
+  static const distressCancellingKey = 'fv_distress_cancelling';
+  static const distressSessionWarningKey = 'fv_distress_session_warning';
 
   /// Expiry window for a locally recorded magic-link / signup request marker
   /// (M-30: auto-complete allowed only while fresh). Matches server token TTL.
@@ -288,6 +297,11 @@ class PreferencesStore {
 
   String? activeClubName() => _prefs.getString(activeClubNameKey);
 
+  String? activeClubId() {
+    final raw = _prefs.getString(activeClubIdKey)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
   String? pendingCheckinSlug() => _prefs.getString(pendingCheckinSlugKey);
 
   String? pendingCheckinToken() => _prefs.getString(pendingCheckinTokenKey);
@@ -307,9 +321,17 @@ class PreferencesStore {
 
   Future<void> clearPendingCheckin() => setPendingCheckin(slug: null, token: null);
 
-  Future<void> setActiveClub({String? slug, String? name}) async {
+  Future<void> setActiveClub({String? slug, String? name, String? clubId}) async {
+    final previousSlug = activeClubSlug();
+    if (slug != null &&
+        slug.isNotEmpty &&
+        slug != previousSlug &&
+        (clubId == null || clubId.trim().isEmpty)) {
+      await _prefs.remove(activeClubIdKey);
+    }
     if (slug == null || slug.isEmpty) {
       await _prefs.remove(activeClubSlugKey);
+      await _prefs.remove(activeClubIdKey);
     } else {
       await _prefs.setString(activeClubSlugKey, slug);
     }
@@ -317,6 +339,14 @@ class PreferencesStore {
       await _prefs.remove(activeClubNameKey);
     } else {
       await _prefs.setString(activeClubNameKey, name);
+    }
+    final trimmedId = clubId?.trim();
+    if (trimmedId == null || trimmedId.isEmpty) {
+      if (slug == null || slug.isEmpty) {
+        await _prefs.remove(activeClubIdKey);
+      }
+    } else {
+      await _prefs.setString(activeClubIdKey, trimmedId);
     }
   }
 
@@ -482,4 +512,205 @@ class PreferencesStore {
     }
   }
 
+  bool distressDisclaimerAcknowledged() =>
+      _prefs.getBool(distressDisclaimerAckKey) ?? false;
+
+  Future<void> setDistressDisclaimerAcknowledged(bool value) async {
+    await _prefs.setBool(distressDisclaimerAckKey, value);
+  }
+
+  String? distressActiveAlertUuid() {
+    final raw = _prefs.getString(distressActiveAlertUuidKey)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
+  Future<void> setDistressActiveAlertUuid(String? uuid) async {
+    await setDistressActiveAlert(uuid: uuid, accountId: null);
+  }
+
+  String? distressAlertAccountId() {
+    final raw = _prefs.getString(distressAlertAccountIdKey)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
+  /// Persists the active alert uuid and owning account (M-46).
+  Future<void> setDistressActiveAlert({
+    String? uuid,
+    String? accountId,
+  }) async {
+    final trimmed = uuid?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      await _prefs.remove(distressActiveAlertUuidKey);
+      await _prefs.remove(distressAlertAccountIdKey);
+      return;
+    }
+    await _prefs.setString(distressActiveAlertUuidKey, trimmed);
+    final acct = accountId?.trim();
+    if (acct != null && acct.isNotEmpty) {
+      await _prefs.setString(distressAlertAccountIdKey, acct);
+    }
+  }
+
+  /// Last known distress fix for resume/cancel without live GPS (L-123).
+  Future<void> setDistressLastFix({
+    required String accountId,
+    required Map<String, dynamic> fixJson,
+  }) async {
+    final acct = accountId.trim();
+    if (acct.isEmpty) return;
+    await _prefs.setString(
+      distressLastFixKey,
+      jsonEncode({'accountId': acct, 'fix': fixJson}),
+    );
+  }
+
+  Map<String, dynamic>? distressLastFixForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return null;
+    final raw = _prefs.getString(distressLastFixKey)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['accountId']?.toString() != acct) return null;
+      final fix = decoded['fix'];
+      if (fix is! Map<String, dynamic>) return null;
+      return fix;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> clearDistressLastFix() async {
+    await _prefs.remove(distressLastFixKey);
+  }
+
+  Future<void> setDistressSavedFailure({
+    required String accountId,
+    required String code,
+  }) async {
+    await _prefs.setString(
+      distressSavedFailureKey,
+      jsonEncode({'accountId': accountId.trim(), 'code': code}),
+    );
+  }
+
+  String? distressSavedFailureForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return null;
+    return _readScopedString(distressSavedFailureKey, acct, field: 'code');
+  }
+
+  Future<void> clearDistressSavedFailure() async {
+    await _prefs.remove(distressSavedFailureKey);
+  }
+
+  Future<void> setDistressAlertAcknowledged({
+    required String? accountId,
+    required String? alertUuid,
+  }) async {
+    final acct = accountId?.trim();
+    final uuid = alertUuid?.trim();
+    if (acct == null || acct.isEmpty || uuid == null || uuid.isEmpty) {
+      await _prefs.remove(distressAlertAckKey);
+      return;
+    }
+    await _prefs.setString(
+      distressAlertAckKey,
+      jsonEncode({'accountId': acct, 'alertUuid': uuid}),
+    );
+  }
+
+  bool distressAlertAcknowledgedFor(String? accountId, String alertUuid) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return false;
+    final stored = _readScopedString(distressAlertAckKey, acct, field: 'alertUuid');
+    return stored == alertUuid;
+  }
+
+  Future<void> setDistressCancelling({
+    required String accountId,
+    required String alertUuid,
+    required bool value,
+  }) async {
+    final acct = accountId.trim();
+    if (!value) {
+      final raw = _prefs.getString(distressCancellingKey);
+      if (raw != null) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map &&
+              decoded['accountId']?.toString() == acct) {
+            await _prefs.remove(distressCancellingKey);
+          }
+        } catch (_) {}
+      }
+      return;
+    }
+    await _prefs.setString(
+      distressCancellingKey,
+      jsonEncode({'accountId': acct, 'alertUuid': alertUuid}),
+    );
+  }
+
+  bool distressCancellingForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return false;
+    return _readScopedString(distressCancellingKey, acct, field: 'alertUuid') !=
+        null;
+  }
+
+  String? distressCancellingAlertUuid(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return null;
+    return _readScopedString(distressCancellingKey, acct, field: 'alertUuid');
+  }
+
+  Future<void> setDistressSessionWarning({
+    required String accountId,
+    required bool value,
+  }) async {
+    final acct = accountId.trim();
+    if (!value) {
+      await _prefs.remove(distressSessionWarningKey);
+      return;
+    }
+    await _prefs.setString(
+      distressSessionWarningKey,
+      jsonEncode({'accountId': acct, 'active': true}),
+    );
+  }
+
+  bool distressSessionWarningForAccount(String? accountId) {
+    final acct = accountId?.trim();
+    if (acct == null || acct.isEmpty) return false;
+    final raw = _prefs.getString(distressSessionWarningKey);
+    if (raw == null) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return false;
+      return decoded['accountId']?.toString() == acct && decoded['active'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String? _readScopedString(
+    String key,
+    String accountId, {
+    required String field,
+  }) {
+    final raw = _prefs.getString(key)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['accountId']?.toString() != accountId) return null;
+      final value = decoded[field]?.toString().trim();
+      if (value == null || value.isEmpty) return null;
+      return value;
+    } catch (_) {
+      return null;
+    }
+  }
 }
