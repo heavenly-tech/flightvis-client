@@ -1365,9 +1365,14 @@ void main() {
     await controller.refreshClubBinding();
     final t0 = DateTime.now().millisecondsSinceEpoch;
     controller.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
-    await controller.raiseAlert(deviceTokenProvider: () async => 'j' * 32);
+    final raised = await controller.raiseAlert(
+      deviceTokenProvider: () async => 'j' * 32,
+    );
+    expect(raised.raised, isTrue);
+    final uuid = controller.alertUuid;
+    expect(uuid, isNotNull);
     for (var i = 0; i < 200; i++) {
-      if (await queue.raiseWasAttemptedFor(controller.alertUuid!)) break;
+      if (await queue.raiseWasAttemptedFor(uuid!)) break;
       controller.worker.kick();
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
