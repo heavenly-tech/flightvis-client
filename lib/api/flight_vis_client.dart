@@ -807,6 +807,16 @@ class FlightVisClient {
   void setPersonalDeviceToken(String? value) => _personalDeviceToken = value;
   void setClubTrailMinutesDefault(int? value) => _clubTrailMinutesDefault = value;
 
+  /// Test-only. Release builds ignore it. Production signup does not keep this
+  /// cookie on the app client when the request already included a device nonce.
+  void setSignupNonceForTest(String? value) {
+    assert(() {
+      final trimmed = value?.trim();
+      _signupNonce = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+      return true;
+    }());
+  }
+
   String? deviceTokenForFlightMode(String flightMode) =>
       flightMode == 'personal' ? _personalDeviceToken : _deviceToken;
 
@@ -1065,10 +1075,17 @@ class FlightVisClient {
   }
 
   /// Completes an `/api/account/auth/magic` App Link (`POST /api/account/auth/magic/complete`,
-  /// `account_routes.rs:1102`).
+  /// `account_routes.rs` magic complete).
+  ///
+  /// Omit [nonce] (null or empty) to sign in on a phone that did not request
+  /// the link. A pending signup password is eligible only when
+  /// [applyPendingSignupPassword] is true and [nonce] is sent; the server
+  /// applies it only if that nonce matches. This method never puts a password
+  /// in the body and never logs [token] or [nonce].
   Future<AccountAuthResult> completeAccountMagicLink(
     String token, {
     String? nonce,
+    bool applyPendingSignupPassword = false,
     String? purpose,
     String? installId,
     String? label,
@@ -1079,18 +1096,18 @@ class FlightVisClient {
     final trimmedLabel = label?.trim();
     final trimmedModel = model?.trim();
     final trimmedNonce = nonce?.trim();
+    final sendNonce = trimmedNonce != null && trimmedNonce.isNotEmpty;
     final response = await _http.post(
       _uri(FlightVisApiPaths.accountAuthMagicComplete),
       headers: _headers(
         jsonBody: true,
         acceptJson: true,
         omitBearer: true,
-        includeSignupNonce: true,
+        includeSignupNonce: applyPendingSignupPassword && sendNonce,
       ),
       body: jsonEncode({
         'token': token.trim(),
-        if (trimmedNonce != null && trimmedNonce.isNotEmpty)
-          'nonce': trimmedNonce,
+        if (sendNonce) 'nonce': trimmedNonce,
         if (trimmedPurpose != null && trimmedPurpose.isNotEmpty)
           'purpose': trimmedPurpose,
         if (trimmedInstallId != null && trimmedInstallId.isNotEmpty)
@@ -1104,6 +1121,39 @@ class FlightVisClient {
     if (response.statusCode != 200) _throwForError(response);
     _signupNonce = null;
     return _parseAccountAuthResponse(response);
+  }
+
+  /// Non-consuming peek of the account behind a magic token.
+  ///
+  /// `GET /api/account/auth/magic?token=` with `Accept: application/json`.
+  /// `200` is `{"email":"..."}`. `400` is `{"error":"invalid"}`. `410` is
+  /// `{"error":"expired"}`. This call does not sign in and does not log [token].
+  Future<String> peekAccountMagicEmail(String token) async {
+    final trimmed = token.trim();
+    final uri = _uri(FlightVisApiPaths.accountAuthMagicConsume).replace(
+      queryParameters: {'token': trimmed},
+    );
+    final http.Response response;
+    try {
+      response = await _http.get(
+        uri,
+        headers: _headers(acceptJson: true, omitBearer: true),
+      );
+    } catch (_) {
+      throw FlightVisException('network', statusCode: 0);
+    }
+    if (response.statusCode != 200) _throwForError(response);
+    final Map<String, dynamic> body;
+    try {
+      body = _decodeJson(response);
+    } catch (_) {
+      throw FlightVisException('non-json', statusCode: response.statusCode);
+    }
+    final email = body['email'];
+    if (email is! String || email.trim().isEmpty) {
+      throw FlightVisException('missing email', statusCode: response.statusCode);
+    }
+    return email.trim();
   }
 
   AccountAuthResult _parseAccountAuthResponse(http.Response response) {
