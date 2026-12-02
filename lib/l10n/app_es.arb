@@ -431,6 +431,7 @@
   "magicLinkConfirmTitleGeneric": "¿Iniciar sesión con este enlace?",
   "magicLinkConfirmTrackingWarning": "Tienes un vuelo en curso. Si continúas, se detendrá el seguimiento actual.",
   "magicLinkGenericFailure": "No pudimos verificar este enlace. Pide uno nuevo desde la app.",
+  "magicLinkNonceMismatch": "Este enlace no coincide con el que pediste en este teléfono. No se usó: ábrelo en ese teléfono o pide uno nuevo.",
   "magicLinkUsedOrExpired": "Este enlace ya se usó o venció. Pide uno nuevo desde la app.",
   "magicLinkRequestNewAction": "Pedir nuevo enlace",
   "magicLinkSignedInAsTitle": "Iniciaste sesión",

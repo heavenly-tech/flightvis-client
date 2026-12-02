@@ -14,6 +14,9 @@ import 'local_flight_store.dart';
 /// Auto-completing an incoming `/api/account/auth/magic` App Link is permitted
 /// ONLY when this marker is present and fresh (within [PreferencesStore.magicLinkRequestTtl],
 /// default 30 minutes) AND the user is neither signed in nor tracking.
+///
+/// A link opened with no fresh marker (including a stale one) still completes
+/// after confirmation. That request omits `nonce`.
 class PendingMagicLinkRequest {
   const PendingMagicLinkRequest({
     required this.nonce,

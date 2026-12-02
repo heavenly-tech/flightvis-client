@@ -431,6 +431,7 @@
   "magicLinkConfirmTitleGeneric": "Sign in with this link?",
   "magicLinkConfirmTrackingWarning": "You have a flight in progress. Continuing will stop the current tracking.",
   "magicLinkGenericFailure": "We couldn't verify this link. Request a new one from the app.",
+  "magicLinkNonceMismatch": "This link does not match the one you requested on this phone. It was not used: open it on that phone, or request a new one.",
   "magicLinkUsedOrExpired": "This link was already used or expired. Request a new one from the app.",
   "magicLinkRequestNewAction": "Request new link",
   "magicLinkSignedInAsTitle": "Signed in",

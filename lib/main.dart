@@ -18,6 +18,7 @@ import 'screens/tracking_screen.dart';
 import 'services/app_repository.dart';
 import 'services/fix_upload_clear.dart';
 import 'services/fix_upload_worker.dart';
+import 'services/account_magic_complete.dart';
 import 'services/magic_link_confirm_email.dart';
 import 'services/magic_link_errors.dart';
 import 'services/deep_link_dispatcher.dart';
@@ -313,12 +314,20 @@ class _FlightVisAppState extends State<FlightVisApp>
   Future<void> _handleAccountMagicLink(AccountMagicLinkDeepLink link) async {
     final now = _nowMs();
     final pendingReq = await widget.repo.pendingMagicLinkRequest();
-    if (pendingReq == null || !pendingReq.isFresh(now)) {
-      return;
+    final freshPending =
+        (pendingReq != null && pendingReq.isFresh(now)) ? pendingReq : null;
+    // No fresh marker (missing or stale): still complete, but omit nonce.
+    // A fresh marker keeps today's nonce selection (email hint, else newest).
+    final PendingMagicLinkRequest? markerToSend;
+    if (freshPending == null) {
+      markerToSend = null;
+    } else {
+      final completeReq = await widget.repo.pendingMagicLinkRequestForComplete(
+        emailHint: link.email,
+      );
+      markerToSend = completeReq ?? freshPending;
     }
-    final completeReq = await widget.repo.pendingMagicLinkRequestForComplete(
-      emailHint: link.email,
-    );
+    final binding = accountMagicCompleteBinding(markerToSend);
 
     final isSignedIn =
         (_pilot != null && _pilot!.isApproved) ||
@@ -327,7 +336,7 @@ class _FlightVisAppState extends State<FlightVisApp>
         _flow == _Flow.localTracking ||
         widget.repo.prefs.activeFlightId() != null;
     final autoComplete = shouldAutoCompleteAccountMagicLink(
-      pendingRequest: pendingReq,
+      pendingRequest: freshPending,
       nowMs: now,
       isSignedIn: isSignedIn,
       isTracking: isTracking,
@@ -344,7 +353,7 @@ class _FlightVisAppState extends State<FlightVisApp>
         final confirmEmail = isSignedIn
             ? null
             : resolveMagicLinkConfirmTitleEmail(
-                pending: pendingReq,
+                pending: freshPending,
                 account: _accountProfile,
                 pilot: _pilot,
                 link: link,
@@ -413,19 +422,19 @@ class _FlightVisAppState extends State<FlightVisApp>
       } catch (_) {}
       final model = await widget.repo.readDeviceModel();
       final prevClubSession = widget.repo.client.sessionId;
+      // HTTP 200 signs in even when nonceMatched is false. Never log the
+      // token or nonce. A pending signup password stays on the requesting
+      // device: the body has no password, and the signup-nonce cookie is
+      // attached only when [binding] sends this device's nonce.
       final auth = await widget.repo.client.completeAccountMagicLink(
         link.token,
-        nonce: completeReq?.nonce ?? pendingReq.nonce,
+        nonce: binding.nonce,
+        applyPendingSignupPassword: binding.applyPendingSignupPassword,
         purpose: link.purpose,
         installId: installId,
         label: 'Android',
         model: model,
       );
-      if (auth.nonceMatched != true) {
-        await _abortAccountMagicLinkAuth(serverLogout: true);
-        _setMagicLinkFailureNotice(generic: true);
-        return;
-      }
       await widget.repo.clearPendingMagicLinkRequest();
       final accountChanged = await widget.repo
           .clearPersonalDeviceTokenIfAccountChanged(auth.profile.id);
@@ -491,6 +500,11 @@ class _FlightVisAppState extends State<FlightVisApp>
         unawaited(_maybePromptLocalFlightsMigration());
       }
     } on FlightVisException catch (e) {
+      if (isAccountMagicLinkNonceMismatchError(e)) {
+        // Token stays redeemable. Keep the local marker and any session.
+        _setMagicLinkFailureNotice(nonceMismatch: true);
+        return;
+      }
       final wrongNonce = isAccountMagicLinkWrongNonceError(e);
       await _abortAccountMagicLinkAuth(clearPending: !wrongNonce);
       if (isAccountMagicLinkConsumedError(e)) {
@@ -552,12 +566,21 @@ class _FlightVisAppState extends State<FlightVisApp>
     return result != false;
   }
 
-  void _setMagicLinkFailureNotice({bool generic = false, bool consumed = false}) {
+  void _setMagicLinkFailureNotice({
+    bool generic = false,
+    bool consumed = false,
+    bool nonceMismatch = false,
+  }) {
     if (!mounted) return;
     final ctx = _navigatorKey.currentContext;
     final l10n = (ctx != null && ctx.mounted) ? ctx.pilotL10n : null;
     setState(() {
-      if (consumed) {
+      if (nonceMismatch) {
+        _magicLinkNotice = l10n?.magicLinkNonceMismatch ??
+            'Este enlace no coincide con el que pediste en este teléfono. No se usó: ábrelo en ese teléfono o pide uno nuevo.';
+        _magicLinkNoticeActionLabel = l10n?.magicLinkRequestNewAction;
+        _magicLinkNoticeAction = _openLoginForNewMagicLink;
+      } else if (consumed) {
         _magicLinkNotice = l10n?.magicLinkUsedOrExpired ??
             'Este enlace ya se usó o venció. Pide uno nuevo desde la app.';
         _magicLinkNoticeActionLabel = l10n?.magicLinkRequestNewAction;
