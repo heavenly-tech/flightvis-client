@@ -138,6 +138,8 @@ abstract final class FlightVisTestKeys {
       ValueKey<String>('flightvis_login_signup_password');
   static const loginSignupSubmit =
       ValueKey<String>('flightvis_login_signup_submit');
+  static const loginForgotPassword =
+      ValueKey<String>('flightvis_login_forgot_password');
   static const trackingQueueBanner =
       ValueKey<String>('flightvis_tracking_queue_banner');
   static const trackingRateLimitBanner =
