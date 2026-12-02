@@ -1,10 +1,7 @@
-# flightvis-client CI image — build/publish on omarchibald (Infra)
+# Optional custom CI image (pre-baked NDK/SDK). Woodpecker uses ghcr.io/adrianjagielak/flutter:3.50.0 until this is published.
 #
 #   docker build -t registry.heavenly.cl/flightvis/flutter-android-ci:3.50.0-ndk28.2.13676358 ci/
 #   docker push registry.heavenly.cl/flightvis/flutter-android-ci:3.50.0-ndk28.2.13676358
-#
-# Pre-pull on agent before first pipeline (image is large; omarchibald disk is tight):
-#   docker pull registry.heavenly.cl/flightvis/flutter-android-ci:3.50.0-ndk28.2.13676358
 #
 # Pins: Flutter 3.50.0, Android platform 37, NDK 28.2.13676358 (android/app/build.gradle.kts).
 

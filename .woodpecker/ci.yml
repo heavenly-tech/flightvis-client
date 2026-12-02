@@ -9,7 +9,8 @@ when:
     branch: main
 
 variables:
-  - &flutter_image registry.heavenly.cl/flightvis/flutter-android-ci:3.50.0-ndk28.2.13676358
+  # cirruslabs/flutter stops at 3.44.0; 3.50.0 is on the community drop-in fork (same layout).
+  - &flutter_image ghcr.io/adrianjagielak/flutter:3.50.0
 
 steps:
   - name: flutter-pub-get
@@ -19,6 +20,7 @@ steps:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
+      - bash ci/ensure_android_ndk.sh
       - |
         for attempt in 1 2 3; do
           if flutter pub get; then

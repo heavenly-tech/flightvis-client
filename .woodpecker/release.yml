@@ -14,7 +14,7 @@ depends_on:
     optional: true
 
 variables:
-  - &flutter_image registry.heavenly.cl/flightvis/flutter-android-ci:3.50.0-ndk28.2.13676358
+  - &flutter_image ghcr.io/adrianjagielak/flutter:3.50.0
 
 steps:
   - name: release-pub-get
@@ -24,6 +24,7 @@ steps:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
+      - bash ci/ensure_android_ndk.sh
       - flutter pub get
 
   - name: validate-signing-secrets
