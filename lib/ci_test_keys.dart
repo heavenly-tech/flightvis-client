@@ -8,6 +8,8 @@ abstract final class FlightVisTestKeys {
   static const hubLiveMap = ValueKey<String>('flightvis_hub_live_map');
   static const hubStartFlight = ValueKey<String>('flightvis_hub_start_flight');
   static const hubLocalFlights = ValueKey<String>('flightvis_hub_local_flights');
+  static const hubVersionFooter =
+      ValueKey<String>('flightvis_hub_version_footer');
   static const hubSessionExpiredBanner =
       ValueKey<String>('flightvis_hub_session_expired');
   static const hubClubUnavailableBanner =
