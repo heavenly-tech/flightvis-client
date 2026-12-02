@@ -344,6 +344,11 @@
     }
   },
   "localFlightExportFailed": "Could not save the GPX file.",
+  "localFlightExportGpxAction": "Export GPX",
+  "localFlightExportSavedDownloads": "Saved to Downloads/FlightVis",
+  "localFlightExportNoTrack": "This flight has no track saved on your phone.",
+  "localFlightExportNoSyncedTrack": "This flight is in the cloud, but it has no track saved on your phone.",
+  "localFlightExportShareFailed": "Could not share the GPX file.",
   "pilotPublicRequiresVerifiedEmail": "Verify your email to broadcast publicly.",
   "clubUnavailableNotice": "Your club is unavailable right now. Contact your club.",
   "errorEmailNotVerified": "Verify your email to share flights publicly.",
