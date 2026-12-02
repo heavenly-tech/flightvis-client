@@ -1,3 +1,4 @@
+// GPX import checks use synthetic coordinates only.
 import 'dart:convert';
 import 'dart:typed_data';
 
