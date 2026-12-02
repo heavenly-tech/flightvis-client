@@ -13,8 +13,8 @@ when:
     ref: refs/tags/v**
 
 variables:
-  # cirruslabs/flutter stops at 3.44.0; 3.50.0 is on the community drop-in fork (same layout).
-  - &flutter_image ghcr.io/adrianjagielak/flutter:3.50.0
+  # Match GHA build job (subosito/flutter-action channel: stable). Release pipeline pins 3.50.0.
+  - &flutter_image ghcr.io/adrianjagielak/flutter:stable
 
 steps:
   - name: flutter-pub-get
@@ -91,8 +91,11 @@ steps:
         echo "flightvis-ci: merged manifest $MANIFEST"
         mkdir -p tool
         printf '%s\n' "$MANIFEST" > tool/ci_merged_manifest_path.txt
-        flutter test
-        flutter test test/golden_screenshots_test.dart
+        export TMPDIR="$CI_WORKSPACE/.tmp"
+        mkdir -p "$TMPDIR"
+        # GHA ubuntu-latest (~4 vCPU); omarchibald exposes more CPUs — default test parallelism caused flakes.
+        flutter test --concurrency=4
+        flutter test test/golden_screenshots_test.dart --concurrency=4
         BASH
 
   - name: pr-debug-artifacts
