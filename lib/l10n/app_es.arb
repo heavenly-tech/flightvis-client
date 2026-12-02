@@ -511,6 +511,97 @@
   "distressLogoutWarningBody": "Tienes una alerta de emergencia activa o en cola. ¿Quieres cancelarla antes de cerrar sesión?",
   "distressLogoutStay": "Quedarme",
   "distressLogoutProceed": "Cerrar sesión igual",
+  "localFlightViewReplay": "Ver vuelo",
+  "localFlightReplayEmpty": "Este vuelo no tiene puntos para reproducir.",
+  "flightReadoutClockLabel": "Hora",
+  "flightReadoutElapsedLabel": "Transcurrido",
+  "flightReadoutGroundSpeedLabel": "Suelo",
+  "flightReadoutVerticalSpeedLabel": "Vertical",
+  "flightReadoutAltitudeLabel": "Altitud",
+  "flightReadoutValueUnavailable": "—",
+  "flightReadoutKnots": "{value} kt",
+  "@flightReadoutKnots": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutFpm": "{value} ft/min",
+  "@flightReadoutFpm": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutFeet": "{value} ft",
+  "@flightReadoutFeet": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutClockSemantic": "Hora {value}",
+  "@flightReadoutClockSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutElapsedSemantic": "Tiempo transcurrido {value}",
+  "@flightReadoutElapsedSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutGroundSpeedSemantic": "Velocidad sobre el suelo {value}",
+  "@flightReadoutGroundSpeedSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutVerticalSpeedSemantic": "Velocidad vertical {value}",
+  "@flightReadoutVerticalSpeedSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutAltitudeSemantic": "Altitud {value}",
+  "@flightReadoutAltitudeSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReplayPlay": "Reproducir",
+  "flightReplayPause": "Pausar",
+  "flightReplayBack10": "Retroceder 10 s",
+  "flightReplayForward10": "Avanzar 10 s",
+  "flightReplayBackMinute": "Retroceder 1 min",
+  "flightReplayForwardMinute": "Avanzar 1 min",
+  "flightReplaySpeed": "Velocidad",
+  "flightReplaySpeedValue": "{factor}×",
+  "@flightReplaySpeedValue": {
+    "placeholders": {
+      "factor": {"type": "int"}
+    }
+  },
+  "flightReplaySpeedSemantic": "Velocidad {factor}×",
+  "@flightReplaySpeedSemantic": {
+    "placeholders": {
+      "factor": {"type": "int"}
+    }
+  },
+  "flightReplayProgress": "{elapsed} / {total}",
+  "@flightReplayProgress": {
+    "placeholders": {
+      "elapsed": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "flightReplayScrubSemantic": "Posición de la reproducción, {elapsed} de {total}",
+  "@flightReplayScrubSemantic": {
+    "placeholders": {
+      "elapsed": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "flightReplayControlsSemantic": "Controles de reproducción",
+  "flightReplayTerrainOffline": "Sin conexión: el terreno 3D no está disponible. El recorrido se muestra en 2D.",
   "distressResolvedByLine": "Resuelta por: {name}",
   "@distressResolvedByLine": {
     "placeholders": {

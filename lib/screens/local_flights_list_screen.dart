@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 
 import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
+import '../map/flight_replay_track.dart';
 import '../map/live_trails_source.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
@@ -12,7 +15,9 @@ import '../util/local_flight_sync_labels.dart';
 import '../services/app_repository.dart';
 import '../storage/local_flight_migration.dart';
 import '../storage/local_flight_store.dart';
+import '../widgets/globe_view.dart';
 import '../widgets/tracking_map_card.dart';
+import 'flight_replay_screen.dart';
 
 /// Displays flights recorded locally on the device for [accountBucket] only,
 /// lets the pilot view any saved track statically on the map (own trail only),
@@ -29,6 +34,8 @@ class LocalFlightsListScreen extends StatefulWidget {
     this.accountBucket = LocalFlightStore.guestBucket,
     this.tileProvider,
     this.gpxUploadWorker,
+    this.replayGlobeControllerFactory,
+    this.replayIsOnline,
   });
 
   final AppRepository repo;
@@ -36,6 +43,12 @@ class LocalFlightsListScreen extends StatefulWidget {
   final String accountBucket;
   final TileProvider? tileProvider;
   final GpxFlightUploadWorker? gpxUploadWorker;
+
+  /// Test hook: 3D replay uses this WebView instead of a platform view.
+  final GlobeViewControllerFactory? replayGlobeControllerFactory;
+
+  /// Test hook: skips the embed-host lookup when replaying.
+  final Future<bool> Function()? replayIsOnline;
 
   @override
   State<LocalFlightsListScreen> createState() => _LocalFlightsListScreenState();
@@ -103,39 +116,56 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     final controller = TextEditingController(text: flight.tail ?? '');
     return showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.localFlightSyncRetry),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(l10n.errorInvalidTail),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              maxLength: LocalFlight.maxTailLength,
-              decoration: InputDecoration(
-                labelText: l10n.localFlightTailLabel,
-                hintText: l10n.localFlightTailHint,
-                border: const OutlineInputBorder(),
-              ),
+      builder:
+          (ctx) => AlertDialog(
+            title: Text(l10n.localFlightSyncRetry),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(l10n.errorInvalidTail),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.characters,
+                  maxLength: LocalFlight.maxTailLength,
+                  decoration: InputDecoration(
+                    labelText: l10n.localFlightTailLabel,
+                    hintText: l10n.localFlightTailHint,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n.cancelButton),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(l10n.cancelButton),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, controller.text),
+                child: Text(l10n.localFlightSyncRetry),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: Text(l10n.localFlightSyncRetry),
-          ),
-        ],
-      ),
     ).whenComplete(controller.dispose);
+  }
+
+  void _openReplay(LocalFlight flight) {
+    final l10n = context.pilotL10n;
+    unawaited(
+      pushFlightReplay(
+        context,
+        track: FlightReplayTrack.fromLocalFlight(flight),
+        title: flight.tail ?? l10n.localFlightNoTail,
+        baseUrl: widget.repo.prefs.baseUrl(),
+        tileProvider: widget.tileProvider,
+        globeControllerFactory: widget.replayGlobeControllerFactory,
+        isOnline: widget.replayIsOnline,
+        globeThrottleInterval: Duration.zero,
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -187,26 +217,27 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     final count = _legacyCount;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        key: FlightVisTestKeys.localFlightsLegacyDeleteConfirmDialog,
-        title: Text(l10n.localFlightsLegacyDeleteConfirmTitle(count)),
-        content: Text(l10n.localFlightsLegacyDeleteConfirmBody(count)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.cancelButton),
+      builder:
+          (ctx) => AlertDialog(
+            key: FlightVisTestKeys.localFlightsLegacyDeleteConfirmDialog,
+            title: Text(l10n.localFlightsLegacyDeleteConfirmTitle(count)),
+            content: Text(l10n.localFlightsLegacyDeleteConfirmBody(count)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancelButton),
+              ),
+              FilledButton(
+                key: FlightVisTestKeys.localFlightsLegacyDeleteConfirm,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.localFlightDeleteConfirmAction),
+              ),
+            ],
           ),
-          FilledButton(
-            key: FlightVisTestKeys.localFlightsLegacyDeleteConfirm,
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.localFlightDeleteConfirmAction),
-          ),
-        ],
-      ),
     );
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
@@ -261,26 +292,27 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     final l10n = context.pilotL10n;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        key: FlightVisTestKeys.localFlightDeleteDialog,
-        title: Text(l10n.localFlightDeleteConfirmTitle),
-        content: Text(l10n.localFlightDeleteConfirmBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.cancelButton),
+      builder:
+          (ctx) => AlertDialog(
+            key: FlightVisTestKeys.localFlightDeleteDialog,
+            title: Text(l10n.localFlightDeleteConfirmTitle),
+            content: Text(l10n.localFlightDeleteConfirmBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancelButton),
+              ),
+              FilledButton(
+                key: FlightVisTestKeys.localFlightDeleteConfirm,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.localFlightDeleteConfirmAction),
+              ),
+            ],
           ),
-          FilledButton(
-            key: FlightVisTestKeys.localFlightDeleteConfirm,
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.localFlightDeleteConfirmAction),
-          ),
-        ],
-      ),
     );
     if (confirmed != true || !mounted) return;
     await widget.store.deleteFlight(flight.id, bucket: widget.accountBucket);
@@ -427,99 +459,126 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     return Scaffold(
       key: FlightVisTestKeys.localFlightsListScreen,
       appBar: AppBar(title: Text(l10n.pilotHubLocalFlightsTitle)),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _flights.isEmpty && !showLegacyBanner && !showGuestBanner
+      body:
+          _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _flights.isEmpty && !showLegacyBanner && !showGuestBanner
               ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      l10n.localFlightsEmpty,
-                      textAlign: TextAlign.center,
-                    ),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    l10n.localFlightsEmpty,
+                    textAlign: TextAlign.center,
                   ),
-                )
+                ),
+              )
               : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (showLegacyBanner) _buildLegacyChoiceBanner(context),
-                    if (showGuestBanner) _buildGuestChoiceBanner(context),
-                    if (_flights.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 32,
-                        ),
-                        child: Text(
-                          l10n.localFlightsEmpty,
-                          textAlign: TextAlign.center,
-                        ),
-                      )
-                    else
-                      for (final flight in _flights)
-                        Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.route),
-                            title: Text(flight.tail ?? l10n.localFlightNoTail),
-                            subtitle: Text(
-                              '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)} · ${flight.syncStatusLabel(l10n)}',
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (showLegacyBanner) _buildLegacyChoiceBanner(context),
+                  if (showGuestBanner) _buildGuestChoiceBanner(context),
+                  if (_flights.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 32,
+                      ),
+                      child: Text(
+                        l10n.localFlightsEmpty,
+                        textAlign: TextAlign.center,
+                      ),
+                    )
+                  else
+                    for (final flight in _flights)
+                      Card(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ListTile(
+                              leading: const Icon(Icons.route),
+                              title: Text(
+                                flight.tail ?? l10n.localFlightNoTail,
+                              ),
+                              subtitle: Text(
+                                '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)} · ${flight.syncStatusLabel(l10n)}',
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (flight.cloudSyncState ==
+                                          LocalFlightCloudSyncState.failed &&
+                                      !flight.cloudUploadPermanentFailure &&
+                                      widget.gpxUploadWorker != null)
+                                    TextButton(
+                                      onPressed:
+                                          _busy
+                                              ? null
+                                              : () => _retryCloudSync(flight),
+                                      child: Text(l10n.localFlightSyncRetry),
+                                    ),
+                                  if (_isSignedInBucket &&
+                                      flight.cloudSyncState ==
+                                          LocalFlightCloudSyncState.localOnly &&
+                                      widget.gpxUploadWorker != null)
+                                    TextButton(
+                                      onPressed:
+                                          _busy
+                                              ? null
+                                              : () => widget.gpxUploadWorker!
+                                                  .enqueueManual(
+                                                    flight,
+                                                    widget.accountBucket,
+                                                  )
+                                                  .then((_) => _load()),
+                                      child: Text(
+                                        l10n.localFlightUploadToAccount,
+                                      ),
+                                    ),
+                                  IconButton(
+                                    key: FlightVisTestKeys.localFlightDelete(
+                                      flight.id,
+                                    ),
+                                    icon: const Icon(Icons.delete_outline),
+                                    tooltip: l10n.localFlightDeleteTooltip,
+                                    onPressed: () => _confirmDelete(flight),
+                                  ),
+                                  const Icon(Icons.chevron_right),
+                                ],
+                              ),
+                              onTap:
+                                  () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute<void>(
+                                      builder:
+                                          (_) => _LocalFlightDetailScreen(
+                                            repo: widget.repo,
+                                            store: widget.store,
+                                            storageBucket: widget.accountBucket,
+                                            flight: flight,
+                                            dateLabel: _formatDate(
+                                              flight.startedAtMs,
+                                            ),
+                                            tileProvider: widget.tileProvider,
+                                          ),
+                                    ),
+                                  ),
                             ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (flight.cloudSyncState ==
-                                        LocalFlightCloudSyncState.failed &&
-                                    !flight.cloudUploadPermanentFailure &&
-                                    widget.gpxUploadWorker != null)
-                                  TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _retryCloudSync(flight),
-                                    child: Text(l10n.localFlightSyncRetry),
-                                  ),
-                                if (_isSignedInBucket &&
-                                    flight.cloudSyncState ==
-                                        LocalFlightCloudSyncState.localOnly &&
-                                    widget.gpxUploadWorker != null)
-                                  TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => widget.gpxUploadWorker!
-                                            .enqueueManual(
-                                              flight,
-                                              widget.accountBucket,
-                                            )
-                                            .then((_) => _load()),
-                                    child: Text(l10n.localFlightUploadToAccount),
-                                  ),
-                                IconButton(
-                                  key: FlightVisTestKeys.localFlightDelete(
-                                    flight.id,
-                                  ),
-                                  icon: const Icon(Icons.delete_outline),
-                                  tooltip: l10n.localFlightDeleteTooltip,
-                                  onPressed: () => _confirmDelete(flight),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                key: FlightVisTestKeys.localFlightReplay(
+                                  flight.id,
                                 ),
-                                const Icon(Icons.chevron_right),
-                              ],
-                            ),
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute<void>(
-                                builder: (_) => _LocalFlightDetailScreen(
-                                  repo: widget.repo,
-                                  store: widget.store,
-                                  storageBucket: widget.accountBucket,
-                                  flight: flight,
-                                  dateLabel: _formatDate(flight.startedAtMs),
-                                  tileProvider: widget.tileProvider,
-                                ),
+                                onPressed: () => _openReplay(flight),
+                                icon: const Icon(Icons.play_circle_outline),
+                                label: Text(l10n.localFlightViewReplay),
                               ),
                             ),
-                          ),
+                          ],
                         ),
-                  ],
-                ),
+                      ),
+                ],
+              ),
     );
   }
 }
@@ -574,6 +633,21 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                 initialOwnFixes: flight.fixes,
               ),
               const SizedBox(height: 12),
+              FilledButton.icon(
+                key: FlightVisTestKeys.localFlightReplay(flight.id),
+                onPressed:
+                    () => pushFlightReplay(
+                      context,
+                      track: FlightReplayTrack.fromLocalFlight(flight),
+                      title: title,
+                      baseUrl: repo.prefs.baseUrl(),
+                      tileProvider: tileProvider,
+                      globeThrottleInterval: Duration.zero,
+                    ),
+                icon: const Icon(Icons.play_circle_outline),
+                label: Text(l10n.localFlightViewReplay),
+              ),
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -588,13 +662,17 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                         );
                         if (context.mounted) {
                           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
+                            SnackBar(
+                              content: Text(l10n.localFlightExportOk(name)),
+                            ),
                           );
                         }
                       } catch (_) {
                         if (context.mounted) {
                           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportFailed)),
+                            SnackBar(
+                              content: Text(l10n.localFlightExportFailed),
+                            ),
                           );
                         }
                       }
@@ -612,13 +690,17 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                         );
                         if (context.mounted && name != null) {
                           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
+                            SnackBar(
+                              content: Text(l10n.localFlightExportOk(name)),
+                            ),
                           );
                         }
                       } catch (_) {
                         if (context.mounted) {
                           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportFailed)),
+                            SnackBar(
+                              content: Text(l10n.localFlightExportFailed),
+                            ),
                           );
                         }
                       }
