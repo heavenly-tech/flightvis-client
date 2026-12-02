@@ -37,7 +37,7 @@ void main() {
         action: action,
         alertUuid: '550e8400-e29b-41d4-a716-446655440000',
         fix: fix,
-        appVersion: '1.6.0+9',
+        appVersion: '1.7.0+10',
       );
       final json = body.toJson();
       expect(json.containsKey('fix'), isTrue);
@@ -103,7 +103,7 @@ void main() {
         [1, -33.0, -70.0, null],
       ],
       batteryPct: 80,
-      appVersion: '1.6.0+9',
+      appVersion: '1.7.0+10',
       message: 'mayday',
     );
     final json = body.toJson();
@@ -127,7 +127,7 @@ void main() {
       action: DistressAction.cancel,
       alertUuid: '550e8400-e29b-41d4-a716-446655440000',
       fix: fix,
-      appVersion: '1.6.0+9',
+      appVersion: '1.7.0+10',
     );
     expect(body.toJson()['fix']['t'], staleMs);
   });

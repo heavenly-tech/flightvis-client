@@ -1,4 +1,4 @@
-/// Application version string sent to the server (matches `pubspec.yaml` version).
+/// Application version string sent to the server (matches the `pubspec.yaml` version).
 abstract final class AppVersion {
-  static const String label = '1.6.0+9';
+  static const String label = '1.7.0+10';
 }
