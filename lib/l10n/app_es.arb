@@ -442,7 +442,7 @@
     }
   },
   "magicLinkNotMeAction": "No soy yo",
-  "magicLinkContinueAction": "Continuar",
+  "magicLinkContinueAction": "Sí, soy yo",
   "globeExternalLinkTitle": "Abrir enlace externo",
   "globeExternalLinkBody": "¿Quieres abrir esta página de créditos en tu navegador?",
   "globeExternalLinkOpen": "Abrir",

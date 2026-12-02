@@ -442,7 +442,7 @@
     }
   },
   "magicLinkNotMeAction": "Not me",
-  "magicLinkContinueAction": "Continue",
+  "magicLinkContinueAction": "Yes, it's me",
   "globeExternalLinkTitle": "Open external link",
   "globeExternalLinkBody": "Open this attribution page in your browser?",
   "globeExternalLinkOpen": "Open",

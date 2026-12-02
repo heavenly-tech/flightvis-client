@@ -479,7 +479,7 @@ class _FlightVisAppState extends State<FlightVisApp>
       final keepSignedIn = await _confirmMagicLinkIdentity(account.email);
       if (!mounted) return;
       if (!keepSignedIn) {
-        await _logout();
+        await _logout(bypassDistressWarning: true);
         return;
       }
       setState(() {
@@ -540,30 +540,34 @@ class _FlightVisAppState extends State<FlightVisApp>
 
   Future<bool> _confirmMagicLinkIdentity(String email) async {
     final ctx = await _waitForNavigatorContext();
-    if (!mounted || ctx == null || !ctx.mounted) return true;
+    // Anything other than an explicit "Sí, soy yo" must drop the session.
+    if (!mounted || ctx == null || !ctx.mounted) return false;
     final l10n = ctx.pilotL10n;
     final result = await showDialog<bool>(
       context: ctx,
-      barrierDismissible: true,
-      builder: (dialogCtx) => AlertDialog(
-        key: FlightVisTestKeys.magicLinkIdentityDialog,
-        title: Text(l10n.magicLinkSignedInAsTitle),
-        content: Text(l10n.magicLinkSignedInAsBody(email)),
-        actions: [
-          TextButton(
-            key: FlightVisTestKeys.magicLinkIdentityNotMe,
-            onPressed: () => Navigator.pop(dialogCtx, false),
-            child: Text(l10n.magicLinkNotMeAction),
-          ),
-          FilledButton(
-            key: FlightVisTestKeys.magicLinkIdentityContinue,
-            onPressed: () => Navigator.pop(dialogCtx, true),
-            child: Text(l10n.magicLinkContinueAction),
-          ),
-        ],
+      barrierDismissible: false,
+      builder: (dialogCtx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          key: FlightVisTestKeys.magicLinkIdentityDialog,
+          title: Text(l10n.magicLinkSignedInAsTitle),
+          content: Text(l10n.magicLinkSignedInAsBody(email)),
+          actions: [
+            TextButton(
+              key: FlightVisTestKeys.magicLinkIdentityNotMe,
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: Text(l10n.magicLinkNotMeAction),
+            ),
+            FilledButton(
+              key: FlightVisTestKeys.magicLinkIdentityContinue,
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: Text(l10n.magicLinkContinueAction),
+            ),
+          ],
+        ),
       ),
     );
-    return result != false;
+    return result == true;
   }
 
   void _setMagicLinkFailureNotice({
@@ -1504,8 +1508,8 @@ class _FlightVisAppState extends State<FlightVisApp>
     unawaited(_gpxUploadWorker?.drain());
   }
 
-  Future<void> _logout() async {
-    if (await widget.repo.distress.needsLogoutWarning()) {
+  Future<void> _logout({bool bypassDistressWarning = false}) async {
+    if (!bypassDistressWarning && await widget.repo.distress.needsLogoutWarning()) {
       if (!mounted) return;
       final l10n = context.pilotL10n;
       final proceed = await showDialog<bool>(

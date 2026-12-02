@@ -2111,6 +2111,129 @@ void main() {
       expect(await secure.readAccountSessionId(), 'sess-unmatched');
     });
 
+    testWidgets('identity dialog ignores barrier and back; No soy yo signs out', (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 17, 15, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore();
+      var logoutCalls = 0;
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'nonceMatched': false,
+                'account': {
+                  'id': 'acct-attacker',
+                  'email': 'attacker@example.cl',
+                  'emailVerified': true,
+                },
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+              headers: {'set-cookie': 'fv_account_session=sess-attacker; Path=/'},
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountMe) {
+            return http.Response(
+              jsonEncode({
+                'account': {
+                  'id': 'acct-attacker',
+                  'email': 'attacker@example.cl',
+                },
+                'email_verified': true,
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountLogout) {
+            logoutCalls++;
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'test-install-id',
+        deviceModelProvider: () async => 'Pixel Test',
+        clock: () => clockNow,
+      );
+
+      await tester.pumpWidget(
+        FlightVisApp(
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final handled = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(token: 'tok_attacker_identity'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byKey(FlightVisTestKeys.magicLinkIdentityDialog).evaluate().isNotEmpty) {
+          break;
+        }
+      }
+
+      expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsOneWidget);
+      expect(find.text('Sí, soy yo'), findsOneWidget);
+      expect(find.text('No soy yo'), findsOneWidget);
+      expect(await secure.readAccountSessionId(), 'sess-attacker');
+
+      final route = ModalRoute.of(
+        tester.element(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog)),
+      )!;
+      expect(route.barrierDismissible, isFalse);
+      expect(route.popDisposition, RoutePopDisposition.doNotPop);
+
+      await tester.tapAt(const Offset(8, 8));
+      await tester.pump();
+      expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsOneWidget);
+      expect(await secure.readAccountSessionId(), 'sess-attacker');
+
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityNotMe));
+      var finished = false;
+      handled.whenComplete(() => finished = true);
+      for (var i = 0; i < 40 && !finished; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(finished, isTrue);
+      expect(logoutCalls, 1);
+      expect(await secure.readAccountSessionId(), isNull);
+      expect(client.accountSessionId, isNull);
+      expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsNothing);
+    });
+
     testWidgets('nonce_mismatch shows es-CL error and does not sign out', (tester) async {
       tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
