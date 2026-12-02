@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 
@@ -12,6 +14,7 @@ import '../util/local_flight_sync_labels.dart';
 import '../services/app_repository.dart';
 import '../storage/local_flight_migration.dart';
 import '../storage/local_flight_store.dart';
+import '../widgets/gpx_export_sheet.dart';
 import '../widgets/tracking_map_card.dart';
 
 /// Displays flights recorded locally on the device for [accountBucket] only,
@@ -29,6 +32,7 @@ class LocalFlightsListScreen extends StatefulWidget {
     this.accountBucket = LocalFlightStore.guestBucket,
     this.tileProvider,
     this.gpxUploadWorker,
+    this.gpxExporter,
   });
 
   final AppRepository repo;
@@ -36,6 +40,7 @@ class LocalFlightsListScreen extends StatefulWidget {
   final String accountBucket;
   final TileProvider? tileProvider;
   final GpxFlightUploadWorker? gpxUploadWorker;
+  final GpxExporter? gpxExporter;
 
   @override
   State<LocalFlightsListScreen> createState() => _LocalFlightsListScreenState();
@@ -500,6 +505,26 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                   tooltip: l10n.localFlightDeleteTooltip,
                                   onPressed: () => _confirmDelete(flight),
                                 ),
+                                PopupMenuButton<String>(
+                                  key: FlightVisTestKeys.localFlightItemMenu(
+                                    flight.id,
+                                  ),
+                                  tooltip: l10n.localFlightExportGpxAction,
+                                  icon: const Icon(Icons.ios_share),
+                                  onSelected: (value) {
+                                    if (value == 'export') {
+                                      unawaited(_exportFlight(flight));
+                                    }
+                                  },
+                                  itemBuilder: (ctx) => [
+                                    PopupMenuItem<String>(
+                                      value: 'export',
+                                      child: Text(
+                                        ctx.pilotL10n.localFlightExportGpxAction,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                                 const Icon(Icons.chevron_right),
                               ],
                             ),
@@ -513,6 +538,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                   flight: flight,
                                   dateLabel: _formatDate(flight.startedAtMs),
                                   tileProvider: widget.tileProvider,
+                                  gpxExporter: widget.gpxExporter,
                                 ),
                               ),
                             ),
@@ -520,6 +546,16 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                         ),
                   ],
                 ),
+    );
+  }
+
+  Future<void> _exportFlight(LocalFlight flight) {
+    return promptLocalFlightGpxExport(
+      context: context,
+      flight: flight,
+      store: widget.store,
+      storageBucket: widget.accountBucket,
+      exporter: widget.gpxExporter,
     );
   }
 }
@@ -532,6 +568,7 @@ class _LocalFlightDetailScreen extends StatelessWidget {
     required this.flight,
     required this.dateLabel,
     this.tileProvider,
+    this.gpxExporter,
   });
 
   final AppRepository repo;
@@ -540,12 +577,14 @@ class _LocalFlightDetailScreen extends StatelessWidget {
   final LocalFlight flight;
   final String dateLabel;
   final TileProvider? tileProvider;
+  final GpxExporter? gpxExporter;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.pilotL10n;
     final theme = Theme.of(context);
     final title = flight.tail ?? l10n.localFlightNoTail;
+    final exportBlocked = localFlightExportBlocked(flight);
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: SafeArea(
@@ -574,60 +613,29 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                 initialOwnFixes: flight.fixes,
               ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      try {
-                        final name = await LocalGpxExport.shareFlight(
+              OutlinedButton.icon(
+                key: FlightVisTestKeys.localFlightExportGpx,
+                onPressed: exportBlocked
+                    ? null
+                    : () => promptLocalFlightGpxExport(
+                          context: context,
                           flight: flight,
                           store: store,
                           storageBucket: storageBucket,
-                        );
-                        if (context.mounted) {
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
-                          );
-                        }
-                      } catch (_) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportFailed)),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.ios_share),
-                    label: Text(l10n.localFlightShareAction),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      try {
-                        final name = await LocalGpxExport.saveToDownloads(
-                          flight: flight,
-                          store: store,
-                          storageBucket: storageBucket,
-                        );
-                        if (context.mounted && name != null) {
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportOk(name))),
-                          );
-                        }
-                      } catch (_) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(content: Text(l10n.localFlightExportFailed)),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.download),
-                    label: Text(l10n.localFlightSaveDownloadsAction),
-                  ),
-                ],
+                          exporter: gpxExporter,
+                        ),
+                icon: const Icon(Icons.ios_share),
+                label: Text(l10n.localFlightExportGpxAction),
               ),
+              if (exportBlocked) ...[
+                const SizedBox(height: 8),
+                Text(
+                  l10n.localFlightExportNoSyncedTrack,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Text(
                 l10n.localFlightUploadSoon,
