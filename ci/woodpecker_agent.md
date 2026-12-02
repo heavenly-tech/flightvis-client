@@ -5,4 +5,4 @@
 - Shared host Docker: unique image tags / container names per pipeline (`CI_COMMIT_SHA`, `CI_PIPELINE_NUMBER`). No `-p` / `--network host`; prefer `--network container:NAME`. Cleanup only removes **this** pipeline's containers/images — never `docker image prune -a`.
 - `.woodpecker/*.yml` here use **step images only** (no `volumes: /var/run/docker.sock`). Lint may report “Insufficient trust level to use volumes” until Infra trusts the repo — expected, pending Pablo.
 
-Step images are ephemeral; persist caches under `/woodpecker/src` via per-step `PUB_CACHE` and `GRADLE_USER_HOME` on each Flutter/Android step (Woodpecker has no pipeline-level `environment`).
+Step images are ephemeral; export `PUB_CACHE="$CI_WORKSPACE/.pub-cache"` and `GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"` at the top of each Flutter step (not in `environment:` — Woodpecker pre-substitutes `${CI_WORKSPACE}` there at config time).

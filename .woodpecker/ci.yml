@@ -19,11 +19,10 @@ steps:
   - name: flutter-pub-get
     image: *flutter_image
     pull: false
-    environment:
-      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
-      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
+      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - |
         for attempt in 1 2 3; do
           if flutter pub get; then
@@ -37,11 +36,10 @@ steps:
   - name: static-checks
     image: *flutter_image
     pull: false
-    environment:
-      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
-      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
+      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - flutter pub get
       - dart run tool/verify_arb_keys.dart
       - dart run tool/check_hardcoded_ui_strings.dart
@@ -52,11 +50,11 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
-      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
+      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - bash ci/ensure_android_ndk.sh
       - flutter pub get
       - mkdir -p "$${HOME}/.android"
@@ -96,11 +94,10 @@ steps:
   - name: pr-debug-artifacts
     image: *flutter_image
     pull: false
-    environment:
-      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
-      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
+      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - mkdir -p build/ci-pr-bundle
       - cp build/app/outputs/flutter-apk/app-debug.apk build/ci-pr-bundle/
       - |
