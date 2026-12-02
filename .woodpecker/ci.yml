@@ -4,14 +4,12 @@
 labels:
   platform: linux/amd64
 
-environment:
-  PUB_CACHE: /woodpecker/src/.pub-cache
-  GRADLE_USER_HOME: /woodpecker/src/.gradle
-
 when:
   - event: pull_request
   - event: push
     branch: main
+  - event: tag
+    ref: refs/tags/v**
 
 variables:
   # cirruslabs/flutter stops at 3.44.0; 3.50.0 is on the community drop-in fork (same layout).
@@ -22,6 +20,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
+      PUB_CACHE: /woodpecker/src/.pub-cache
+      GRADLE_USER_HOME: /woodpecker/src/.gradle
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
@@ -39,6 +39,9 @@ steps:
   - name: static-checks
     image: *flutter_image
     pull: false
+    environment:
+      PUB_CACHE: /woodpecker/src/.pub-cache
+      GRADLE_USER_HOME: /woodpecker/src/.gradle
     commands:
       - set -euo pipefail
       - flutter pub get
@@ -50,15 +53,19 @@ steps:
   - name: debug-apk-and-tests
     image: *flutter_image
     pull: false
+    environment:
+      PUB_CACHE: /woodpecker/src/.pub-cache
+      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
       - bash ci/ensure_android_ndk.sh
       - flutter pub get
-      - mkdir -p "$HOME/.android"
+      - mkdir -p "$${HOME}/.android"
       - |
-        if [ ! -f "$HOME/.android/debug.keystore" ]; then
+        if [ ! -f "$${HOME}/.android/debug.keystore" ]; then
           keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
+            -keystore "$${HOME}/.android/debug.keystore" \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname 'CN=Android Debug,O=Android,C=US'
@@ -72,25 +79,28 @@ steps:
         )
         MANIFEST=""
         for candidate in "$${MANIFEST_CANDIDATES[@]}"; do
-          if [ -f "$candidate" ]; then
-            MANIFEST="$candidate"
+          if [ -f "$$candidate" ]; then
+            MANIFEST="$$candidate"
             break
           fi
         done
-        if [ -z "$MANIFEST" ]; then
+        if [ -z "$$MANIFEST" ]; then
           find build/app/intermediates -type f -name AndroidManifest.xml 2>/dev/null | head -20 >&2 || true
           echo "Could not locate app debug merged AndroidManifest.xml"
           exit 1
         fi
-        echo "flightvis-ci: merged manifest $MANIFEST"
+        echo "flightvis-ci: merged manifest $$MANIFEST"
         mkdir -p tool
-        printf '%s\n' "$MANIFEST" > tool/ci_merged_manifest_path.txt
+        printf '%s\n' "$$MANIFEST" > tool/ci_merged_manifest_path.txt
       - flutter test
       - flutter test test/golden_screenshots_test.dart
 
   - name: pr-debug-artifacts
     image: *flutter_image
     pull: false
+    environment:
+      PUB_CACHE: /woodpecker/src/.pub-cache
+      GRADLE_USER_HOME: /woodpecker/src/.gradle
     commands:
       - set -euo pipefail
       - mkdir -p build/ci-pr-bundle
