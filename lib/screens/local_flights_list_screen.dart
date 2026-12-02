@@ -5,6 +5,8 @@ import 'package:flutter_map/flutter_map.dart';
 
 import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
+import '../map/flight_replay_track.dart';
+import '../map/globe_bridge.dart';
 import '../map/live_trails_source.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
@@ -14,12 +16,14 @@ import '../services/local_gpx_export.dart';
 import '../services/system_gpx_document_picker.dart';
 import '../storage/gpx_import_idempotency_store.dart';
 import '../util/local_flight_sync_labels.dart';
+import '../widgets/gpx_export_sheet.dart';
 import '../widgets/import_gpx_button.dart';
 import '../services/app_repository.dart';
 import '../storage/local_flight_migration.dart';
 import '../storage/local_flight_store.dart';
-import '../widgets/gpx_export_sheet.dart';
+import '../widgets/globe_view.dart';
 import '../widgets/tracking_map_card.dart';
+import 'flight_replay_screen.dart';
 
 /// Displays flights recorded locally on the device for [accountBucket] only,
 /// lets the pilot view any saved track statically on the map (own trail only),
@@ -36,6 +40,9 @@ class LocalFlightsListScreen extends StatefulWidget {
     this.accountBucket = LocalFlightStore.guestBucket,
     this.tileProvider,
     this.gpxUploadWorker,
+    this.replayGlobeControllerFactory,
+    this.replayIsOnline,
+    this.globeThrottleInterval = globeBridgeThrottleInterval,
     this.gpxExporter,
     this.accountId,
     this.onRequestLogin,
@@ -49,6 +56,17 @@ class LocalFlightsListScreen extends StatefulWidget {
   final String accountBucket;
   final TileProvider? tileProvider;
   final GpxFlightUploadWorker? gpxUploadWorker;
+
+  /// Test hook: 3D replay uses this WebView instead of a platform view.
+  final GlobeViewControllerFactory? replayGlobeControllerFactory;
+
+  /// Test hook: skips the embed-host lookup when replaying.
+  final Future<bool> Function()? replayIsOnline;
+
+  /// Outbound 3D bridge interval. Production uses the 1 s bridge default.
+  /// Tests inject [Duration.zero] here; the screen never hard-codes zero.
+  final Duration globeThrottleInterval;
+
   final GpxExporter? gpxExporter;
 
   /// Account id used as the idempotency scope. Falls back to [accountBucket].
@@ -124,39 +142,56 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     final controller = TextEditingController(text: flight.tail ?? '');
     return showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.localFlightSyncRetry),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(l10n.errorInvalidTail),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              maxLength: LocalFlight.maxTailLength,
-              decoration: InputDecoration(
-                labelText: l10n.localFlightTailLabel,
-                hintText: l10n.localFlightTailHint,
-                border: const OutlineInputBorder(),
-              ),
+      builder:
+          (ctx) => AlertDialog(
+            title: Text(l10n.localFlightSyncRetry),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(l10n.errorInvalidTail),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.characters,
+                  maxLength: LocalFlight.maxTailLength,
+                  decoration: InputDecoration(
+                    labelText: l10n.localFlightTailLabel,
+                    hintText: l10n.localFlightTailHint,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n.cancelButton),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(l10n.cancelButton),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, controller.text),
+                child: Text(l10n.localFlightSyncRetry),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: Text(l10n.localFlightSyncRetry),
-          ),
-        ],
-      ),
     ).whenComplete(controller.dispose);
+  }
+
+  void _openReplay(LocalFlight flight) {
+    final l10n = context.pilotL10n;
+    unawaited(
+      pushFlightReplay(
+        context,
+        track: FlightReplayTrack.fromLocalFlight(flight),
+        title: flight.tail ?? l10n.localFlightNoTail,
+        baseUrl: widget.repo.prefs.baseUrl(),
+        tileProvider: widget.tileProvider,
+        globeControllerFactory: widget.replayGlobeControllerFactory,
+        isOnline: widget.replayIsOnline,
+        globeThrottleInterval: widget.globeThrottleInterval,
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -208,26 +243,27 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     final count = _legacyCount;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        key: FlightVisTestKeys.localFlightsLegacyDeleteConfirmDialog,
-        title: Text(l10n.localFlightsLegacyDeleteConfirmTitle(count)),
-        content: Text(l10n.localFlightsLegacyDeleteConfirmBody(count)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.cancelButton),
+      builder:
+          (ctx) => AlertDialog(
+            key: FlightVisTestKeys.localFlightsLegacyDeleteConfirmDialog,
+            title: Text(l10n.localFlightsLegacyDeleteConfirmTitle(count)),
+            content: Text(l10n.localFlightsLegacyDeleteConfirmBody(count)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancelButton),
+              ),
+              FilledButton(
+                key: FlightVisTestKeys.localFlightsLegacyDeleteConfirm,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.localFlightDeleteConfirmAction),
+              ),
+            ],
           ),
-          FilledButton(
-            key: FlightVisTestKeys.localFlightsLegacyDeleteConfirm,
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.localFlightDeleteConfirmAction),
-          ),
-        ],
-      ),
     );
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
@@ -282,26 +318,27 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     final l10n = context.pilotL10n;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        key: FlightVisTestKeys.localFlightDeleteDialog,
-        title: Text(l10n.localFlightDeleteConfirmTitle),
-        content: Text(l10n.localFlightDeleteConfirmBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.cancelButton),
+      builder:
+          (ctx) => AlertDialog(
+            key: FlightVisTestKeys.localFlightDeleteDialog,
+            title: Text(l10n.localFlightDeleteConfirmTitle),
+            content: Text(l10n.localFlightDeleteConfirmBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancelButton),
+              ),
+              FilledButton(
+                key: FlightVisTestKeys.localFlightDeleteConfirm,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.localFlightDeleteConfirmAction),
+              ),
+            ],
           ),
-          FilledButton(
-            key: FlightVisTestKeys.localFlightDeleteConfirm,
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.localFlightDeleteConfirmAction),
-          ),
-        ],
-      ),
     );
     if (confirmed != true || !mounted) return;
     await widget.store.deleteFlight(flight.id, bucket: widget.accountBucket);
@@ -475,127 +512,181 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                 picker: widget.gpxPicker ?? const SystemGpxDocumentPicker(),
                 onRequestLogin: widget.onRequestLogin,
                 openLibrary: widget.openImportedLibrary,
-                localFlights: widget.store,
-                localFlightBucket: widget.accountBucket,
-                onLocalFlightsChanged: _load,
               ),
             ),
           ),
           Expanded(
-            child: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _flights.isEmpty && !showLegacyBanner && !showGuestBanner
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      l10n.localFlightsEmpty,
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (showLegacyBanner) _buildLegacyChoiceBanner(context),
-                    if (showGuestBanner) _buildGuestChoiceBanner(context),
-                    if (_flights.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 32,
-                        ),
+            child:
+                _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _flights.isEmpty && !showLegacyBanner && !showGuestBanner
+                    ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
                         child: Text(
                           l10n.localFlightsEmpty,
                           textAlign: TextAlign.center,
                         ),
-                      )
-                    else
-                      for (final flight in _flights)
-                        Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.route),
-                            title: Text(flight.tail ?? l10n.localFlightNoTail),
-                            subtitle: Text(
-                              '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)} · ${flight.syncStatusLabel(l10n)}',
+                      ),
+                    )
+                    : ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (showLegacyBanner) _buildLegacyChoiceBanner(context),
+                        if (showGuestBanner) _buildGuestChoiceBanner(context),
+                        if (_flights.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 32,
                             ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (flight.cloudSyncState ==
-                                        LocalFlightCloudSyncState.failed &&
-                                    !flight.cloudUploadPermanentFailure &&
-                                    widget.gpxUploadWorker != null)
-                                  TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _retryCloudSync(flight),
-                                    child: Text(l10n.localFlightSyncRetry),
-                                  ),
-                                if (_isSignedInBucket &&
-                                    flight.cloudSyncState ==
-                                        LocalFlightCloudSyncState.localOnly &&
-                                    widget.gpxUploadWorker != null)
-                                  TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => widget.gpxUploadWorker!
-                                            .enqueueManual(
-                                              flight,
-                                              widget.accountBucket,
-                                            )
-                                            .then((_) => _load()),
-                                    child: Text(l10n.localFlightUploadToAccount),
-                                  ),
-                                IconButton(
-                                  key: FlightVisTestKeys.localFlightDelete(
-                                    flight.id,
-                                  ),
-                                  icon: const Icon(Icons.delete_outline),
-                                  tooltip: l10n.localFlightDeleteTooltip,
-                                  onPressed: () => _confirmDelete(flight),
-                                ),
-                                PopupMenuButton<String>(
-                                  key: FlightVisTestKeys.localFlightItemMenu(
-                                    flight.id,
-                                  ),
-                                  tooltip: l10n.localFlightExportGpxAction,
-                                  icon: const Icon(Icons.ios_share),
-                                  onSelected: (value) {
-                                    if (value == 'export') {
-                                      unawaited(_exportFlight(flight));
-                                    }
-                                  },
-                                  itemBuilder: (ctx) => [
-                                    PopupMenuItem<String>(
-                                      value: 'export',
-                                      child: Text(
-                                        ctx.pilotL10n.localFlightExportGpxAction,
-                                      ),
+                            child: Text(
+                              l10n.localFlightsEmpty,
+                              textAlign: TextAlign.center,
+                            ),
+                          )
+                        else
+                          for (final flight in _flights)
+                            Card(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ListTile(
+                                    leading: const Icon(Icons.route),
+                                    title: Text(
+                                      flight.tail ?? l10n.localFlightNoTail,
                                     ),
-                                  ],
-                                ),
-                                const Icon(Icons.chevron_right),
-                              ],
-                            ),
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute<void>(
-                                builder: (_) => _LocalFlightDetailScreen(
-                                  repo: widget.repo,
-                                  store: widget.store,
-                                  storageBucket: widget.accountBucket,
-                                  flight: flight,
-                                  dateLabel: _formatDate(flight.startedAtMs),
-                                  tileProvider: widget.tileProvider,
-                                  gpxExporter: widget.gpxExporter,
-                                ),
+                                    subtitle: Text(
+                                      '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)} · ${flight.syncStatusLabel(l10n)}',
+                                    ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (flight.cloudSyncState ==
+                                                LocalFlightCloudSyncState
+                                                    .failed &&
+                                            !flight
+                                                .cloudUploadPermanentFailure &&
+                                            widget.gpxUploadWorker != null)
+                                          TextButton(
+                                            onPressed:
+                                                _busy
+                                                    ? null
+                                                    : () =>
+                                                        _retryCloudSync(flight),
+                                            child: Text(
+                                              l10n.localFlightSyncRetry,
+                                            ),
+                                          ),
+                                        if (_isSignedInBucket &&
+                                            flight.cloudSyncState ==
+                                                LocalFlightCloudSyncState
+                                                    .localOnly &&
+                                            widget.gpxUploadWorker != null)
+                                          TextButton(
+                                            onPressed:
+                                                _busy
+                                                    ? null
+                                                    : () => widget
+                                                        .gpxUploadWorker!
+                                                        .enqueueManual(
+                                                          flight,
+                                                          widget.accountBucket,
+                                                        )
+                                                        .then((_) => _load()),
+                                            child: Text(
+                                              l10n.localFlightUploadToAccount,
+                                            ),
+                                          ),
+                                        IconButton(
+                                          key:
+                                              FlightVisTestKeys.localFlightDelete(
+                                                flight.id,
+                                              ),
+                                          icon: const Icon(
+                                            Icons.delete_outline,
+                                          ),
+                                          tooltip:
+                                              l10n.localFlightDeleteTooltip,
+                                          onPressed:
+                                              () => _confirmDelete(flight),
+                                        ),
+                                        PopupMenuButton<String>(
+                                          key:
+                                              FlightVisTestKeys.localFlightItemMenu(
+                                                flight.id,
+                                              ),
+                                          tooltip:
+                                              l10n.localFlightExportGpxAction,
+                                          icon: const Icon(Icons.ios_share),
+                                          onSelected: (value) {
+                                            if (value == 'export') {
+                                              unawaited(_exportFlight(flight));
+                                            }
+                                          },
+                                          itemBuilder:
+                                              (ctx) => [
+                                                PopupMenuItem<String>(
+                                                  value: 'export',
+                                                  child: Text(
+                                                    ctx
+                                                        .pilotL10n
+                                                        .localFlightExportGpxAction,
+                                                  ),
+                                                ),
+                                              ],
+                                        ),
+                                        const Icon(Icons.chevron_right),
+                                      ],
+                                    ),
+                                    onTap:
+                                        () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute<void>(
+                                            builder:
+                                                (_) => _LocalFlightDetailScreen(
+                                                  repo: widget.repo,
+                                                  store: widget.store,
+                                                  storageBucket:
+                                                      widget.accountBucket,
+                                                  flight: flight,
+                                                  dateLabel: _formatDate(
+                                                    flight.startedAtMs,
+                                                  ),
+                                                  tileProvider:
+                                                      widget.tileProvider,
+                                                  gpxExporter:
+                                                      widget.gpxExporter,
+                                                  globeThrottleInterval:
+                                                      widget
+                                                          .globeThrottleInterval,
+                                                  replayGlobeControllerFactory:
+                                                      widget
+                                                          .replayGlobeControllerFactory,
+                                                  replayIsOnline:
+                                                      widget.replayIsOnline,
+                                                ),
+                                          ),
+                                        ),
+                                  ),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: TextButton.icon(
+                                      key: FlightVisTestKeys.localFlightReplay(
+                                        flight.id,
+                                      ),
+                                      onPressed: () => _openReplay(flight),
+                                      icon: const Icon(
+                                        Icons.play_circle_outline,
+                                      ),
+                                      label: Text(l10n.localFlightViewReplay),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                        ),
-                  ],
-                ),
+                      ],
+                    ),
           ),
         ],
       ),
@@ -622,6 +713,9 @@ class _LocalFlightDetailScreen extends StatelessWidget {
     required this.dateLabel,
     this.tileProvider,
     this.gpxExporter,
+    this.globeThrottleInterval = globeBridgeThrottleInterval,
+    this.replayGlobeControllerFactory,
+    this.replayIsOnline,
   });
 
   final AppRepository repo;
@@ -631,6 +725,9 @@ class _LocalFlightDetailScreen extends StatelessWidget {
   final String dateLabel;
   final TileProvider? tileProvider;
   final GpxExporter? gpxExporter;
+  final Duration globeThrottleInterval;
+  final GlobeViewControllerFactory? replayGlobeControllerFactory;
+  final Future<bool> Function()? replayIsOnline;
 
   @override
   Widget build(BuildContext context) {
@@ -666,11 +763,29 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                 initialOwnFixes: flight.fixes,
               ),
               const SizedBox(height: 12),
+              FilledButton.icon(
+                key: FlightVisTestKeys.localFlightReplay(flight.id),
+                onPressed:
+                    () => pushFlightReplay(
+                      context,
+                      track: FlightReplayTrack.fromLocalFlight(flight),
+                      title: title,
+                      baseUrl: repo.prefs.baseUrl(),
+                      tileProvider: tileProvider,
+                      globeControllerFactory: replayGlobeControllerFactory,
+                      isOnline: replayIsOnline,
+                      globeThrottleInterval: globeThrottleInterval,
+                    ),
+                icon: const Icon(Icons.play_circle_outline),
+                label: Text(l10n.localFlightViewReplay),
+              ),
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 key: FlightVisTestKeys.localFlightExportGpx,
-                onPressed: exportBlocked
-                    ? null
-                    : () => promptLocalFlightGpxExport(
+                onPressed:
+                    exportBlocked
+                        ? null
+                        : () => promptLocalFlightGpxExport(
                           context: context,
                           flight: flight,
                           store: store,
