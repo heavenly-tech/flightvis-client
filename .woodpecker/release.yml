@@ -22,11 +22,13 @@ steps:
     environment:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-      - bash ci/ensure_android_ndk.sh
-      - flutter pub get
+      - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        bash ci/ensure_android_ndk.sh
+        flutter pub get
+        BASH
 
   - name: validate-signing-secrets
     image: *flutter_image
@@ -41,10 +43,10 @@ steps:
       FLIGHTVIS_KEY_PASSWORD:
         from_secret: flightvis_key_password
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         missing=0
         for name in FLIGHTVIS_KEYSTORE_BASE64 FLIGHTVIS_KEYSTORE_PASSWORD FLIGHTVIS_KEY_ALIAS FLIGHTVIS_KEY_PASSWORD; do
           eval "val=\$$name"
@@ -54,6 +56,7 @@ steps:
           fi
         done
         [ "$$missing" -eq 0 ]
+        BASH
 
   - name: decode-release-keystore
     image: *flutter_image
@@ -68,17 +71,18 @@ steps:
       FLIGHTVIS_KEY_PASSWORD:
         from_secret: flightvis_key_password
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-      - printf '%s' "$${FLIGHTVIS_KEYSTORE_BASE64}" | base64 -d > android/app/release.keystore
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        printf '%s' "$$FLIGHTVIS_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
         cat > android/key.properties <<EOF
         storePassword=$${FLIGHTVIS_KEYSTORE_PASSWORD}
         keyPassword=$${FLIGHTVIS_KEY_PASSWORD}
         keyAlias=$${FLIGHTVIS_KEY_ALIAS}
         storeFile=release.keystore
         EOF
+        BASH
 
   - name: build-release-apk
     image: *flutter_image
@@ -86,21 +90,23 @@ steps:
     environment:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-      - bash ci/ensure_android_ndk.sh
-      - flutter pub get
-      - flutter build apk --release --dart-define=FLIGHTVIS_BASE_URL=https://flight.heavenly.cl
+      - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        bash ci/ensure_android_ndk.sh
+        flutter pub get
+        flutter build apk --release --dart-define=FLIGHTVIS_BASE_URL=https://flight.heavenly.cl
+        BASH
 
   - name: package-metadata
     image: *flutter_image
     pull: false
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         APK=build/app/outputs/flutter-apk/app-release.apk
         SHA=$$(sha256sum "$$APK" | awk '{print $$1}')
         echo "$$SHA" > build/app-release.apk.sha256
@@ -110,17 +116,18 @@ steps:
         cat > build/app-release.json <<EOF
         {"version":"$${VERSION_NAME}","versionCode":$${VERSION_CODE},"sha256":"$${SHA}","commit":"${CI_COMMIT_SHA}","releaseSigned":true}
         EOF
+        BASH
 
   - name: extract-cert-sha256
     image: *flutter_image
     pull: false
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         APK=build/app/outputs/flutter-apk/app-release.apk
-        SDK_ROOT="$${ANDROID_HOME:-$${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
+        SDK_ROOT="$${ANDROID_HOME:-$${ANDROID_SDK_ROOT:-/opt/android-sdk-linux}}"
         APKSIGNER="$$(find "$$SDK_ROOT/build-tools" -path '*/apksigner' -type f 2>/dev/null | sort -V | tail -1)"
         if [ -z "$$APKSIGNER" ]; then
           echo "apksigner not found under $$SDK_ROOT/build-tools"
@@ -140,6 +147,7 @@ steps:
         FINGERPRINT="$$(DIGEST="$$DIGEST" python3 -c "import os,sys;h=os.environ['DIGEST'].replace(':','').strip().upper();(len(h)!=64 or any(c not in '0123456789ABCDEF' for c in h)) and sys.exit(1);print(':'.join(h[i:i+2] for i in range(0,len(h),2)))")"
         echo "$$FINGERPRINT" > build/app-release.cert-sha256
         echo "$$FINGERPRINT" > build/ci-actual-cert-sha256.txt
+        BASH
 
   - name: assert-release-cert-pin
     image: *flutter_image
@@ -148,10 +156,10 @@ steps:
       ANDROID_CERT_SHA256:
         from_secret: android_cert_sha256
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         ACTUAL="$$(cat build/ci-actual-cert-sha256.txt)"
         if [ -z "$${ANDROID_CERT_SHA256:-}" ]; then
           echo "Release build requires android_cert_sha256 secret"
@@ -166,32 +174,35 @@ steps:
           echo "APK cert SHA-256 mismatch"
           exit 1
         fi
+        BASH
 
   - name: guard-no-keystores-in-build
     image: *flutter_image
     pull: false
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         if find build -type f \( -name '*.keystore' -o -name '*.jks' \) | grep -q .; then
           echo "Keystore material under build/"
           exit 1
         fi
+        BASH
 
   - name: stage-release-bundle
     image: *flutter_image
     pull: false
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-      - mkdir -p build/ci-release-bundle
-      - cp build/app/outputs/flutter-apk/app-release.apk build/ci-release-bundle/
-      - cp build/app-release.apk.sha256 build/app-release.json build/app-release.cert-sha256 build/ci-release-bundle/
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        mkdir -p build/ci-release-bundle
+        cp build/app/outputs/flutter-apk/app-release.apk build/ci-release-bundle/
+        cp build/app-release.apk.sha256 build/app-release.json build/app-release.cert-sha256 build/ci-release-bundle/
         tar -czf "build/flight-vis-android-${CI_COMMIT_SHA}.tgz" -C build/ci-release-bundle .
+        BASH
 
   - name: github-release-assets
     image: woodpeckerci/plugin-release:1.0.0
@@ -212,7 +223,7 @@ steps:
     image: alpine:3.20
     pull: false
     commands:
-      - rm -f android/app/release.keystore android/key.properties
+      - sh -eu -c 'rm -f android/app/release.keystore android/key.properties'
     when:
       - status: [success, failure]
 
@@ -220,7 +231,6 @@ steps:
     image: alpine:3.20
     pull: false
     commands:
-      - set -euo pipefail
-      - rm -rf build .dart_tool .pub-cache .gradle
+      - sh -eu -c 'rm -rf build .dart_tool .pub-cache .gradle'
     when:
       - status: [success, failure]

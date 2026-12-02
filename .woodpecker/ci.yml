@@ -1,5 +1,6 @@
 # Replaces GitHub Actions job `build` (flutter-ci.yml). Agent: omarchibald (linux/amd64).
 # Docker backend: workspace volume at /woodpecker/src — no nested docker run -v $(pwd). See ci/woodpecker_agent.md.
+# Woodpecker runs steps with /bin/sh (dash): use bash for pipefail.
 
 labels:
   platform: linux/amd64
@@ -20,10 +21,10 @@ steps:
     image: *flutter_image
     pull: false
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         for attempt in 1 2 3; do
           if flutter pub get; then
             exit 0
@@ -32,19 +33,22 @@ steps:
           sleep $((attempt * 10))
         done
         exit 1
+        BASH
 
   - name: static-checks
     image: *flutter_image
     pull: false
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-      - flutter pub get
-      - dart run tool/verify_arb_keys.dart
-      - dart run tool/check_hardcoded_ui_strings.dart
-      - dart run tool/check_spanish_voseo.dart
-      - flutter analyze
+      - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        flutter pub get
+        dart run tool/verify_arb_keys.dart
+        dart run tool/check_hardcoded_ui_strings.dart
+        dart run tool/check_spanish_voseo.dart
+        flutter analyze
+        BASH
 
   - name: debug-apk-and-tests
     image: *flutter_image
@@ -52,23 +56,22 @@ steps:
     environment:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-      - bash ci/ensure_android_ndk.sh
-      - flutter pub get
-      - mkdir -p "$${HOME}/.android"
       - |
-        if [ ! -f "$${HOME}/.android/debug.keystore" ]; then
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        bash ci/ensure_android_ndk.sh
+        flutter pub get
+        mkdir -p "$$HOME/.android"
+        if [ ! -f "$$HOME/.android/debug.keystore" ]; then
           keytool -genkeypair -v \
-            -keystore "$${HOME}/.android/debug.keystore" \
+            -keystore "$$HOME/.android/debug.keystore" \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname 'CN=Android Debug,O=Android,C=US'
         fi
-      - export CI=true
-      - flutter build apk --debug --dart-define=FLIGHTVIS_BASE_URL=https://flight.heavenly.cl
-      - |
+        export CI=true
+        flutter build apk --debug --dart-define=FLIGHTVIS_BASE_URL=https://flight.heavenly.cl
         MANIFEST_CANDIDATES=(
           build/app/intermediates/merged_manifests/debug/processDebugMainManifest/AndroidManifest.xml
           build/app/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml
@@ -88,24 +91,25 @@ steps:
         echo "flightvis-ci: merged manifest $$MANIFEST"
         mkdir -p tool
         printf '%s\n' "$$MANIFEST" > tool/ci_merged_manifest_path.txt
-      - flutter test
-      - flutter test test/golden_screenshots_test.dart
+        flutter test
+        flutter test test/golden_screenshots_test.dart
+        BASH
 
   - name: pr-debug-artifacts
     image: *flutter_image
     pull: false
     commands:
-      - set -euo pipefail
-      - export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
-      - export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-      - mkdir -p build/ci-pr-bundle
-      - cp build/app/outputs/flutter-apk/app-debug.apk build/ci-pr-bundle/
       - |
+        bash -euo pipefail <<BASH
+        export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
+        export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        mkdir -p build/ci-pr-bundle
+        cp build/app/outputs/flutter-apk/app-debug.apk build/ci-pr-bundle/
         if [ -d docs/screenshots ]; then
           cp -a docs/screenshots build/ci-pr-bundle/screenshots
         fi
-      - |
         tar -czf "build/flight-vis-android-debugsigned-${CI_COMMIT_SHA}.tgz" -C build/ci-pr-bundle .
+        BASH
     when:
       - event: pull_request
 
@@ -113,7 +117,6 @@ steps:
     image: alpine:3.20
     pull: false
     commands:
-      - set -euo pipefail
-      - rm -rf build .dart_tool .pub-cache .gradle android/app/release.keystore android/key.properties
+      - sh -eu -c 'rm -rf build .dart_tool .pub-cache .gradle android/app/release.keystore android/key.properties'
     when:
       - status: [success, failure]
