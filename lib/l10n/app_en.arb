@@ -45,6 +45,7 @@
   "pilotSignInMagicLink": "Send magic link",
   "pilotSignInPasswordToggle": "Use password instead",
   "pilotMagicLinkSent": "If that email is registered, we sent a sign-in link.",
+  "loginEmailRequired": "Enter your email to continue.",
   "pilotContinueAsGuest": "Continue without signing in",
   "pilotHubGuestMode": "Guest mode — tracking works; sign in to sync history.",
   "pilotHubActiveClub": "Club: {name}",
@@ -76,13 +77,15 @@
   "pilotCheckInExpiredRescan": "Scan the club QR again to fly.",
   "pilotHubFlightTitle": "Flight details",
   "pilotHubFlightSubtitle": "Pick your tail and visibility, then start",
+  "pilotHubFlightLockedSubtitle": "Scan the club QR first to unlock.",
   "pilotHubPairingTitle": "Device pairing",
   "pilotHubPairingSubtitle": "Scan or paste your device token (web pairing)",
   "pilotCheckInTitle": "Club check-in",
   "pilotCheckInIntro": "Scan the rotating QR on the club screen. It renews about every 30 seconds.",
   "pilotScanCheckInQr": "Scan check-in QR",
-  "pilotPasteCheckInToken": "Or paste check-in token",
-  "pilotSubmitPastedToken": "Submit pasted token",
+  "pilotCheckInManualEntryTitle": "Camera not working? Paste code manually",
+  "pilotPasteCheckInToken": "Paste check-in code",
+  "pilotSubmitPastedToken": "Submit code",
   "pilotContinue": "Continue",
   "pilotCheckInSuccess": "Check-in successful.",
   "pilotCheckInValidFor": "Check-in valid for {minutes}m {seconds}s",
@@ -102,6 +105,8 @@
   "pilotVisibilityPublic": "Public",
   "pilotShowPilotNamePublic": "Show pilot name on public map",
   "pilotSelectTail": "Select a tail.",
+  "pilotNoTailsEmptyState": "You have no cleared tails in this club. Ask an administrator for clearance.",
+  "pilotRefresh": "Refresh",
   "pilotStart": "Start tracking",
   "pilotStop": "Finish tracking",
   "pilotTrackingTitle": "In flight",
@@ -111,12 +116,13 @@
       "tail": {"type": "String"}
     }
   },
-  "pilotFlightIdLine": "Flight: {id}",
-  "@pilotFlightIdLine": {
+  "pilotEndFlightConfirmTitle": "Finish tracking {tail}?",
+  "@pilotEndFlightConfirmTitle": {
     "placeholders": {
-      "id": {"type": "String"}
+      "tail": {"type": "String"}
     }
   },
+  "pilotEndFlightConfirmAction": "Finish",
   "pilotBroadcasting": "Broadcasting position",
   "pilotBroadcastingPaused": "Broadcasting paused",
   "pilotDeviceTokenMissing": "Device token missing — pair your device first.",
@@ -134,19 +140,40 @@
   "permBatteryTitle": "Unrestricted battery",
   "permBatteryBody": "Exclude flight_vis from battery optimization so Android does not stop tracking.",
   "permBatteryAction": "Open battery settings",
+  "permStepIndicator": "Step {current} of {total}",
+  "@permStepIndicator": {
+    "placeholders": {
+      "current": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
+  "permDeniedInline": "This permission was not granted. You can open settings to enable it or continue anyway.",
+  "permOpenAppSettings": "Open settings",
+  "permContinueAnyway": "Continue anyway",
+  "permDoneTitle": "Permissions ready",
+  "permDoneBody": "You can now check in for your flight with the club QR.",
+  "permDoneMissingTitle": "Some permissions are missing",
+  "permDoneMissingBody": "Missing permissions: {missing}. You can enable them later in settings.",
+  "@permDoneMissingBody": {
+    "placeholders": {
+      "missing": {"type": "String"}
+    }
+  },
+  "permGapBackgroundName": "Background location",
   "permContinue": "Continue",
   "permFinish": "Ready to fly",
   "permWarningTitle": "Missing permissions to track",
   "permWarningBackground": "You must enable Allow all the time for location.",
   "permWarningFix": "Fix",
-  "permStartBlocked": "Cannot start tracking without background location.",
+  "permStartBlocked": "Cannot start tracking without location permission.",
+  "permFineRequiredToStart": "Location permission is required to start a flight.",
+  "permOemHintBattery": "If it doesn't appear, open Settings > Apps > flight_vis > Battery and choose \"Unrestricted\".",
+  "permOemHintBackground": "Choose \"Allow all the time\" in Location.",
+  "permOemHintNotifications": "Enable notifications in Settings > Apps > flight_vis > Notifications.",
+  "permOemHintFine": "Enable precise location in Settings > Apps > flight_vis > Permissions.",
   "appName": "flight_vis",
   "pilotCheckInInvalidCode": "Invalid check-in code.",
   "pilotGpsStartFailed": "Could not start GPS — check location permissions.",
-  "pilotSaveToHistoryTitle": "Save to my history?",
-  "pilotSaveToHistoryBody": "If you are signed in, you can save this flight to your personal history.",
-  "pilotSaveToHistoryYes": "Yes, save",
-  "pilotSaveToHistoryNo": "No",
   "permLegacyTitle": "Permissions",
   "permLegacyIntro": "flight_vis needs location and battery settings so your track continues in the background during a flight.",
   "permLegacyLocationTitle": "Location — Allow all the time",
@@ -195,5 +222,297 @@
   "errorInvalidInstallId": "Invalid installation identifier. Reinstall the app and try again.",
   "errorNotApproved": "The club needs to approve your account to manage devices.",
   "pilotForegroundNotificationText": "Broadcasting flight position",
-  "pilotForegroundNotificationChannel": "In-flight tracking"
+  "pilotForegroundNotificationChannel": "In-flight tracking",
+  "pilotTrailTitle": "Map trail",
+  "pilotTrailHint": "How many minutes of your track show behind your aircraft on the club map.",
+  "pilotTrailClubDefault": "Use club default",
+  "pilotTrailClubDefaultWithValue": "Use club default ({value})",
+  "@pilotTrailClubDefaultWithValue": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "pilotTrailOff": "Off",
+  "pilotTrailMinutes": "{minutes} min",
+  "@pilotTrailMinutes": {
+    "placeholders": {
+      "minutes": {"type": "int"}
+    }
+  },
+  "pilotTrailAll": "All",
+  "pilotTrailChipSemantic": "Map trail: {option}",
+  "@pilotTrailChipSemantic": {
+    "placeholders": {
+      "option": {"type": "String"}
+    }
+  },
+  "pilotTrailUpdateFailed": "We couldn't change the trail. Please try again.",
+  "pilotMapLayersLabel": "Map layers",
+  "pilotMapLayerMine": "Mine",
+  "pilotMapLayerClub": "Club",
+  "pilotMapLayerPublic": "Public",
+  "pilotMapLayerSemantic": "Map layer: {layer}",
+  "@pilotMapLayerSemantic": {
+    "placeholders": {
+      "layer": {"type": "String"}
+    }
+  },
+  "pilotMapFollowOn": "Following your position",
+  "pilotMapRecenter": "Center on your position",
+  "pilotMapZoomIn": "Zoom in",
+  "pilotMapZoomOut": "Zoom out",
+  "pilotMapWaitingGps": "Waiting for GPS fix…",
+  "pilotMapPublicRadius": "Radius: {km} km",
+  "@pilotMapPublicRadius": {
+    "placeholders": {
+      "km": {"type": "int"}
+    }
+  },
+  "pilotMapPublicRadiusKm": "{km} km",
+  "@pilotMapPublicRadiusKm": {
+    "placeholders": {
+      "km": {"type": "int"}
+    }
+  },
+  "pilotMapPublicRadiusTooltip": "Public flights radius",
+  "pilotMapPublicRadiusSemantic": "Public flights radius: {km} km",
+  "@pilotMapPublicRadiusSemantic": {
+    "placeholders": {
+      "km": {"type": "int"}
+    }
+  },
+  "pilotMapPublicWaitingPosition": "Waiting for your position to show nearby public flights",
+  "sessionExpiredPrompt": "Your session expired. Sign in again.",
+  "mapPollServerOffline": "No connection to the server; retrying…",
+  "mapClubRequiresSignIn": "Sign in to see your club's flights",
+  "pilotHubLiveMapButton": "View live map",
+  "pilotHubStartFlightButton": "Start flight",
+  "pilotHubLiveMapTitle": "Live map",
+  "pilotHubFlightBroadcastSignedOut": "Sign in to broadcast live",
+  "pilotHubFlightBroadcastNoCheckIn": "Check in at your club to broadcast club flights",
+  "pilotHubLocalFlightsTitle": "My local flights",
+  "pilotHubLocalFlightsSubtitle": "Flights saved on your phone",
+  "pilotHubLocalFlightsCount": "{count, plural, =0{No saved flights} =1{1 flight saved on your phone} other{{count} flights saved on your phone}}",
+  "@pilotHubLocalFlightsCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightStartTitle": "Start local flight",
+  "localFlightTailLabel": "Tail (optional)",
+  "localFlightTailHint": "e.g. N12345",
+  "localFlightNoClubNote": "Non-club flight: saved on your phone. Upload will be available soon.",
+  "localFlightOfflineNote": "Saved only on your phone without sending data to the server.",
+  "localFlightScreenTitle": "Local flight",
+  "localFlightNoTail": "No tail",
+  "localFlightRecordingActive": "Recording on your phone",
+  "pilotBeginRecording": "Start recording",
+  "localFlightIdleReady": "Ready — tap Start recording when you want to begin your track.",
+  "localFlightRecordingFailed": "Could not start GPS recording. Check location permissions.",
+  "localFlightStopAction": "Finish local flight",
+  "localFlightEndConfirmTitle": "Finish and save this flight on your phone?",
+  "localFlightSavedNotice": "Flight saved on your phone.",
+  "localFlightsEmpty": "You don't have any saved flights on this phone yet.",
+  "localFlightPointsCount": "{count} points",
+  "@localFlightPointsCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightDurationMinutes": "{minutes} min",
+  "@localFlightDurationMinutes": {
+    "placeholders": {
+      "minutes": {"type": "int"}
+    }
+  },
+  "localFlightUploadSoon": "Saved locally as GPX on your phone.",
+  "localFlightSyncLocalOnly": "On phone only",
+  "localFlightSyncPending": "Pending",
+  "localFlightSyncUploading": "Uploading",
+  "localFlightSyncCloudSaved": "Saved to cloud",
+  "localFlightSyncFailed": "Error",
+  "localFlightSyncRetry": "Retry",
+  "localFlightUploadToAccount": "Upload to my account",
+  "localFlightShareAction": "Share",
+  "localFlightSaveDownloadsAction": "Save to Downloads",
+  "localFlightExportOk": "File saved: {fileName}",
+  "@localFlightExportOk": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+  "localFlightExportFailed": "Could not save the GPX file.",
+  "pilotPublicRequiresVerifiedEmail": "Verify your email to broadcast publicly.",
+  "clubUnavailableNotice": "Your club is unavailable right now. Contact your club.",
+  "errorEmailNotVerified": "Verify your email to share flights publicly.",
+  "localFlightsGuestBannerTitle": "{count, plural, =1{You have 1 flight saved without an account.} other{You have {count} flights saved without an account.}}",
+  "@localFlightsGuestBannerTitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsMoveToAccountAction": "Save to my account",
+  "localFlightsKeepOnPhoneAction": "Leave on this phone",
+  "localFlightDeleteTooltip": "Delete flight",
+  "localFlightDeleteConfirmTitle": "Delete this flight?",
+  "localFlightDeleteConfirmBody": "It will be removed from this phone and cannot be recovered.",
+  "localFlightDeleteConfirmAction": "Delete",
+  "localFlightsLegacyTitle": "{count, plural, =1{You have 1 flight saved from an earlier version.} other{You have {count} flights saved from an earlier version.}}",
+  "@localFlightsLegacyTitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsLegacyBody": "{count, plural, =1{You can save it to your account or delete it from this phone. Once you choose, this option won't appear again.} other{You can save them to your account or delete them from this phone. Once you choose, this option won't appear again.}}",
+  "@localFlightsLegacyBody": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsLegacyDeleteConfirmTitle": "{count, plural, =1{Delete 1 earlier flight?} other{Delete {count} earlier flights?}}",
+  "@localFlightsLegacyDeleteConfirmTitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsLegacyDeleteConfirmBody": "{count, plural, =1{This flight will be deleted from this phone and cannot be recovered.} other{These flights will be deleted from this phone and cannot be recovered.}}",
+  "@localFlightsLegacyDeleteConfirmBody": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "errorClubVisibilityRequiresClub": "Club visibility requires a club membership.",
+  "errorInvalidTail": "Enter a valid tail registration (1 to 16 letters, numbers, or hyphens).",
+  "errorMagicLinkExpired": "The sign-in link expired. Request a new one.",
+  "errorMagicLinkInvalid": "The sign-in link is invalid or was already used.",
+  "errorWeakPassword": "Use at least 8 characters for the password.",
+  "errorSignupFailed": "We couldn't create your account. Check your email and try again.",
+  "pilotModeLabel": "Flight mode",
+  "pilotModeClub": "Club",
+  "pilotModePublicPilot": "Public pilot",
+  "pilotHubPublicPilotStatus": "Public pilot (no club)",
+  "pilotHubPersonalBroadcastTitle": "Broadcast as public pilot",
+  "pilotHubPersonalBroadcastSubtitle": "Broadcast live without club check-in using a free-text tail",
+  "pilotHubLocalRecordAction": "Record flight on this phone only",
+  "pilotHubClubPickerTitle": "Switch active club",
+  "pilotHubClubSwitchButton": "Switch club",
+  "pilotHubClubSwitched": "Active club: {name}",
+  "@pilotHubClubSwitched": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "personalFlightTitle": "Public pilot flight",
+  "personalFlightIntro": "Broadcast without club check-in. Enter the tail and choose visibility.",
+  "personalFlightTailHint": "e.g. N12345",
+  "personalFlightTailHelper": "1 to 16 characters: A-Z, 0-9, or hyphen (-)",
+  "personalFlightTailRequired": "Enter a valid tail (A-Z, 0-9, or hyphen).",
+  "pilotCreateAccountTitle": "Create account",
+  "pilotCreateAccountPasswordOptional": "Password (optional, min. 8 characters)",
+  "pilotCreateAccountSubmit": "Send sign-up link",
+  "pilotCreateAccountSent": "We sent a magic link to your email. Open it on this phone to sign in.",
+  "pilotCreateAccountBrowserFallback": "Open in browser",
+  "pilotMagicLinkSigningIn": "Signing in with magic link…",
+  "pilotMagicLinkSignedIn": "Signed in successfully.",
+  "trackingQueuedFixesPending": "{count, plural, =1{1 position pending upload} other{{count} positions pending upload}}",
+  "@trackingQueuedFixesPending": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "trackingRateLimitedNotice": "Temporary server rate limit; still recording and retrying shortly.",
+  "trackingSendingPendingFixes": "Sending pending positions…",
+  "magicLinkConfirmTitleWithEmail": "Sign in as {email}?",
+  "@magicLinkConfirmTitleWithEmail": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkConfirmPeekedEmail": "You will sign in as {email}",
+  "@magicLinkConfirmPeekedEmail": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkConfirmTitleGeneric": "Sign in with this link?",
+  "magicLinkPeekInvalid": "This link is no longer valid",
+  "magicLinkPeekExpired": "This link expired",
+  "magicLinkPeekUnavailable": "We couldn't check this link. Request a new one from the app.",
+  "magicLinkConfirmTrackingWarning": "You have a flight in progress. Continuing will stop the current tracking.",
+  "magicLinkGenericFailure": "We couldn't verify this link. Request a new one from the app.",
+  "magicLinkNonceMismatch": "This link does not match the one you requested on this phone. It was not used: open it on that phone, or request a new one.",
+  "magicLinkUsedOrExpired": "This link was already used or expired. Request a new one from the app.",
+  "magicLinkRequestNewAction": "Request new link",
+  "magicLinkSignedInAsTitle": "Signed in",
+  "magicLinkSignedInAsBody": "Your account is {email}.",
+  "@magicLinkSignedInAsBody": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkNotMeAction": "Not me",
+  "magicLinkContinueAction": "Yes, it's me",
+  "globeExternalLinkTitle": "Open external link",
+  "globeExternalLinkBody": "Open this attribution page in your browser?",
+  "globeExternalLinkOpen": "Open",
+  "mapViewModeLabel": "Map view",
+  "mapViewMode2d": "2D",
+  "mapViewMode3d": "3D",
+  "mapViewMode2dSemantic": "2D map view",
+  "mapViewMode3dSemantic": "3D map view",
+  "map3dFollowOwn": "Follow my aircraft",
+  "map3dRecenter": "Recenter",
+  "map3dLoading": "Loading 3D map…",
+  "map3dLoadFailed": "Couldn't load the 3D map. Showing 2D.",
+  "map3dOffline": "Offline: the 3D map isn't available.",
+  "map3dInflightFallback": "We couldn't load the 3D view. Staying in 2D — your flight is still recording.",
+  "errorNotFoundOrForbidden": "We couldn't find that flight or you don't have permission to modify it.",
+  "distressSignedOutExplain": "You can't notify your club without signing in.",
+  "distressHoldHintSignedIn": "Press and hold for 3 s to send an emergency alert to your club.",
+  "distressNoClubHint": "Pick an active club (check-in) before sending a FlightVis alert.",
+  "distressHoldHintSignedOut": "Sign in to alert your club (hold 3 s).",
+  "distressSosLabel": "SOS",
+  "distressSosSemanticSignedIn": "Emergency SOS. Press and hold for 3 seconds to alert your club.",
+  "distressSosSemanticSignedOut": "Emergency SOS. Sign in to alert your club; press and hold for 3 seconds.",
+  "distressSosSemanticNoClub": "Emergency SOS. Choose an active club before alerting; press and hold for 3 seconds.",
+  "distressSosSemanticActive": "Emergency SOS alert is active",
+  "distressFirstUseTitle": "Important notice",
+  "distressConfirmTitle": "Confirm emergency alert",
+  "distressConfirmAction": "Activate alert",
+  "distressFirstUseAck": "I understand",
+  "distressActiveBannerTitle": "Emergency alert active",
+  "distressStatusSent": "Sent",
+  "distressStatusQueued": "Queued",
+  "distressStatusRetrying": "Retrying",
+  "distressStatusFailed": "Not sent",
+  "distressStatusCancelling": "Cancelling…",
+  "distressCancellingBannerTitle": "Cancelling previous alert",
+  "distressRaiseExistingAlertNotice": "You already have an emergency alert active or queued. Use Cancel alert on the banner above.",
+  "distressFailureBannerTitle": "Could not send alert",
+  "distressFailureRaiseNoClub": "No active club to notify. Check in to a club before using SOS.",
+  "distressFailureRaiseNoFix": "No recent GPS position. Wait for a fix or check location permissions.",
+  "distressFailureRaiseNoMembership": "Your account has no active club membership.",
+  "distressFailureRaiseNoRecipients": "Your club has no emergency notification recipients configured.",
+  "distressFailureSessionExpired": "Your session expired. Sign in again to alert your club.",
+  "distressFailureRaiseRejected": "The server rejected the alert. Use 121.5 MHz or emergency numbers.",
+  "distressFailureRaiseForbidden": "You do not have permission to send this alert.",
+  "distressFailureRaiseNotFound": "This alert was not found on the server.",
+  "distressFailureRaiseConflict": "This alert was already registered with a different state.",
+  "distressFailureCancelNoFix": "Cannot cancel without a GPS position. Wait for a fix.",
+  "distressFailureCancelFailed": "Could not cancel; call your club.",
+  "distressFailureSessionPausedUpdates": "Your session expired: the alert is still active at your club but is not updating. Sign in.",
+  "distressFailureDismiss": "OK",
+  "distressCancelAlertAction": "Cancel alert",
+  "distressCancelDialogTitle": "Cancel alert?",
+  "distressCancelDialogBody": "Confirm you no longer need club assistance. If you are still in danger, use 121.5 MHz or emergency numbers.",
+  "distressLogoutWarningTitle": "Active SOS alert",
+  "distressLogoutWarningBody": "You have an emergency alert active or queued. Do you want to cancel it before signing out?",
+  "distressLogoutStay": "Stay signed in",
+  "distressLogoutProceed": "Sign out anyway",
+  "distressResolvedByLine": "Resolved by: {name}",
+  "@distressResolvedByLine": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  }
 }

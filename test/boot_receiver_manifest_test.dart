@@ -48,6 +48,29 @@ void _expectExportPolicy(String xml) {
 }
 
 void main() {
+  test('source AndroidManifest declares battery exemption, notifications, and non-exported local recorder service', () {
+    final xml = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(
+      xml,
+      contains('android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'),
+    );
+    expect(xml, contains('android.permission.POST_NOTIFICATIONS'));
+    expect(xml, contains('android.permission.INTERNET'));
+    expect(xml, contains('android.permission.FOREGROUND_SERVICE_LOCATION'));
+    expect(xml, contains('android:name=".LocalFlightRecorderService"'));
+    expect(xml, contains('android:foregroundServiceType="location"'));
+    expect(xml, contains('android:pathPrefix="/api/club/auth/magic"'));
+    expect(xml, contains('android:pathPrefix="/api/account/auth/magic"'));
+    expect(
+      RegExp(
+        r'<intent-filter[^>]*android:autoVerify="true"[\s\S]*?android:host="flight\.heavenly\.cl"[\s\S]*?android:pathPrefix="/api/account/auth/magic"[\s\S]*?</intent-filter>',
+      ).hasMatch(xml),
+      isTrue,
+      reason: 'AndroidManifest must claim https://flight.heavenly.cl/api/account/auth/magic with autoVerify="true"',
+    );
+    _expectExportPolicy(xml);
+  });
+
   test('C-3 merged debug manifest policy (BootReceiver / BOOT_COMPLETED / export)', () async {
     if (!Platform.isLinux) return;
 
@@ -62,6 +85,8 @@ void main() {
 
     final xml = File(path).readAsStringSync();
     expect(xml, contains('package="cl.heavenly.flightvis"'));
+    expect(xml, contains('android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'));
+    expect(xml, contains('android.permission.POST_NOTIFICATIONS'));
     expect(xml, contains('TrackerService'));
     expect(xml, isNot(contains('org.traccar.client.BootReceiver')));
     _expectNoBootCompletedReceivers(xml);

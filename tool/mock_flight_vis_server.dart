@@ -8,6 +8,9 @@ Future<void> main() async {
   const clubName = 'Club Demo';
   int? checkinExpiresAtMs;
   String? activeFlightId;
+  int? activeFlightTrailMinutes;
+  const clubTrailMinutesDefault = 5;
+  const allowedTrailMinutes = {-1, 0, 2, 5, 10, 15, 30};
   const deviceToken =
       'f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0';
 
@@ -159,6 +162,8 @@ Future<void> main() async {
       final cookie = request.headers.value('cookie') ?? '';
       if (cookie.contains(session)) {
         await jsonResponse(200, {
+          'clubTrailMinutesDefault': clubTrailMinutesDefault,
+          'email_verified': true,
           'pilot': {
             'id': 'p1',
             'name': 'Demo Pilot',
@@ -244,6 +249,136 @@ Future<void> main() async {
       continue;
     }
 
+    if (method == 'GET' && path == '/api/me/live-trails') {
+      final layersRaw = request.uri.queryParameters['layers'] ?? 'club';
+      final tokens = layersRaw.split(',');
+      final valid = tokens.isNotEmpty &&
+          tokens.every((t) => t == 'club' || t == 'public') &&
+          tokens.toSet().length == tokens.length;
+      if (!valid) {
+        await jsonResponse(400, {'error': 'invalid layers'});
+        continue;
+      }
+      final includeClub = tokens.contains('club');
+      final includePublic = tokens.contains('public');
+      int? effectiveRadiusKm;
+      if (includePublic) {
+        final lat = double.tryParse(request.uri.queryParameters['lat'] ?? '');
+        final lon = double.tryParse(request.uri.queryParameters['lon'] ?? '');
+        if (lat == null ||
+            lon == null ||
+            !lat.isFinite ||
+            !lon.isFinite ||
+            lat < -90 ||
+            lat > 90 ||
+            lon < -180 ||
+            lon > 180) {
+          await jsonResponse(400, {'error': 'lat and lon required for public layer'});
+          continue;
+        }
+        final rawRadius = int.tryParse(request.uri.queryParameters['radius_km'] ?? '');
+        effectiveRadiusKm = (rawRadius ?? 20).clamp(5, 500);
+      }
+      final etag = includePublic
+          ? 'W/"mock-$layersRaw-r$effectiveRadiusKm"'
+          : 'W/"mock-$layersRaw"';
+      if (request.headers.value('if-none-match') == etag) {
+        request.response.statusCode = 304;
+        request.response.headers.set('etag', etag);
+        await request.response.close();
+        continue;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final flights = <Map<String, dynamic>>[
+        if (includeClub)
+          {
+            'flightId': 'flt-club-1',
+            'tail': 'CC-CLB',
+            'layer': 'club',
+            'trailMinutes': 5,
+            'points': [
+              [now - 180000, -33.448, -70.540, 880.0],
+              [now - 90000, -33.445, -70.536, 910.0],
+              [now - 10000, -33.442, -70.532, 930.0],
+            ],
+          },
+        if (includePublic)
+          {
+            'flightId': 'flt-pub-1',
+            'tail': 'CC-PUB',
+            'layer': 'public',
+            'trailMinutes': 5,
+            'points': [
+              [now - 180000, -33.465, -70.562, 1020.0],
+              [now - 90000, -33.462, -70.558, 1040.0],
+              [now - 10000, -33.459, -70.555, null],
+            ],
+          },
+      ];
+      request.response.headers.set('etag', etag);
+      await jsonResponse(200, {
+        'flights': flights,
+        'caps': {
+          'maxFlights': 50,
+          'maxPointsPerFlight': 300,
+          'maxWindowMinutes': 120,
+        },
+      });
+      continue;
+    }
+
+    if (method == 'GET' && path == '/api/public/live-trails') {
+      final lat = double.tryParse(request.uri.queryParameters['lat'] ?? '');
+      final lon = double.tryParse(request.uri.queryParameters['lon'] ?? '');
+      if (lat == null ||
+          lon == null ||
+          !lat.isFinite ||
+          !lon.isFinite ||
+          lat < -90 ||
+          lat > 90 ||
+          lon < -180 ||
+          lon > 180) {
+        await jsonResponse(400, {'error': 'lat and lon required'});
+        continue;
+      }
+      final rawRadius = int.tryParse(request.uri.queryParameters['radius_km'] ?? '');
+      final effectiveRadiusKm = (rawRadius ?? 20).clamp(5, 500);
+      final rawMinAgl = int.tryParse(request.uri.queryParameters['min_agl_ft'] ?? '');
+      final effectiveMinAgl = rawMinAgl?.clamp(0, 20000);
+      final etag = effectiveMinAgl != null
+          ? 'W/"mock-public-r$effectiveRadiusKm-agl$effectiveMinAgl"'
+          : 'W/"mock-public-r$effectiveRadiusKm"';
+      if (request.headers.value('if-none-match') == etag) {
+        request.response.statusCode = 304;
+        request.response.headers.set('etag', etag);
+        await request.response.close();
+        continue;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      request.response.headers.set('etag', etag);
+      await jsonResponse(200, {
+        'flights': [
+          {
+            'flightId': 'flt-pub-1',
+            'tail': 'CC-PUB',
+            'layer': 'public',
+            'trailMinutes': 5,
+            'points': [
+              [now - 180000, -33.465, -70.562, 1020.0],
+              [now - 90000, -33.462, -70.558, 1040.0],
+              [now - 10000, -33.459, -70.555, null],
+            ],
+          },
+        ],
+        'caps': {
+          'maxFlights': 50,
+          'maxPointsPerFlight': 300,
+          'maxWindowMinutes': 120,
+        },
+      });
+      continue;
+    }
+
     if (method == 'POST' && path == '/api/flights') {
       if (!checkinValid()) {
         await jsonResponse(403, {'error': 'check-in required'});
@@ -253,12 +388,49 @@ Future<void> main() async {
         await jsonResponse(409, {'error': 'flight already active'});
         continue;
       }
+      final raw = await utf8.decoder.bind(request).join();
+      final body = raw.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(raw) as Map<String, dynamic>;
+      final rawTrail = body['trailMinutes'];
+      int? trail;
+      if (rawTrail != null) {
+        if (rawTrail is! int || !allowedTrailMinutes.contains(rawTrail)) {
+          await jsonResponse(400, {'error': 'invalid trailMinutes'});
+          continue;
+        }
+        trail = rawTrail;
+      }
       activeFlightId = 'flight-ci-1';
+      activeFlightTrailMinutes = trail;
       await jsonResponse(200, {
         'id': activeFlightId,
-        'visibility': 'club',
-        'showPilotNamePublic': false,
+        'visibility': body['visibility'] ?? 'club',
+        'showPilotNamePublic': body['show_pilot_name_public'] == true,
+        'trailMinutes': activeFlightTrailMinutes,
       });
+      continue;
+    }
+
+    final trailMatch = RegExp(r'^/api/flights/([^/]+)/trail$').firstMatch(path);
+    if (method == 'PATCH' && trailMatch != null) {
+      final flightId = trailMatch.group(1)!;
+      if (activeFlightId == null || activeFlightId != flightId) {
+        await jsonResponse(409, {'error': 'not active'});
+        continue;
+      }
+      final raw = await utf8.decoder.bind(request).join();
+      final body = raw.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(raw) as Map<String, dynamic>;
+      final rawTrail = body['trailMinutes'];
+      if (rawTrail != null &&
+          (rawTrail is! int || !allowedTrailMinutes.contains(rawTrail))) {
+        await jsonResponse(400, {'error': 'invalid trailMinutes'});
+        continue;
+      }
+      activeFlightTrailMinutes = rawTrail as int?;
+      await jsonResponse(200, {'trailMinutes': activeFlightTrailMinutes});
       continue;
     }
 
@@ -269,6 +441,7 @@ Future<void> main() async {
         continue;
       }
       activeFlightId = null;
+      activeFlightTrailMinutes = null;
       await jsonResponse(200, {'ok': true});
       continue;
     }

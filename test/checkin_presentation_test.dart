@@ -140,6 +140,7 @@ Future<AppRepository> _buildLoggedInRepo({
 
 Future<void> _pumpApp(WidgetTester tester, AppRepository repo) async {
   await tester.pumpWidget(FlightVisApp(
+    autoStartDistress: false,
     repo: repo,
     bindPlatformDeepLinks: false,
     stopStickyTrackerOnRestore: false,
@@ -199,6 +200,7 @@ void main() {
     final repo = AppRepository(secure: secure, prefs: prefs, client: client);
 
     await tester.pumpWidget(FlightVisApp(
+    autoStartDistress: false,
     repo: repo,
     bindPlatformDeepLinks: false,
     stopStickyTrackerOnRestore: false,

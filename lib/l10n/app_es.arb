@@ -29,7 +29,7 @@
   "trackingLabel": "Seguimiento continuo",
   "advancedLabel": "Ajustes avanzados",
   "passwordLabel": "Contraseña",
-  "optimizationMessage": "Para garantizar un seguimiento fiable, desactive la optimización de la batería para esta aplicación.",
+  "optimizationMessage": "Para garantizar un seguimiento fiable, desactiva la optimización de la batería para esta aplicación.",
   "passwordError": "Contraseña incorrecta",
   "startAction": "Iniciar servicio",
   "stopAction": "Detener servicio",
@@ -37,24 +37,25 @@
   "disclosureMessage": "Esta aplicación recopila datos de ubicación y actividad en segundo plano y los envía al servidor configurado.",
   "configurationMessage": "¿Aplicar la nueva configuración?",
   "pilotSignInTitle": "Acceso piloto",
-  "pilotSignInIntro": "Use passkey, enlace mágico o contraseña. También puede continuar sin iniciar sesión.",
+  "pilotSignInIntro": "Usa passkey, enlace mágico o contraseña. También puedes continuar sin iniciar sesión.",
   "pilotSignInPasskey": "Iniciar con passkey",
   "pilotCreateAccountButton": "Crear cuenta",
   "pilotCreateAccountNote": "Crea tu cuenta con tu correo; te enviaremos un enlace para entrar.",
   "pilotCreateAccountOpenFailed": "No se pudo abrir el registro en el navegador.",
   "pilotSignInMagicLink": "Enviar enlace mágico",
   "pilotSignInPasswordToggle": "Usar contraseña",
-  "pilotMagicLinkSent": "Si el correo está registrado, le enviamos un enlace de acceso.",
+  "pilotMagicLinkSent": "Si el correo está registrado, te enviamos un enlace de acceso.",
+  "loginEmailRequired": "Ingresa tu correo para continuar.",
   "pilotContinueAsGuest": "Continuar sin iniciar sesión",
-  "pilotHubGuestMode": "Modo invitado — el tracking funciona; inicie sesión para guardar historial.",
+  "pilotHubGuestMode": "Modo invitado — el seguimiento funciona; inicia sesión para guardar historial.",
   "pilotHubActiveClub": "Club: {name}",
   "@pilotHubActiveClub": {
     "placeholders": {
       "name": {"type": "String"}
     }
   },
-  "pilotHubNoClubYet": "Escanee el QR de check-in del club para elegir el club.",
-  "pilotPendingApproval": "Su cuenta de piloto aún no está aprobada.",
+  "pilotHubNoClubYet": "Escanea el QR de registro del club para elegir el club.",
+  "pilotPendingApproval": "Tu cuenta de piloto aún no está aprobada.",
   "pilotSignOut": "Cerrar sesión",
   "pilotSignInButton": "Iniciar sesión",
   "pilotEmailLabel": "Correo",
@@ -65,35 +66,37 @@
       "name": {"type": "String"}
     }
   },
-  "pilotHubCheckInTitle": "Check-in club",
-  "pilotHubCheckInSubtitle": "Escanee el QR de la pantalla del club",
-  "pilotCheckInValidUntil": "Check-in válido hasta {time}",
+  "pilotHubCheckInTitle": "Registro en el club",
+  "pilotHubCheckInSubtitle": "Escanea el QR de la pantalla del club",
+  "pilotCheckInValidUntil": "Registro válido hasta {time}",
   "@pilotCheckInValidUntil": {
     "placeholders": {
       "time": {"type": "String"}
     }
   },
-  "pilotCheckInExpiredRescan": "Escanee de nuevo el QR del club para volar.",
+  "pilotCheckInExpiredRescan": "Escanea de nuevo el QR del club para volar.",
   "pilotHubFlightTitle": "Detalles del vuelo",
-  "pilotHubFlightSubtitle": "Elija matrícula y visibilidad, luego comience",
+  "pilotHubFlightSubtitle": "Elige matrícula y visibilidad, luego comienza",
+  "pilotHubFlightLockedSubtitle": "Escanea primero el QR del club para desbloquear.",
   "pilotHubPairingTitle": "Vincular dispositivo",
-  "pilotHubPairingSubtitle": "Escanee o pegue el token del dispositivo",
-  "pilotCheckInTitle": "Check-in club",
-  "pilotCheckInIntro": "Escanee el QR rotativo en la pantalla del club. Se renueva cada ~30 segundos.",
-  "pilotScanCheckInQr": "Escanear QR de check-in",
-  "pilotPasteCheckInToken": "O pegue el token de check-in",
-  "pilotSubmitPastedToken": "Enviar token",
+  "pilotHubPairingSubtitle": "Escanea o pega el código del dispositivo",
+  "pilotCheckInTitle": "Registro en el club",
+  "pilotCheckInIntro": "Escanea el QR rotativo en la pantalla del club. Se renueva cada ~30 segundos.",
+  "pilotScanCheckInQr": "Escanear QR de registro",
+  "pilotCheckInManualEntryTitle": "¿No funciona la cámara? Pegar código manual",
+  "pilotPasteCheckInToken": "Pega el código de registro",
+  "pilotSubmitPastedToken": "Enviar código",
   "pilotContinue": "Continuar",
-  "pilotCheckInSuccess": "Check-in correcto.",
-  "pilotCheckInValidFor": "Check-in válido {minutes}m {seconds}s",
+  "pilotCheckInSuccess": "Registro correcto.",
+  "pilotCheckInValidFor": "Registro válido {minutes}m {seconds}s",
   "@pilotCheckInValidFor": {
     "placeholders": {
       "minutes": {"type": "int"},
       "seconds": {"type": "int"}
     }
   },
-  "pilotCheckInExpired": "Check-in vencido. Escanee de nuevo el QR del club.",
-  "pilotCheckInRequired": "Haga check-in con el QR del club antes de volar.",
+  "pilotCheckInExpired": "Registro vencido. Escanea de nuevo el QR del club.",
+  "pilotCheckInRequired": "Regístrate con el QR del club antes de volar.",
   "pilotFlightDetailsTitle": "Detalles del vuelo",
   "pilotTailLabel": "Matrícula",
   "pilotVisibilityLabel": "Visibilidad",
@@ -101,9 +104,11 @@
   "pilotVisibilityClub": "Club",
   "pilotVisibilityPublic": "Público",
   "pilotShowPilotNamePublic": "Mostrar nombre en mapa público",
-  "pilotSelectTail": "Seleccione una matrícula.",
-  "pilotStart": "Comenzar tracking",
-  "pilotStop": "Finalizar tracking",
+  "pilotSelectTail": "Selecciona una matrícula.",
+  "pilotNoTailsEmptyState": "No tienes matrículas habilitadas en este club. Pídele una habilitación a un administrador.",
+  "pilotRefresh": "Actualizar",
+  "pilotStart": "Comenzar vuelo",
+  "pilotStop": "Finalizar seguimiento",
   "pilotTrackingTitle": "En vuelo",
   "pilotTailLine": "Matrícula: {tail}",
   "@pilotTailLine": {
@@ -111,60 +116,82 @@
       "tail": {"type": "String"}
     }
   },
-  "pilotFlightIdLine": "Vuelo: {id}",
-  "@pilotFlightIdLine": {
+  "pilotEndFlightConfirmTitle": "¿Finalizar el seguimiento de {tail}?",
+  "@pilotEndFlightConfirmTitle": {
     "placeholders": {
-      "id": {"type": "String"}
+      "tail": {"type": "String"}
     }
   },
+  "pilotEndFlightConfirmAction": "Finalizar",
   "pilotBroadcasting": "Transmitiendo posición",
   "pilotBroadcastingPaused": "Transmisión pausada",
-  "pilotDeviceTokenMissing": "Falta el token del dispositivo — vincúlelo primero.",
+  "pilotDeviceTokenMissing": "Falta el código del dispositivo — vincúlalo primero.",
   "permOnboardingTitle": "Permisos para volar",
-  "permIntroBody": "Para transmitir su posición durante el vuelo, flight_vis necesita ubicación en segundo plano, notificaciones y batería sin restricciones.",
+  "permIntroBody": "Para transmitir tu posición durante el vuelo, flight_vis necesita ubicación en segundo plano, notificaciones y batería sin restricciones.",
   "permFineTitle": "Ubicación precisa",
-  "permFineBody": "Primero conceda acceso a la ubicación mientras usa la app. Es el primer paso para el GPS en vuelo.",
+  "permFineBody": "Primero concede acceso a la ubicación mientras usas la app. Es el primer paso para el GPS en vuelo.",
   "permFineAction": "Conceder ubicación",
   "permBackgroundTitle": "Permitir todo el tiempo",
-  "permBackgroundBody": "En la siguiente pantalla del sistema, elija «Permitir todo el tiempo» para que el tracking continúe con la pantalla apagada.",
+  "permBackgroundBody": "En la siguiente pantalla del sistema, elige «Permitir todo el tiempo» para que el seguimiento continúe con la pantalla apagada.",
   "permBackgroundAction": "Continuar a segundo plano",
   "permNotifTitle": "Notificaciones",
   "permNotifBody": "Android necesita notificaciones para mostrar el servicio en primer plano mientras transmite.",
   "permNotifAction": "Conceder notificaciones",
   "permBatteryTitle": "Batería sin restricciones",
-  "permBatteryBody": "Excluya flight_vis de la optimización de batería para que Android no detenga el tracking.",
+  "permBatteryBody": "Excluye flight_vis de la optimización de batería para que Android no detenga el seguimiento.",
   "permBatteryAction": "Abrir ajustes de batería",
+  "permStepIndicator": "Paso {current} de {total}",
+  "@permStepIndicator": {
+    "placeholders": {
+      "current": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
+  "permDeniedInline": "No se concedió este permiso. Puedes abrir los ajustes para activarlo o continuar de todos modos.",
+  "permOpenAppSettings": "Abrir ajustes",
+  "permContinueAnyway": "Continuar de todos modos",
+  "permDoneTitle": "Permisos listos",
+  "permDoneBody": "Ya puedes registrar tu vuelo con el QR del club.",
+  "permDoneMissingTitle": "Faltan algunos permisos",
+  "permDoneMissingBody": "Faltan estos permisos: {missing}. Puedes activarlos más tarde desde los ajustes.",
+  "@permDoneMissingBody": {
+    "placeholders": {
+      "missing": {"type": "String"}
+    }
+  },
+  "permGapBackgroundName": "Ubicación en segundo plano",
   "permContinue": "Continuar",
   "permFinish": "Listo para volar",
   "permWarningTitle": "Faltan permisos para transmitir",
-  "permWarningBackground": "Debe activar «Permitir todo el tiempo» en ubicación.",
+  "permWarningBackground": "Debes activar «Permitir todo el tiempo» en ubicación.",
   "permWarningFix": "Corregir",
-  "permStartBlocked": "No puede comenzar el tracking sin ubicación en segundo plano.",
+  "permStartBlocked": "No puedes comenzar el seguimiento sin permiso de ubicación.",
+  "permFineRequiredToStart": "Necesitas permiso de ubicación para iniciar el vuelo.",
+  "permOemHintBattery": "Si no aparece, abre Ajustes > Apps > flight_vis > Batería y elige «Sin restricciones».",
+  "permOemHintBackground": "Elige «Permitir todo el tiempo» en Ubicación.",
+  "permOemHintNotifications": "Activa las notificaciones en Ajustes > Apps > flight_vis > Notificaciones.",
+  "permOemHintFine": "Activa la ubicación precisa en Ajustes > Apps > flight_vis > Permisos.",
   "appName": "flight_vis",
-  "pilotCheckInInvalidCode": "Código de check-in no válido.",
-  "pilotGpsStartFailed": "No se pudo iniciar el GPS. Revise los permisos de ubicación.",
-  "pilotSaveToHistoryTitle": "¿Guardar en mi historial?",
-  "pilotSaveToHistoryBody": "Si inicia sesión, puede guardar este vuelo en su historial personal.",
-  "pilotSaveToHistoryYes": "Sí, guardar",
-  "pilotSaveToHistoryNo": "No",
+  "pilotCheckInInvalidCode": "Código de registro no válido.",
+  "pilotGpsStartFailed": "No se pudo iniciar el GPS. Revisa los permisos de ubicación.",
   "permLegacyTitle": "Permisos",
-  "permLegacyIntro": "flight_vis necesita ubicación y ajustes de batería para transmitir su posición en segundo plano durante el vuelo.",
+  "permLegacyIntro": "flight_vis necesita ubicación y ajustes de batería para transmitir tu posición en segundo plano durante el vuelo.",
   "permLegacyLocationTitle": "Ubicación — permitir todo el tiempo",
   "permLegacyLocationSubtitle": "Necesario para GPS continuo con la pantalla apagada.",
   "permLegacyBatteryTitle": "Batería sin restricciones",
-  "permLegacyBatterySubtitle": "Desactive la optimización de batería para que Android no detenga el tracking.",
+  "permLegacyBatterySubtitle": "Desactiva la optimización de batería para que Android no detenga el seguimiento.",
   "permOpenSettings": "Abrir",
   "pilotPairingTitle": "Vincular dispositivo",
-  "pilotPairingIntro": "Vincule este teléfono con su cuenta piloto usando el token único del sitio del club (Mis dispositivos → QR nuevo).",
+  "pilotPairingIntro": "Vincula este teléfono con tu cuenta piloto usando el código único del sitio del club (Mis dispositivos → QR nuevo).",
   "pilotScanPairingQr": "Escanear QR de vinculación",
-  "pilotPasteDeviceToken": "O pegue el token del dispositivo",
-  "pilotSaveDeviceToken": "Guardar token",
-  "pilotDeviceTokenTooShort": "El token del dispositivo parece demasiado corto.",
+  "pilotPasteDeviceToken": "O pega el código del dispositivo",
+  "pilotSaveDeviceToken": "Guardar código",
+  "pilotDeviceTokenTooShort": "El código del dispositivo parece demasiado corto.",
   "pilotQrCameraUnavailable": "Cámara no disponible",
   "pilotQrOpenSettings": "Abrir ajustes",
   "hiddenServerSettingsTitle": "Ajustes del servidor",
   "hiddenApiBaseUrlLabel": "URL base de la API",
-  "hiddenApiBaseUrlHelper": "Puede cambiar la URL predeterminada de compilación. Sin barra final.",
+  "hiddenApiBaseUrlHelper": "Puedes cambiar la URL predeterminada de compilación. Sin barra final.",
   "hiddenServerUrlSaved": "URL del servidor guardada",
   "pilotLanguageTitle": "Idioma",
   "pilotLanguageSystem": "Según el dispositivo",
@@ -177,12 +204,12 @@
       "type": {"type": "String"}
     }
   },
-  "errorGeneric": "Ocurrió un error. Inténtelo de nuevo.",
-  "errorUnauthorized": "Debe iniciar sesión para continuar.",
+  "errorGeneric": "Ocurrió un error. Inténtalo de nuevo.",
+  "errorUnauthorized": "Debes iniciar sesión para continuar.",
   "errorCheckInExpiredQr": "El código QR expiró. Escanea el código que está en pantalla.",
   "errorCheckInUsedQr": "Ese código QR ya se usó. Escanea el código actual.",
-  "errorCheckInExpiredClaim": "El enlace de check-in expiró. Escanea el QR otra vez.",
-  "errorCheckInUsedClaim": "Este enlace de check-in ya se usó. Escanea el QR otra vez.",
+  "errorCheckInExpiredClaim": "El enlace de registro expiró. Escanea el QR otra vez.",
+  "errorCheckInUsedClaim": "Este enlace de registro ya se usó. Escanea el QR otra vez.",
   "errorCheckInNoDevice": "No encontramos tu sesión. Inicia sesión o escanea el QR de nuevo.",
   "errorCheckInInvalidDevice": "Este dispositivo no está autorizado. Vuelve a iniciar sesión.",
   "errorCheckInNotCleared": "El club aún no te habilita. Pídele al administrador que apruebe tu cuenta.",
@@ -196,5 +223,297 @@
   "errorNotApproved": "Necesitas que el club apruebe tu cuenta para administrar dispositivos.",
   "pilotForegroundNotificationText": "Transmitiendo posición del vuelo",
   "pilotForegroundNotificationChannel": "Seguimiento en vuelo",
+  "pilotTrailTitle": "Estela en el mapa",
+  "pilotTrailHint": "Cuántos minutos de tu recorrido se ven detrás de tu avión en el mapa del club.",
+  "pilotTrailClubDefault": "Usar predeterminado del club",
+  "pilotTrailClubDefaultWithValue": "Usar predeterminado del club ({value})",
+  "@pilotTrailClubDefaultWithValue": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "pilotTrailOff": "No",
+  "pilotTrailMinutes": "{minutes} min",
+  "@pilotTrailMinutes": {
+    "placeholders": {
+      "minutes": {"type": "int"}
+    }
+  },
+  "pilotTrailAll": "Todo",
+  "pilotTrailChipSemantic": "Estela en el mapa: {option}",
+  "@pilotTrailChipSemantic": {
+    "placeholders": {
+      "option": {"type": "String"}
+    }
+  },
+  "pilotTrailUpdateFailed": "No pudimos cambiar la estela. Inténtalo de nuevo.",
+  "pilotMapLayersLabel": "Capas del mapa",
+  "pilotMapLayerMine": "Mío",
+  "pilotMapLayerClub": "Club",
+  "pilotMapLayerPublic": "Público",
+  "pilotMapLayerSemantic": "Capa {layer}",
+  "@pilotMapLayerSemantic": {
+    "placeholders": {
+      "layer": {"type": "String"}
+    }
+  },
+  "pilotMapFollowOn": "Siguiendo tu posición",
+  "pilotMapRecenter": "Centrar en tu posición",
+  "pilotMapZoomIn": "Acercar mapa",
+  "pilotMapZoomOut": "Alejar mapa",
+  "pilotMapWaitingGps": "Esperando señal GPS…",
+  "pilotMapPublicRadius": "Radio: {km} km",
+  "@pilotMapPublicRadius": {
+    "placeholders": {
+      "km": {"type": "int"}
+    }
+  },
+  "pilotMapPublicRadiusKm": "{km} km",
+  "@pilotMapPublicRadiusKm": {
+    "placeholders": {
+      "km": {"type": "int"}
+    }
+  },
+  "pilotMapPublicRadiusTooltip": "Radio de vuelos públicos",
+  "pilotMapPublicRadiusSemantic": "Radio de vuelos públicos: {km} km",
+  "@pilotMapPublicRadiusSemantic": {
+    "placeholders": {
+      "km": {"type": "int"}
+    }
+  },
+  "pilotMapPublicWaitingPosition": "Esperando tu posición para mostrar vuelos públicos cercanos",
+  "sessionExpiredPrompt": "Tu sesión expiró. Inicia sesión de nuevo.",
+  "mapPollServerOffline": "Sin conexión con el servidor; reintentando…",
+  "mapClubRequiresSignIn": "Inicia sesión para ver los vuelos de tu club",
+  "pilotHubLiveMapButton": "Ver mapa en vivo",
+  "pilotHubStartFlightButton": "Iniciar vuelo",
+  "pilotHubLiveMapTitle": "Mapa en vivo",
+  "pilotHubFlightBroadcastSignedOut": "Inicia sesión para transmitir en vivo",
+  "pilotHubFlightBroadcastNoCheckIn": "Haz el registro en tu club para transmitir vuelos del club",
+  "pilotHubLocalFlightsTitle": "Mis vuelos locales",
+  "pilotHubLocalFlightsSubtitle": "Vuelos guardados en tu teléfono",
+  "pilotHubLocalFlightsCount": "{count, plural, =0{Sin vuelos guardados} =1{1 vuelo guardado en tu teléfono} other{{count} vuelos guardados en tu teléfono}}",
+  "@pilotHubLocalFlightsCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightStartTitle": "Iniciar vuelo local",
+  "localFlightTailLabel": "Matrícula (opcional)",
+  "localFlightTailHint": "Ej. CC-ABC",
+  "localFlightNoClubNote": "Vuelo sin club: se guarda en tu teléfono. Pronto podrás subirlo.",
+  "localFlightOfflineNote": "Se guarda solo en tu teléfono sin enviar datos al servidor.",
+  "localFlightScreenTitle": "Vuelo local",
+  "localFlightNoTail": "Sin matrícula",
+  "localFlightRecordingActive": "Grabando en tu teléfono",
+  "pilotBeginRecording": "Comenzar grabación",
+  "localFlightIdleReady": "Listo — pulsa Comenzar grabación cuando quieras iniciar el recorrido.",
+  "localFlightRecordingFailed": "No se pudo iniciar la grabación GPS. Revisa los permisos de ubicación.",
+  "localFlightStopAction": "Finalizar vuelo local",
+  "localFlightEndConfirmTitle": "¿Finalizar y guardar este vuelo en tu teléfono?",
+  "localFlightSavedNotice": "Vuelo guardado en tu teléfono.",
+  "localFlightsEmpty": "Todavía no tienes vuelos guardados en este teléfono.",
+  "localFlightPointsCount": "{count} puntos",
+  "@localFlightPointsCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightDurationMinutes": "{minutes} min",
+  "@localFlightDurationMinutes": {
+    "placeholders": {
+      "minutes": {"type": "int"}
+    }
+  },
+  "localFlightUploadSoon": "Guardado localmente en GPX en tu teléfono.",
+  "localFlightSyncLocalOnly": "Solo en el teléfono",
+  "localFlightSyncPending": "Pendiente",
+  "localFlightSyncUploading": "Subiendo",
+  "localFlightSyncCloudSaved": "Guardado en la nube",
+  "localFlightSyncFailed": "Error",
+  "localFlightSyncRetry": "Reintentar",
+  "localFlightUploadToAccount": "Subir a mi cuenta",
+  "localFlightShareAction": "Compartir",
+  "localFlightSaveDownloadsAction": "Guardar en Descargas",
+  "localFlightExportOk": "Archivo guardado: {fileName}",
+  "@localFlightExportOk": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+  "localFlightExportFailed": "No se pudo guardar el archivo GPX.",
+  "pilotPublicRequiresVerifiedEmail": "Verifica tu correo para transmitir de forma pública.",
+  "clubUnavailableNotice": "Tu club no está disponible por ahora. Contacta a tu club.",
+  "errorEmailNotVerified": "Verifica tu correo para compartir vuelos en público.",
+  "localFlightsGuestBannerTitle": "{count, plural, =1{Tienes 1 vuelo guardado sin cuenta.} other{Tienes {count} vuelos guardados sin cuenta.}}",
+  "@localFlightsGuestBannerTitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsMoveToAccountAction": "Guardar en mi cuenta",
+  "localFlightsKeepOnPhoneAction": "Dejarlos en este teléfono",
+  "localFlightDeleteTooltip": "Eliminar vuelo",
+  "localFlightDeleteConfirmTitle": "¿Eliminar este vuelo?",
+  "localFlightDeleteConfirmBody": "Se eliminará de este teléfono y no se podrá recuperar. No se puede deshacer.",
+  "localFlightDeleteConfirmAction": "Eliminar",
+  "localFlightsLegacyTitle": "{count, plural, =1{Tienes 1 vuelo guardado de una versión anterior.} other{Tienes {count} vuelos guardados de una versión anterior.}}",
+  "@localFlightsLegacyTitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsLegacyBody": "{count, plural, =1{Puedes guardarlo en tu cuenta o eliminarlo de este teléfono. Una vez que elijas, esta opción no vuelve a aparecer.} other{Puedes guardarlos en tu cuenta o eliminarlos de este teléfono. Una vez que elijas, esta opción no vuelve a aparecer.}}",
+  "@localFlightsLegacyBody": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsLegacyDeleteConfirmTitle": "{count, plural, =1{¿Eliminar 1 vuelo anterior?} other{¿Eliminar {count} vuelos anteriores?}}",
+  "@localFlightsLegacyDeleteConfirmTitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localFlightsLegacyDeleteConfirmBody": "{count, plural, =1{Este vuelo se eliminará de este teléfono y no podrás recuperarlo.} other{Estos vuelos se eliminarán de este teléfono y no podrás recuperarlos.}}",
+  "@localFlightsLegacyDeleteConfirmBody": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "errorClubVisibilityRequiresClub": "La visibilidad de club requiere pertenecer a un club.",
+  "errorInvalidTail": "Ingresa una matrícula válida (1 a 16 letras, números o guiones).",
+  "errorMagicLinkExpired": "El enlace de acceso expiró. Solicita uno nuevo.",
+  "errorMagicLinkInvalid": "El enlace de acceso no es válido o ya se usó.",
+  "errorWeakPassword": "Usa al menos 8 caracteres para la contraseña.",
+  "errorSignupFailed": "No pudimos crear tu cuenta. Revisa tu correo e inténtalo de nuevo.",
+  "pilotModeLabel": "Modo de vuelo",
+  "pilotModeClub": "Club",
+  "pilotModePublicPilot": "Piloto público",
+  "pilotHubPublicPilotStatus": "Piloto público (sin club)",
+  "pilotHubPersonalBroadcastTitle": "Transmitir como piloto público",
+  "pilotHubPersonalBroadcastSubtitle": "Transmite en vivo sin registro de club con matrícula libre",
+  "pilotHubLocalRecordAction": "Grabar vuelo solo en este teléfono",
+  "pilotHubClubPickerTitle": "Cambiar club activo",
+  "pilotHubClubSwitchButton": "Cambiar club",
+  "pilotHubClubSwitched": "Club activo: {name}",
+  "@pilotHubClubSwitched": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "personalFlightTitle": "Vuelo piloto público",
+  "personalFlightIntro": "Transmite sin registro de club. Ingresa la matrícula y elige la visibilidad.",
+  "personalFlightTailHint": "Ej. CC-ABC",
+  "personalFlightTailHelper": "1 a 16 caracteres: A-Z, 0-9 o guion (-)",
+  "personalFlightTailRequired": "Ingresa una matrícula válida (A-Z, 0-9 o guion).",
+  "pilotCreateAccountTitle": "Crear cuenta",
+  "pilotCreateAccountPasswordOptional": "Contraseña (opcional, mín. 8 caracteres)",
+  "pilotCreateAccountSubmit": "Enviar enlace de registro",
+  "pilotCreateAccountSent": "Te enviamos un enlace mágico a tu correo. Ábrelo en este teléfono para entrar.",
+  "pilotCreateAccountBrowserFallback": "Abrir en el navegador",
+  "pilotMagicLinkSigningIn": "Iniciando sesión con enlace mágico…",
+  "pilotMagicLinkSignedIn": "Sesión iniciada correctamente.",
+  "trackingQueuedFixesPending": "{count, plural, =1{1 posición pendiente de envío} other{{count} posiciones pendientes de envío}}",
+  "@trackingQueuedFixesPending": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "trackingRateLimitedNotice": "Límite temporal del servidor; seguimos grabando y reintentaremos pronto.",
+  "trackingSendingPendingFixes": "Enviando posiciones pendientes…",
+  "magicLinkConfirmTitleWithEmail": "¿Iniciar sesión como {email}?",
+  "@magicLinkConfirmTitleWithEmail": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkConfirmPeekedEmail": "Vas a iniciar sesión como {email}",
+  "@magicLinkConfirmPeekedEmail": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkConfirmTitleGeneric": "¿Iniciar sesión con este enlace?",
+  "magicLinkPeekInvalid": "Este enlace ya no es válido",
+  "magicLinkPeekExpired": "Este enlace expiró",
+  "magicLinkPeekUnavailable": "No pudimos comprobar este enlace. Pide uno nuevo desde la app.",
+  "magicLinkConfirmTrackingWarning": "Tienes un vuelo en curso. Si continúas, se detendrá el seguimiento actual.",
+  "magicLinkGenericFailure": "No pudimos verificar este enlace. Pide uno nuevo desde la app.",
+  "magicLinkNonceMismatch": "Este enlace no coincide con el que pediste en este teléfono. No se usó: ábrelo en ese teléfono o pide uno nuevo.",
+  "magicLinkUsedOrExpired": "Este enlace ya se usó o venció. Pide uno nuevo desde la app.",
+  "magicLinkRequestNewAction": "Pedir nuevo enlace",
+  "magicLinkSignedInAsTitle": "Iniciaste sesión",
+  "magicLinkSignedInAsBody": "Tu cuenta es {email}.",
+  "@magicLinkSignedInAsBody": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
+  "magicLinkNotMeAction": "No soy yo",
+  "magicLinkContinueAction": "Sí, soy yo",
+  "globeExternalLinkTitle": "Abrir enlace externo",
+  "globeExternalLinkBody": "¿Quieres abrir esta página de créditos en tu navegador?",
+  "globeExternalLinkOpen": "Abrir",
+  "mapViewModeLabel": "Vista del mapa",
+  "mapViewMode2d": "2D",
+  "mapViewMode3d": "3D",
+  "mapViewMode2dSemantic": "Vista del mapa en 2D",
+  "mapViewMode3dSemantic": "Vista del mapa en 3D",
+  "map3dFollowOwn": "Seguir mi avión",
+  "map3dRecenter": "Centrar",
+  "map3dLoading": "Cargando mapa 3D…",
+  "map3dLoadFailed": "No se pudo cargar el mapa 3D. Te mostramos el 2D.",
+  "map3dOffline": "Sin conexión: el mapa 3D no está disponible.",
+  "map3dInflightFallback": "No pudimos cargar la vista 3D. Seguimos en 2D, tu vuelo se sigue registrando.",
+  "errorNotFoundOrForbidden": "No encontramos ese vuelo o no tienes permiso para modificarlo.",
+  "distressSignedOutExplain": "No puedes avisar a tu club sin iniciar sesión.",
+  "distressHoldHintSignedIn": "Mantén presionado 3 s para enviar una alerta a tu club.",
+  "distressHoldHintSignedOut": "Inicia sesión para alertar a tu club (mantén 3 s).",
+  "distressNoClubHint": "Necesitas un club activo registrado para enviar una alerta desde FlightVis.",
+  "distressSosLabel": "SOS",
+  "distressSosSemanticSignedIn": "SOS de emergencia. Mantén presionado 3 s para alertar a tu club.",
+  "distressSosSemanticSignedOut": "SOS de emergencia. Inicia sesión para alertar a tu club; mantén presionado 3 s.",
+  "distressSosSemanticNoClub": "SOS de emergencia. Elige un club activo antes de alertar; mantén presionado 3 s.",
+  "distressSosSemanticActive": "Alerta SOS de emergencia activa",
+  "distressFirstUseTitle": "Aviso importante",
+  "distressConfirmTitle": "Confirmar alerta de emergencia",
+  "distressConfirmAction": "Activar alerta",
+  "distressFirstUseAck": "Entiendo",
+  "distressActiveBannerTitle": "Alerta de emergencia activa",
+  "distressStatusSent": "Enviada",
+  "distressStatusQueued": "En cola",
+  "distressStatusRetrying": "Reintentando",
+  "distressStatusFailed": "No enviada",
+  "distressStatusCancelling": "Cancelando…",
+  "distressCancellingBannerTitle": "Cancelando alerta anterior",
+  "distressRaiseExistingAlertNotice": "Ya tienes una alerta de emergencia activa o en cola. Usa Cancelar alerta en el banner de arriba.",
+  "distressFailureBannerTitle": "No se pudo enviar la alerta",
+  "distressFailureRaiseNoClub": "No hay un club activo al que avisar. Elige un club y regístrate antes de usar SOS.",
+  "distressFailureRaiseNoFix": "No tenemos una posición GPS reciente. Espera un fix o revisa permisos de ubicación.",
+  "distressFailureRaiseNoMembership": "Tu cuenta no tiene membresía activa en un club.",
+  "distressFailureRaiseNoRecipients": "Tu club no tiene destinatarios configurados para avisos de emergencia.",
+  "distressFailureSessionExpired": "Tu sesión caducó. Vuelve a iniciar sesión para alertar al club.",
+  "distressFailureRaiseRejected": "El servidor rechazó la alerta. Usa 121.5 MHz o los números de emergencia.",
+  "distressFailureRaiseForbidden": "No tienes permiso para enviar esta alerta.",
+  "distressFailureRaiseNotFound": "No encontramos esta alerta en el servidor.",
+  "distressFailureRaiseConflict": "Esta alerta ya fue registrada con otro estado.",
+  "distressFailureCancelNoFix": "No podemos cancelar sin una posición GPS. Espera un fix.",
+  "distressFailureCancelFailed": "No se pudo cancelar; llama al club.",
+  "distressFailureSessionPausedUpdates": "Tu sesión caducó: la alerta sigue activa en tu club, pero no se está actualizando. Inicia sesión.",
+  "distressFailureDismiss": "Entendido",
+  "distressCancelAlertAction": "Cancelar alerta",
+  "distressCancelDialogTitle": "¿Cancelar alerta?",
+  "distressCancelDialogBody": "Confirma que ya no necesitas ayuda del club. Si sigues en peligro, usa 121.5 MHz o los números de emergencia.",
+  "distressLogoutWarningTitle": "Alerta SOS activa",
+  "distressLogoutWarningBody": "Tienes una alerta de emergencia activa o en cola. ¿Quieres cancelarla antes de cerrar sesión?",
+  "distressLogoutStay": "Quedarme",
+  "distressLogoutProceed": "Cerrar sesión igual",
+  "distressResolvedByLine": "Resuelta por: {name}",
+  "@distressResolvedByLine": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
   "@@locale": "es"
 }
