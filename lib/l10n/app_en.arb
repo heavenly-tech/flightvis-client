@@ -44,6 +44,8 @@
   "pilotCreateAccountOpenFailed": "Could not open sign-up in the browser.",
   "pilotSignInMagicLink": "Send magic link",
   "pilotSignInPasswordToggle": "Use password instead",
+  "pilotForgotPassword": "Forgot your password?",
+  "pilotForgotPasswordOpenFailed": "Could not open password recovery in the browser.",
   "pilotMagicLinkSent": "If that email is registered, we sent a sign-in link.",
   "loginEmailRequired": "Enter your email to continue.",
   "pilotContinueAsGuest": "Continue without signing in",

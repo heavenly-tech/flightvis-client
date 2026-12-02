@@ -3053,6 +3053,7 @@ void main() {
         find.widgetWithText(TextField, 'Contraseña'),
         'secret1234',
       );
+      await tester.ensureVisible(find.text('Iniciar sesión'));
       await tester.tap(find.text('Iniciar sesión'));
       await tester.pumpAndSettle();
 

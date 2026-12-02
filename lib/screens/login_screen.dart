@@ -9,6 +9,7 @@ import '../ci_test_keys.dart';
 import '../services/passkey_auth.dart';
 import '../util/account_signup_availability.dart';
 import '../util/account_signup_url.dart';
+import '../util/password_reset_url.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -229,6 +230,16 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _openPasswordReset() async {
+    final l10n = context.pilotL10n;
+    widget.repo.refreshBaseUrl();
+    final uri = PasswordResetUrl.build(serverBaseUrl: widget.repo.prefs.baseUrl());
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      setState(() => _error = l10n.pilotForgotPasswordOpenFailed);
+    }
+  }
+
   Future<void> _passwordLogin() async {
     setState(() {
       _busy = true;
@@ -362,6 +373,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   border: const OutlineInputBorder(),
                 ),
                 onSubmitted: (_) => _busy ? null : _passwordLogin(),
+              ),
+              TextButton(
+                key: FlightVisTestKeys.loginForgotPassword,
+                onPressed: _busy ? null : _openPasswordReset,
+                child: Text(l10n.pilotForgotPassword),
               ),
               const SizedBox(height: 8),
               FilledButton.tonal(

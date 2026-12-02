@@ -44,6 +44,8 @@
   "pilotCreateAccountOpenFailed": "No se pudo abrir el registro en el navegador.",
   "pilotSignInMagicLink": "Enviar enlace mágico",
   "pilotSignInPasswordToggle": "Usar contraseña",
+  "pilotForgotPassword": "¿Olvidaste tu contraseña?",
+  "pilotForgotPasswordOpenFailed": "No se pudo abrir la recuperación de contraseña en el navegador.",
   "pilotMagicLinkSent": "Si el correo está registrado, te enviamos un enlace de acceso.",
   "loginEmailRequired": "Ingresa tu correo para continuar.",
   "pilotContinueAsGuest": "Continuar sin iniciar sesión",
