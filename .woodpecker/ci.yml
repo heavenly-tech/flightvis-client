@@ -20,12 +20,10 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
-      FLIGHTVIS_NDK_VERSION: "28.2.13676358"
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
-      - bash ci/ensure_android_ndk.sh
       - |
         for attempt in 1 2 3; do
           if flutter pub get; then
@@ -40,8 +38,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
       - flutter pub get
@@ -54,8 +52,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
@@ -99,8 +97,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
       - mkdir -p build/ci-pr-bundle

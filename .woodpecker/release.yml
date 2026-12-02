@@ -20,8 +20,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
@@ -32,8 +32,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
       FLIGHTVIS_KEYSTORE_BASE64:
         from_secret: flightvis_keystore_base64
       FLIGHTVIS_KEYSTORE_PASSWORD:
@@ -59,8 +59,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
       FLIGHTVIS_KEYSTORE_BASE64:
         from_secret: flightvis_keystore_base64
       FLIGHTVIS_KEYSTORE_PASSWORD:
@@ -84,8 +84,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - set -euo pipefail
@@ -97,8 +97,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
       - |
@@ -116,8 +116,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
       - |
@@ -147,8 +147,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
       ANDROID_CERT_SHA256:
         from_secret: android_cert_sha256
     commands:
@@ -173,8 +173,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
       - |
@@ -187,8 +187,8 @@ steps:
     image: *flutter_image
     pull: false
     environment:
-      PUB_CACHE: /woodpecker/src/.pub-cache
-      GRADLE_USER_HOME: /woodpecker/src/.gradle
+      PUB_CACHE: ${CI_WORKSPACE}/.pub-cache
+      GRADLE_USER_HOME: ${CI_WORKSPACE}/.gradle
     commands:
       - set -euo pipefail
       - mkdir -p build/ci-release-bundle
