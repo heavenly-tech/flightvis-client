@@ -23,7 +23,7 @@ steps:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         bash ci/ensure_android_ndk.sh
@@ -44,18 +44,18 @@ steps:
         from_secret: flightvis_key_password
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         missing=0
         for name in FLIGHTVIS_KEYSTORE_BASE64 FLIGHTVIS_KEYSTORE_PASSWORD FLIGHTVIS_KEY_ALIAS FLIGHTVIS_KEY_PASSWORD; do
           eval "val=\$$name"
-          if [ -z "$$val" ]; then
-            echo "Missing secret configuration ($$name)"
+          if [ -z "$val" ]; then
+            echo "Missing secret configuration ($name)"
             missing=1
           fi
         done
-        [ "$$missing" -eq 0 ]
+        [ "$missing" -eq 0 ]
         BASH
 
   - name: decode-release-keystore
@@ -72,14 +72,14 @@ steps:
         from_secret: flightvis_key_password
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
-        printf '%s' "$$FLIGHTVIS_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+        printf '%s' "$FLIGHTVIS_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
         cat > android/key.properties <<EOF
-        storePassword=$${FLIGHTVIS_KEYSTORE_PASSWORD}
-        keyPassword=$${FLIGHTVIS_KEY_PASSWORD}
-        keyAlias=$${FLIGHTVIS_KEY_ALIAS}
+        storePassword=$FLIGHTVIS_KEYSTORE_PASSWORD
+        keyPassword=$FLIGHTVIS_KEY_PASSWORD
+        keyAlias=$FLIGHTVIS_KEY_ALIAS
         storeFile=release.keystore
         EOF
         BASH
@@ -91,7 +91,7 @@ steps:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         bash ci/ensure_android_ndk.sh
@@ -104,7 +104,7 @@ steps:
     pull: false
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         APK=build/app/outputs/flutter-apk/app-release.apk
@@ -123,7 +123,7 @@ steps:
     pull: false
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         APK=build/app/outputs/flutter-apk/app-release.apk
@@ -157,7 +157,7 @@ steps:
         from_secret: android_cert_sha256
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         ACTUAL="$$(cat build/ci-actual-cert-sha256.txt)"
@@ -181,7 +181,7 @@ steps:
     pull: false
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         if find build -type f \( -name '*.keystore' -o -name '*.jks' \) | grep -q .; then
@@ -195,7 +195,7 @@ steps:
     pull: false
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         mkdir -p build/ci-release-bundle

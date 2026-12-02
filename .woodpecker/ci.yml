@@ -22,7 +22,7 @@ steps:
     pull: false
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         for attempt in 1 2 3; do
@@ -40,7 +40,7 @@ steps:
     pull: false
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         flutter pub get
@@ -57,15 +57,15 @@ steps:
       FLIGHTVIS_NDK_VERSION: "28.2.13676358"
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         bash ci/ensure_android_ndk.sh
         flutter pub get
-        mkdir -p "$$HOME/.android"
-        if [ ! -f "$$HOME/.android/debug.keystore" ]; then
+        mkdir -p "$HOME/.android"
+        if [ ! -f "$HOME/.android/debug.keystore" ]; then
           keytool -genkeypair -v \
-            -keystore "$$HOME/.android/debug.keystore" \
+            -keystore "$HOME/.android/debug.keystore" \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname 'CN=Android Debug,O=Android,C=US'
@@ -78,19 +78,19 @@ steps:
         )
         MANIFEST=""
         for candidate in "$${MANIFEST_CANDIDATES[@]}"; do
-          if [ -f "$$candidate" ]; then
-            MANIFEST="$$candidate"
+          if [ -f "$candidate" ]; then
+            MANIFEST="$candidate"
             break
           fi
         done
-        if [ -z "$$MANIFEST" ]; then
+        if [ -z "$MANIFEST" ]; then
           find build/app/intermediates -type f -name AndroidManifest.xml 2>/dev/null | head -20 >&2 || true
           echo "Could not locate app debug merged AndroidManifest.xml"
           exit 1
         fi
-        echo "flightvis-ci: merged manifest $$MANIFEST"
+        echo "flightvis-ci: merged manifest $MANIFEST"
         mkdir -p tool
-        printf '%s\n' "$$MANIFEST" > tool/ci_merged_manifest_path.txt
+        printf '%s\n' "$MANIFEST" > tool/ci_merged_manifest_path.txt
         flutter test
         flutter test test/golden_screenshots_test.dart
         BASH
@@ -100,7 +100,7 @@ steps:
     pull: false
     commands:
       - |
-        bash -euo pipefail <<BASH
+        bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         mkdir -p build/ci-pr-bundle
