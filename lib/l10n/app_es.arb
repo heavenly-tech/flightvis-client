@@ -428,7 +428,16 @@
       "email": {"type": "String"}
     }
   },
+  "magicLinkConfirmPeekedEmail": "Vas a iniciar sesión como {email}",
+  "@magicLinkConfirmPeekedEmail": {
+    "placeholders": {
+      "email": {"type": "String"}
+    }
+  },
   "magicLinkConfirmTitleGeneric": "¿Iniciar sesión con este enlace?",
+  "magicLinkPeekInvalid": "Este enlace ya no es válido",
+  "magicLinkPeekExpired": "Este enlace expiró",
+  "magicLinkPeekUnavailable": "No pudimos comprobar este enlace. Pide uno nuevo desde la app.",
   "magicLinkConfirmTrackingWarning": "Tienes un vuelo en curso. Si continúas, se detendrá el seguimiento actual.",
   "magicLinkGenericFailure": "No pudimos verificar este enlace. Pide uno nuevo desde la app.",
   "magicLinkNonceMismatch": "Este enlace no coincide con el que pediste en este teléfono. No se usó: ábrelo en ese teléfono o pide uno nuevo.",

@@ -1123,6 +1123,39 @@ class FlightVisClient {
     return _parseAccountAuthResponse(response);
   }
 
+  /// Non-consuming peek of the account behind a magic token.
+  ///
+  /// `GET /api/account/auth/magic?token=` with `Accept: application/json`.
+  /// `200` is `{"email":"..."}`. `400` is `{"error":"invalid"}`. `410` is
+  /// `{"error":"expired"}`. This call does not sign in and does not log [token].
+  Future<String> peekAccountMagicEmail(String token) async {
+    final trimmed = token.trim();
+    final uri = _uri(FlightVisApiPaths.accountAuthMagicConsume).replace(
+      queryParameters: {'token': trimmed},
+    );
+    final http.Response response;
+    try {
+      response = await _http.get(
+        uri,
+        headers: _headers(acceptJson: true, omitBearer: true),
+      );
+    } catch (_) {
+      throw FlightVisException('network', statusCode: 0);
+    }
+    if (response.statusCode != 200) _throwForError(response);
+    final Map<String, dynamic> body;
+    try {
+      body = _decodeJson(response);
+    } catch (_) {
+      throw FlightVisException('non-json', statusCode: response.statusCode);
+    }
+    final email = body['email'];
+    if (email is! String || email.trim().isEmpty) {
+      throw FlightVisException('missing email', statusCode: response.statusCode);
+    }
+    return email.trim();
+  }
+
   AccountAuthResult _parseAccountAuthResponse(http.Response response) {
     final accountSession = _accountSessionFromResponse(response);
     if (accountSession != null) _accountSessionId = accountSession;

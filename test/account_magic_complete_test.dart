@@ -132,4 +132,51 @@ void main() {
     expect(isAccountMagicLinkWrongNonceError(mismatch), isTrue);
     expect(isAccountMagicLinkConsumedError(mismatch), isFalse);
   });
+
+  test('peek reads the email with Accept json and does not complete', () async {
+    http.Request? seen;
+    final client = FlightVisClient(
+      baseUrl: 'https://flight.heavenly.cl',
+      httpClient: MockClient((request) async {
+        seen = request;
+        return http.Response(jsonEncode({'email': 'ana@example.cl'}), 200);
+      }),
+    );
+    final email = await client.peekAccountMagicEmail('raw-token');
+    expect(email, 'ana@example.cl');
+    expect(seen!.method, 'GET');
+    expect(seen!.url.path, FlightVisApiPaths.accountAuthMagicConsume);
+    expect(seen!.url.queryParameters['token'], 'raw-token');
+    expect(seen!.headers['accept'], 'application/json');
+  });
+
+  test('peek maps 400, 410, 404, non-json, and network without a session', () async {
+    Future<FlightVisException> capture(http.Response? response, {Object? error}) async {
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: MockClient((_) async {
+          if (error != null) throw error;
+          return response!;
+        }),
+      );
+      try {
+        await client.peekAccountMagicEmail('raw-token');
+        fail('expected peek to fail');
+      } on FlightVisException catch (e) {
+        return e;
+      }
+    }
+
+    final invalid = await capture(http.Response(jsonEncode({'error': 'invalid'}), 400));
+    expect(invalid.statusCode, 400);
+    final expired = await capture(http.Response(jsonEncode({'error': 'expired'}), 410));
+    expect(expired.statusCode, 410);
+    final missing = await capture(http.Response('missing', 404));
+    expect(missing.statusCode, 404);
+    final html = await capture(http.Response('<html></html>', 200));
+    expect(html.statusCode, 200);
+    expect(html.message, 'non-json');
+    final offline = await capture(null, error: http.ClientException('offline'));
+    expect(offline.statusCode, 0);
+  });
 }

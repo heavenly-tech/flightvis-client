@@ -187,6 +187,107 @@ String _jwtWithEmail(String email) {
   return '${b64({'alg': 'HS256', 'typ': 'JWT'})}.${b64({'email': email})}.sig';
 }
 
+class _NoncelessPeek {
+  _NoncelessPeek({
+    required this.handled,
+    required this.secure,
+    required this.completeCalls,
+    required this.passwordCalls,
+  });
+
+  final Future<void> handled;
+  final _TestSecureStore secure;
+  final List<int> completeCalls;
+  final List<int> passwordCalls;
+}
+
+Future<_NoncelessPeek> _dispatchNoncelessPeek(
+  WidgetTester tester, {
+  required Future<http.Response> Function(http.Request request) onPeek,
+  String token = 'tok_peek_branch',
+}) async {
+  tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+  addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+  final clockNow = DateTime.utc(2026, 11, 27, 18, 0, 0);
+  SharedPreferences.setMockInitialValues({
+    PreferencesStore.permissionsOnboardingKey: true,
+  });
+  final prefs = await PreferencesStore.open();
+  final secure = _TestSecureStore();
+  final completeCalls = <int>[0];
+  final passwordCalls = <int>[0];
+  final client = FlightVisClient(
+    baseUrl: 'https://flight.heavenly.cl',
+    httpClient: http_testing.MockClient((request) async {
+      if (request.url.path == '/api/account/password') {
+        passwordCalls[0]++;
+        return http.Response(jsonEncode({'ok': true}), 200);
+      }
+      if (request.method == 'GET' &&
+          request.url.path == FlightVisApiPaths.accountAuthMagicConsume) {
+        return onPeek(request);
+      }
+      if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+        completeCalls[0]++;
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'nonceMatched': false,
+            'account': {
+              'id': 'acct-peek',
+              'email': 'peeked@example.cl',
+              'emailVerified': true,
+            },
+            'activeMembershipId': null,
+            'memberships': [],
+          }),
+          200,
+          headers: {'set-cookie': 'fv_account_session=sess-peek; Path=/'},
+        );
+      }
+      return http.Response('{}', 200);
+    }),
+  );
+  final repo = AppRepository(
+    secure: secure,
+    prefs: prefs,
+    client: client,
+    installIdProvider: () async => 'test-install-id',
+    deviceModelProvider: () async => 'Pixel Test',
+    clock: () => clockNow,
+  );
+  await tester.pumpWidget(
+    FlightVisApp(
+      autoStartDistress: false,
+      repo: repo,
+      clock: () => clockNow,
+      bindPlatformDeepLinks: false,
+      stopStickyTrackerOnRestore: false,
+      trackingService: TrackingService(
+        tracker: _TestTracker(),
+        fixSource: InMemoryLocalFixSource(),
+      ),
+      permissions: _TestPermissions(),
+      localFlightStore: InMemoryLocalFlightStore(),
+      tileProvider: FakeTileProvider(),
+      enableMapPolling: false,
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  final handled = DeepLinkTestHooks.dispatch(
+    AccountMagicLinkDeepLink(token: token),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  return _NoncelessPeek(
+    handled: handled,
+    secure: secure,
+    completeCalls: completeCalls,
+    passwordCalls: passwordCalls,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   CheckinExpiryFormat.ensureInitialized();
@@ -1098,11 +1199,17 @@ void main() {
       final prefs = await PreferencesStore.open();
       final secure = _TestSecureStore();
       var completeCalls = 0;
+      var peekCalls = 0;
       Map<String, dynamic>? completeBody;
 
       final client = FlightVisClient(
         baseUrl: 'https://flight.heavenly.cl',
         httpClient: http_testing.MockClient((request) async {
+          if (request.method == 'GET' &&
+              request.url.path == FlightVisApiPaths.accountAuthMagicConsume) {
+            peekCalls++;
+            return http.Response(jsonEncode({'email': 'fresh@example.cl'}), 200);
+          }
           if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
             completeCalls++;
             completeBody = jsonDecode(request.body) as Map<String, dynamic>;
@@ -1182,6 +1289,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await handled;
       expect(completeCalls, 1);
+      expect(peekCalls, 0);
       expect(completeBody, isNotNull);
       expect(completeBody!['nonce'], 'fresh_nonce_0123456789abcdef');
       expect(completeBody!.containsKey('password'), isFalse);
@@ -1200,6 +1308,9 @@ void main() {
       final prefs = await PreferencesStore.open();
       final secure = _TestSecureStore();
       var completeCalls = 0;
+      var peekCalls = 0;
+      String? peekAccept;
+      String? peekToken;
       var passwordCalls = 0;
       var logoutCalls = 0;
       Map<String, dynamic>? completeBody;
@@ -1215,6 +1326,16 @@ void main() {
           if (request.url.path == FlightVisApiPaths.accountLogout) {
             logoutCalls++;
             return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          if (request.method == 'GET' &&
+              request.url.path == FlightVisApiPaths.accountAuthMagicConsume) {
+            peekCalls++;
+            peekAccept = request.headers['accept'];
+            peekToken = request.url.queryParameters['token'];
+            return http.Response(
+              jsonEncode({'email': 'other@example.cl'}),
+              200,
+            );
           }
           if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
             completeCalls++;
@@ -1290,6 +1411,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
+      expect(find.text('Vas a iniciar sesión como other@example.cl'), findsOneWidget);
+      expect(completeCalls, 0);
+      expect(peekCalls, 1);
+      expect(peekAccept, 'application/json');
+      expect(peekToken, 'tok_other_phone');
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -1329,6 +1455,13 @@ void main() {
           if (request.url.path == '/api/account/password') {
             passwordCalls++;
             return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          if (request.method == 'GET' &&
+              request.url.path == FlightVisApiPaths.accountAuthMagicConsume) {
+            return http.Response(
+              jsonEncode({'email': 'now@example.cl'}),
+              200,
+            );
           }
           if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
             completeBody = jsonDecode(request.body) as Map<String, dynamic>;
@@ -1403,6 +1536,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
+      expect(find.text('Vas a iniciar sesión como now@example.cl'), findsOneWidget);
+      expect(completeBody, isNull);
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -2124,6 +2259,13 @@ void main() {
       final client = FlightVisClient(
         baseUrl: 'https://flight.heavenly.cl',
         httpClient: http_testing.MockClient((request) async {
+          if (request.method == 'GET' &&
+              request.url.path == FlightVisApiPaths.accountAuthMagicConsume) {
+            return http.Response(
+              jsonEncode({'email': 'attacker@example.cl'}),
+              200,
+            );
+          }
           if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
             return http.Response(
               jsonEncode({
@@ -2196,6 +2338,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
+      expect(
+        find.text('Vas a iniciar sesión como attacker@example.cl'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
       for (var i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -2232,6 +2378,80 @@ void main() {
       expect(await secure.readAccountSessionId(), isNull);
       expect(client.accountSessionId, isNull);
       expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsNothing);
+    });
+
+    testWidgets('peek 400 shows invalid and does not complete', (tester) async {
+      final opened = await _dispatchNoncelessPeek(
+        tester,
+        onPeek: (_) async =>
+            http.Response(jsonEncode({'error': 'invalid'}), 400),
+      );
+      expect(find.text('Este enlace ya no es válido'), findsOneWidget);
+      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsNothing);
+      expect(opened.completeCalls.single, 0);
+      await opened.handled;
+      expect(await opened.secure.readAccountSessionId(), isNull);
+    });
+
+    testWidgets('peek 410 shows expired and does not complete', (tester) async {
+      final opened = await _dispatchNoncelessPeek(
+        tester,
+        onPeek: (_) async =>
+            http.Response(jsonEncode({'error': 'expired'}), 410),
+      );
+      expect(find.text('Este enlace expiró'), findsOneWidget);
+      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsNothing);
+      expect(opened.completeCalls.single, 0);
+      await opened.handled;
+    });
+
+    testWidgets('peek 404 does not complete and asks for a new link', (tester) async {
+      final opened = await _dispatchNoncelessPeek(
+        tester,
+        onPeek: (_) async => http.Response(jsonEncode({'error': 'not found'}), 404),
+      );
+      expect(
+        find.text(
+          'No pudimos comprobar este enlace. Pide uno nuevo desde la app.',
+        ),
+        findsOneWidget,
+      );
+      expect(opened.completeCalls.single, 0);
+      await opened.handled;
+      expect(await opened.secure.readAccountSessionId(), isNull);
+    });
+
+    testWidgets('non-JSON peek does not complete and asks for a new link', (tester) async {
+      final opened = await _dispatchNoncelessPeek(
+        tester,
+        onPeek: (_) async => http.Response('<html>confirm</html>', 200),
+      );
+      expect(
+        find.text(
+          'No pudimos comprobar este enlace. Pide uno nuevo desde la app.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsNothing);
+      expect(opened.completeCalls.single, 0);
+      await opened.handled;
+    });
+
+    testWidgets('network peek failure does not complete and asks for a new link',
+        (tester) async {
+      final opened = await _dispatchNoncelessPeek(
+        tester,
+        onPeek: (_) async => throw http.ClientException('offline'),
+      );
+      expect(
+        find.text(
+          'No pudimos comprobar este enlace. Pide uno nuevo desde la app.',
+        ),
+        findsOneWidget,
+      );
+      expect(opened.completeCalls.single, 0);
+      expect(opened.passwordCalls.single, 0);
+      await opened.handled;
     });
 
     testWidgets('nonce_mismatch shows es-CL error and does not sign out', (tester) async {
@@ -2274,6 +2494,13 @@ void main() {
                 'activeMembershipId': null,
                 'memberships': [],
               }),
+              200,
+            );
+          }
+          if (request.method == 'GET' &&
+              request.url.path == FlightVisApiPaths.accountAuthMagicConsume) {
+            return http.Response(
+              jsonEncode({'email': 'attacker@example.cl'}),
               200,
             );
           }
@@ -2333,6 +2560,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(FlightVisTestKeys.magicLinkConfirmDialog), findsOneWidget);
       await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find
+            .text('Vas a iniciar sesión como attacker@example.cl')
+            .evaluate()
+            .isNotEmpty) {
+          break;
+        }
+      }
+      expect(
+        find.text('Vas a iniciar sesión como attacker@example.cl'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmCancel));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await handled;
@@ -2356,6 +2597,161 @@ void main() {
         'pers_tok_keep_0123456789abcdef0123456',
       );
       expect(await repo.pendingMagicLinkRequest(), isNotNull);
+    });
+
+    testWidgets('nonce_mismatch retry omits nonce behind the peeked email and skips the password',
+        (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final clockNow = DateTime.utc(2026, 11, 27, 17, 45, 0);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _TestSecureStore(
+        accountSessionId: 'sess-keep',
+        personalDeviceToken: 'pers_tok_keep_0123456789abcdef0123456',
+      );
+      var passwordCalls = 0;
+      final completeBodies = <Map<String, dynamic>>[];
+      final completeCookies = <String?>[];
+      final client = FlightVisClient(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == '/api/account/password') {
+            passwordCalls++;
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          if (request.method == 'GET' &&
+              request.url.path == FlightVisApiPaths.accountAuthMagicConsume) {
+            return http.Response(
+              jsonEncode({'email': 'attacker@example.cl'}),
+              200,
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountMe) {
+            return http.Response(
+              jsonEncode({
+                'account': {
+                  'id': 'acct-attacker',
+                  'email': 'attacker@example.cl',
+                },
+                'email_verified': true,
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+            );
+          }
+          if (request.url.path == FlightVisApiPaths.accountAuthMagicComplete) {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            completeBodies.add(body);
+            completeCookies.add(request.headers['cookie']);
+            if (completeBodies.length == 1) {
+              return http.Response(
+                jsonEncode({'error': 'nonce_mismatch'}),
+                400,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'nonceMatched': false,
+                'account': {
+                  'id': 'acct-attacker',
+                  'email': 'attacker@example.cl',
+                  'emailVerified': true,
+                },
+                'activeMembershipId': null,
+                'memberships': [],
+              }),
+              200,
+              headers: {'set-cookie': 'fv_account_session=sess-attacker; Path=/'},
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      client.setAccountSessionId('sess-keep');
+      client.setSignupNonceForTest('pending-signup-secret');
+      final repo = AppRepository(
+        secure: secure,
+        prefs: prefs,
+        client: client,
+        installIdProvider: () async => 'test-install-id',
+        deviceModelProvider: () async => 'Pixel Test',
+        clock: () => clockNow,
+      );
+      await tester.pumpWidget(
+        FlightVisApp(
+          autoStartDistress: false,
+          repo: repo,
+          clock: () => clockNow,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _TestTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _TestPermissions(),
+          localFlightStore: InMemoryLocalFlightStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await repo.recordMagicLinkRequest(
+        email: 'mine@example.cl',
+        nonce: 'mismatch_nonce_0123456789abcd',
+        nowMs: clockNow.millisecondsSinceEpoch,
+      );
+
+      final handled = DeepLinkTestHooks.dispatch(
+        const AccountMagicLinkDeepLink(token: 'tok_retry_without_nonce'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find
+            .text('Vas a iniciar sesión como attacker@example.cl')
+            .evaluate()
+            .isNotEmpty) {
+          break;
+        }
+      }
+      expect(
+        find.text('Vas a iniciar sesión como attacker@example.cl'),
+        findsOneWidget,
+      );
+      expect(completeBodies, hasLength(1));
+      expect(completeBodies.single['nonce'], 'mismatch_nonce_0123456789abcd');
+      expect(completeBodies.single.containsKey('password'), isFalse);
+
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkConfirmProceed));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byKey(FlightVisTestKeys.magicLinkIdentityDialog).evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      expect(find.byKey(FlightVisTestKeys.magicLinkIdentityDialog), findsOneWidget);
+      await tester.tap(find.byKey(FlightVisTestKeys.magicLinkIdentityContinue));
+      var finished = false;
+      handled.whenComplete(() => finished = true);
+      for (var i = 0; i < 40 && !finished; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(finished, isTrue);
+      expect(completeBodies, hasLength(2));
+      expect(completeBodies.last.containsKey('nonce'), isFalse);
+      expect(completeBodies.last.containsKey('password'), isFalse);
+      expect(completeCookies.last ?? '', isNot(contains('pending-signup-secret')));
+      expect(passwordCalls, 0);
+      expect(await secure.readAccountSessionId(), 'sess-attacker');
     });
 
     testWidgets('hub renders consumed magic-link banner with request-new action',
