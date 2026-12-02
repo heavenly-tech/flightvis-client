@@ -1,7 +1,12 @@
 # Replaces GitHub Actions job `build` (flutter-ci.yml). Agent: omarchibald (linux/amd64).
+# Docker backend: workspace volume at /woodpecker/src — no nested docker run -v $(pwd). See ci/woodpecker_agent.md.
 
 labels:
   platform: linux/amd64
+
+environment:
+  PUB_CACHE: /woodpecker/src/.pub-cache
+  GRADLE_USER_HOME: /woodpecker/src/.gradle
 
 when:
   - event: pull_request
@@ -36,6 +41,7 @@ steps:
     pull: false
     commands:
       - set -euo pipefail
+      - flutter pub get
       - dart run tool/verify_arb_keys.dart
       - dart run tool/check_hardcoded_ui_strings.dart
       - dart run tool/check_spanish_voseo.dart
@@ -46,6 +52,8 @@ steps:
     pull: false
     commands:
       - set -euo pipefail
+      - bash ci/ensure_android_ndk.sh
+      - flutter pub get
       - mkdir -p "$HOME/.android"
       - |
         if [ ! -f "$HOME/.android/debug.keystore" ]; then
@@ -101,6 +109,6 @@ steps:
     pull: false
     commands:
       - set -euo pipefail
-      - rm -rf build .dart_tool android/app/release.keystore android/key.properties
+      - rm -rf build .dart_tool .pub-cache .gradle android/app/release.keystore android/key.properties
     when:
       - status: [success, failure]

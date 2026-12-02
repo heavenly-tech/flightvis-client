@@ -1,7 +1,11 @@
-# Replaces GitHub Actions job `release-android` (flutter-ci.yml).
+# Replaces GitHub Actions job `release-android` (flutter-ci.yml). See ci/woodpecker_agent.md.
 
 labels:
   platform: linux/amd64
+
+environment:
+  PUB_CACHE: /woodpecker/src/.pub-cache
+  GRADLE_USER_HOME: /woodpecker/src/.gradle
 
 when:
   - event: push
@@ -80,6 +84,8 @@ steps:
     pull: false
     commands:
       - set -euo pipefail
+      - bash ci/ensure_android_ndk.sh
+      - flutter pub get
       - flutter build apk --release --dart-define=FLIGHTVIS_BASE_URL=https://flight.heavenly.cl
 
   - name: package-metadata
@@ -200,6 +206,6 @@ steps:
     pull: false
     commands:
       - set -euo pipefail
-      - rm -rf build .dart_tool
+      - rm -rf build .dart_tool .pub-cache .gradle
     when:
       - status: [success, failure]
