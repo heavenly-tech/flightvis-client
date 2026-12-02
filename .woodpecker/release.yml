@@ -49,7 +49,7 @@ steps:
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
         missing=0
         for name in FLIGHTVIS_KEYSTORE_BASE64 FLIGHTVIS_KEYSTORE_PASSWORD FLIGHTVIS_KEY_ALIAS FLIGHTVIS_KEY_PASSWORD; do
-          eval "val=\$$name"
+          val="$${!name:-}"
           if [ -z "$val" ]; then
             echo "Missing secret configuration ($name)"
             missing=1
