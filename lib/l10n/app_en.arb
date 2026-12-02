@@ -516,5 +516,22 @@
     "placeholders": {
       "name": {"type": "String"}
     }
-  }
+  },
+  "importGpxButton": "Import GPX",
+  "importGpxGuestPrompt": "Sign in to import flights",
+  "importGpxInvalid": "The file is not a valid GPX",
+  "importGpxSessionExpired": "Your session expired, sign in again",
+  "importGpxAlreadyImported": "This flight was already imported",
+  "importGpxTooLarge": "The file is too large (max {maxMb} MB)",
+  "@importGpxTooLarge": {
+    "placeholders": {
+      "maxMb": {"type": "int"}
+    }
+  },
+  "importGpxNetwork": "The file could not be uploaded. Check your connection and try again.",
+  "importGpxUploading": "Uploading GPX…",
+  "importGpxSuccess": "Flight imported.",
+  "importGpxOpenLibrary": "Open in the library",
+  "importGpxFailed": "The flight could not be imported. Try again.",
+  "importGpxOpenFailed": "The library could not be opened."
 }
