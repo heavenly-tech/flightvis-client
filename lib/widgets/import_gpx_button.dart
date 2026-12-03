@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/flight_vis_client.dart';
 import '../ci_test_keys.dart';
+import '../l10n/app_localizations.dart';
 import '../l10n/pilot_l10n.dart';
 import '../services/gpx_document_check.dart';
 import '../services/gpx_document_picker.dart';
@@ -13,10 +14,11 @@ import '../services/gpx_import_messages.dart';
 import '../services/gpx_user_import.dart';
 import '../services/imported_gpx_library.dart';
 import '../storage/gpx_import_idempotency_store.dart';
+import '../storage/imported_gpx_quota.dart';
 import '../storage/local_flight_store.dart';
 
-/// "Importar GPX" action. Guests are sent to sign-in; signed-in pilots pick a
-/// file, see upload progress, then a link into the globe library.
+/// "Importar GPX" action. Signed-out pilots save the file on this phone.
+/// Signed-in pilots upload it, then see a link into the globe library.
 class ImportGpxButton extends StatefulWidget {
   const ImportGpxButton({
     super.key,
@@ -75,10 +77,6 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
   }
 
   Future<void> _onPressed() async {
-    if (gpxImportRequiresSignIn(signedIn: widget.signedIn)) {
-      await _promptSignIn();
-      return;
-    }
     final picked = await widget.picker.pick();
     try {
       if (!mounted) return;
@@ -102,6 +100,10 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
             );
             return;
           }
+          if (!widget.signedIn) {
+            await _saveOnDevice(bytes);
+            return;
+          }
           await _upload(bytes);
       }
     } finally {
@@ -116,28 +118,54 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
     } catch (_) {}
   }
 
-  Future<void> _promptSignIn() async {
+  Future<void> _saveOnDevice(List<int> bytes) async {
     final l10n = context.pilotL10n;
-    final go = await showDialog<bool>(
-      context: context,
-      builder:
-          (ctx) => AlertDialog(
-            key: FlightVisTestKeys.importGpxGuestDialog,
-            content: Text(l10n.importGpxGuestPrompt),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(l10n.cancelButton),
-              ),
-              FilledButton(
-                key: FlightVisTestKeys.importGpxGuestSignIn,
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(l10n.pilotSignInButton),
-              ),
-            ],
-          ),
-    );
-    if (go == true) widget.onRequestLogin?.call();
+    final library = widget.localFlights;
+    if (library == null) {
+      await _showMessage(l10n.importGpxSaveFailed);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final uuid = await widget.store.uuidFor(
+        accountId: GpxImportIdempotencyStore.guestAccountScope,
+        bytes: bytes,
+      );
+      final saved = await persistImportedGpx(
+        store: library,
+        flightId: uuid,
+        flightUuid: uuid,
+        bytes: bytes,
+        bucket: LocalFlightStore.guestBucket,
+        onDeviceOnly: true,
+      );
+      if (!mounted) return;
+      if (saved == ImportedGpxWrite.saved) {
+        await widget.onLocalFlightsChanged?.call();
+      }
+      if (!mounted) return;
+      await _showMessage(_guestSaveMessage(l10n, saved));
+    } catch (_) {
+      if (!mounted) return;
+      await _showMessage(l10n.importGpxSaveFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _guestSaveMessage(AppLocalizations l10n, ImportedGpxWrite saved) {
+    switch (saved) {
+      case ImportedGpxWrite.saved:
+        return l10n.importGpxSavedOnDevice;
+      case ImportedGpxWrite.overQuota:
+        return l10n.importGpxGuestQuota(
+          ImportedGpxQuota.maxMegabytes,
+          ImportedGpxQuota.maxFlightsPerBucket,
+        );
+      case ImportedGpxWrite.rejected:
+      case ImportedGpxWrite.unsafeId:
+        return l10n.importGpxSaveFailed;
+    }
   }
 
   Future<void> _upload(List<int> bytes) async {

@@ -6,7 +6,9 @@ import 'package:flight_vis/api/flight_vis_client.dart';
 import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
 import 'package:flight_vis/services/gpx_document_picker.dart';
+import 'package:flight_vis/models/local_flight_cloud_sync.dart';
 import 'package:flight_vis/storage/gpx_import_idempotency_store.dart';
+import 'package:flight_vis/storage/local_flight_store.dart';
 import 'package:flight_vis/widgets/import_gpx_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,34 +51,64 @@ void main() {
     );
   }
 
-  testWidgets('guest tap explains sign-in and does not open the picker', (
+  testWidgets('signed-out import saves on this phone and does not upload', (
     tester,
   ) async {
-    final picker = _ScriptedPicker(GpxPickReady(utf8.encode(_gpx)));
-    var signIn = 0;
+    const guestGpx = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="flightvis-test">
+  <trk><trkseg>
+    <trkpt lat="1.5000" lon="2.5000"></trkpt>
+  </trkseg></trk>
+</gpx>
+''';
+    var requests = 0;
+    final picker = _ScriptedPicker(GpxPickReady(utf8.encode(guestGpx)));
+    final flights = InMemoryLocalFlightStore();
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      httpClient: MockClient((request) async {
+        requests++;
+        return http.Response('no', 500);
+      }),
+    );
     await tester.pumpWidget(
       PilotAppShell(
         locale: const Locale('es', 'CL'),
         home: Scaffold(
           body: ImportGpxButton(
             signedIn: false,
-            accountId: 'guest',
-            client: FlightVisClient(baseUrl: 'https://example.test'),
+            accountId: 'acct-should-not-be-used',
+            client: client,
             baseUrl: 'https://example.test',
             store: memoryStore(),
             picker: picker,
-            onRequestLogin: () => signIn++,
+            localFlights: flights,
+            localFlightBucket: 'acct_should_not_be_used',
           ),
         ),
       ),
     );
     await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
-    await tester.pumpAndSettle();
-    expect(find.text('Inicia sesión para importar vuelos'), findsOneWidget);
-    expect(picker.calls, 0);
-    await tester.tap(find.byKey(FlightVisTestKeys.importGpxGuestSignIn));
-    await tester.pumpAndSettle();
-    expect(signIn, 1);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 2)),
+    );
+    await tester.pump();
+    expect(requests, 0);
+    expect(picker.calls, 1);
+    expect(find.text('Vuelo guardado en este teléfono.'), findsOneWidget);
+    final saved = await flights.listFlights(
+      bucket: LocalFlightStore.guestBucket,
+    );
+    expect(saved, hasLength(1));
+    expect(saved.single.cloudSyncState, LocalFlightCloudSyncState.localOnly);
+    expect(saved.single.uploaded, isFalse);
+    expect(saved.single.boundAccountBucket, isNull);
+    expect(saved.single.remoteFlightId, isNull);
+    expect(
+      await flights.listFlights(bucket: 'acct_should_not_be_used'),
+      isEmpty,
+    );
   });
 
   testWidgets('signed-in import uses the account session and no club bearer', (

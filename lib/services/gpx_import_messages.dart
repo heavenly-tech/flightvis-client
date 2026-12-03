@@ -3,9 +3,6 @@ import '../storage/imported_gpx_quota.dart';
 import 'gpx_document_check.dart';
 import 'gpx_import_limits.dart';
 
-/// Guest gate for GPX import. Signed-out pilots must sign in first.
-bool gpxImportRequiresSignIn({required bool signedIn}) => !signedIn;
-
 /// Maps an HTTP status from `POST /api/me/flights/import` to a pilot message.
 ///
 /// [network] covers connection failures (no HTTP status). 409 is the server's

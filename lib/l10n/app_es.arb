@@ -358,6 +358,7 @@
       "count": {"type": "int"}
     }
   },
+  "localFlightsGuestBannerBody": "Si los guardas en tu cuenta, se suben a esa cuenta. Si los dejas en este teléfono, siguen solo en este dispositivo.",
   "localFlightsMoveToAccountAction": "Guardar en mi cuenta",
   "localFlightsKeepOnPhoneAction": "Dejarlos en este teléfono",
   "localFlightDeleteTooltip": "Eliminar vuelo",
@@ -614,7 +615,6 @@
     }
   },
   "importGpxButton": "Importar GPX",
-  "importGpxGuestPrompt": "Inicia sesión para importar vuelos",
   "importGpxInvalid": "El archivo no es un GPX válido",
   "importGpxSessionExpired": "Tu sesión expiró, vuelve a iniciar sesión",
   "importGpxAlreadyImported": "Este vuelo ya estaba importado",
@@ -638,6 +638,15 @@
   "@importGpxLocalQuota": {
     "placeholders": {
       "maxMb": {"type": "int"}
+    }
+  },
+  "importGpxSavedOnDevice": "Vuelo guardado en este teléfono.",
+  "importGpxSaveFailed": "No se pudo guardar el vuelo en este teléfono. Inténtalo de nuevo.",
+  "importGpxGuestQuota": "No tienes espacio para otro GPX en este dispositivo (máx. {maxMb} MB y {maxCount} vuelos).",
+  "@importGpxGuestQuota": {
+    "placeholders": {
+      "maxMb": {"type": "int"},
+      "maxCount": {"type": "int"}
     }
   },
   "@@locale": "es"

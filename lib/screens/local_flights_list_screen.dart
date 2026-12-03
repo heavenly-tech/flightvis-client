@@ -125,7 +125,10 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
         tail: sanitized,
         clearLastUploadRejectReason: true,
       );
-      await widget.store.save(updated, bucket: widget.accountBucket);
+      await widget.store.updateFlightStatus(
+        updated,
+        bucket: widget.accountBucket,
+      );
     }
     setState(() => _busy = true);
     try {
@@ -314,10 +317,19 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     if (_busy || !_isSignedInBucket || _unacknowledgedGuestIds.isEmpty) return;
     setState(() => _busy = true);
     try {
-      await widget.store.moveFlights(
-        fromBucket: LocalFlightStore.guestBucket,
-        toBucket: widget.accountBucket,
+      await LocalFlightMigration.moveGuestFlightsToAccount(
+        store: widget.store,
+        accountBucket: widget.accountBucket,
         flightIds: _unacknowledgedGuestIds,
+        uploadBytes: ({
+          required List<int> gpxBytes,
+          required String flightUuid,
+          String? tail,
+        }) => widget.repo.client.importMeFlightBytes(
+          gpxBytes: gpxBytes,
+          flightUuid: flightUuid,
+          tail: tail,
+        ),
       );
       await _load();
     } finally {
@@ -471,12 +483,24 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    l10n.localFlightsGuestBannerTitle(guestCount),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSecondaryContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.localFlightsGuestBannerTitle(guestCount),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSecondaryContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        l10n.localFlightsGuestBannerBody,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
