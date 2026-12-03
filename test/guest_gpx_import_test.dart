@@ -18,6 +18,7 @@ import 'package:flight_vis/services/gpx_document_picker.dart';
 import 'package:flight_vis/services/gpx_import_limits.dart';
 import 'package:flight_vis/services/imported_gpx_library.dart';
 import 'package:flight_vis/services/local_gpx_export.dart';
+import 'package:flight_vis/storage/gpx_flight_codec.dart';
 import 'package:flight_vis/services/stored_track.dart';
 import 'package:flight_vis/storage/gpx_import_idempotency_store.dart';
 import 'package:flight_vis/storage/imported_gpx_quota.dart';
@@ -404,6 +405,51 @@ void main() {
     },
   );
 
+  test('guest export redacts FlightVis ids and leaves the stored file', () async {
+    final store = InMemoryLocalFlightStore();
+    final source = sampleLocalFlight(
+      'guest-fv',
+      'CC-DEMO',
+      1700000000000,
+      flightUuid: _uuid,
+      fixes: const [
+        LocalFix(timeMs: 1700000000123, latitude: 1.5, longitude: 2.5),
+      ],
+    ).copyWith(boundAccountBucket: 'acct_should_not_leak');
+    final xml = GpxFlightCodec.encode(
+      source,
+      accountBucket: 'acct_should_not_leak',
+    );
+    expect(xml, contains('flightUuid="$_uuid"'));
+    expect(xml, contains('boundAccountBucket="acct_should_not_leak"'));
+    expect(
+      await persistImportedGpx(
+        store: store,
+        flightId: _uuid,
+        flightUuid: _uuid,
+        bytes: utf8.encode(xml),
+        onDeviceOnly: true,
+      ),
+      ImportedGpxWrite.saved,
+    );
+    final listed = await store.listFlights(
+      bucket: LocalFlightStore.guestBucket,
+    );
+    final track = await LocalGpxExport().loadTrack(
+      flight: listed.single,
+      store: store,
+      storageBucket: LocalFlightStore.guestBucket,
+    );
+    final exported = track.bytesForExport();
+    expect(exported, GpxFlightCodec.redactForExport(xml));
+    expect(exported, isNot(contains('flightUuid')));
+    expect(exported, isNot(contains('acct_should_not_leak')));
+    expect(exported, isNot(contains('boundAccountBucket')));
+    expect(exported, contains('lat="1.5"'));
+    expect(exported, contains('lon="2.5"'));
+    expect(await store.readGpxXml(_uuid), xml);
+  });
+
   test(
     'logout keeps the guest idempotency row and drops account rows',
     () async {
@@ -663,12 +709,17 @@ class _RecordingExporter implements GpxExporter {
   }
 
   @override
-  Future<void> share(StoredTrack track) async {
+  Future<void> share(StoredTrack track, {Rect? sharePositionOrigin}) async {
     shared = track;
   }
 
   @override
-  Future<String?> saveToDownloads(StoredTrack track) async => null;
+  Future<GpxSaveOutcome> saveToDownloads(
+    StoredTrack track, {
+    Rect? sharePositionOrigin,
+  }) async {
+    return const GpxSaveOutcome(GpxSaveKind.cancelled);
+  }
 }
 
 class _FakeSecure extends SecureStore {
