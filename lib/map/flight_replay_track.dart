@@ -115,6 +115,24 @@ class FlightReplayTrack {
     return ms;
   }
 
+  /// How many samples have a timestamp strictly before [timeMs].
+  ///
+  /// Binary search. Replay samples are non-decreasing, so this is the prefix
+  /// the playhead has already passed.
+  int countStrictlyBefore(int timeMs) {
+    var lo = 0;
+    var hi = samples.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (samples[mid].timeMs! < timeMs) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
   /// Position at [elapsed], linearly interpolated across gaps.
   FlightTrackSample sampleAt(Duration elapsed) {
     final timeMs = timeMsAt(elapsed);
@@ -152,20 +170,13 @@ class FlightReplayTrack {
   }
 
   /// Samples up to and including the interpolated playhead.
+  ///
+  /// Prefer [ReplayTrailBuffer.sync] on the playback tick. This copies the
+  /// prefix and is for one-shot reads.
   List<FlightTrackSample> trailThrough(Duration elapsed) {
-    final tip = sampleAt(elapsed);
-    final timeMs = tip.timeMs!;
-    final prior = <FlightTrackSample>[
-      for (final sample in samples)
-        if (sample.timeMs! < timeMs) sample,
-    ];
-    if (prior.isNotEmpty &&
-        prior.last.timeMs == tip.timeMs &&
-        prior.last.latitude == tip.latitude &&
-        prior.last.longitude == tip.longitude) {
-      return prior;
-    }
-    return <FlightTrackSample>[...prior, tip];
+    final buffer = ReplayTrailBuffer(samples);
+    buffer.sync(this, elapsed);
+    return List<FlightTrackSample>.of(buffer.points);
   }
 
   /// Full route traced out and back so the last point is the departure.
@@ -292,6 +303,61 @@ FlightReplayTrack? replayTrackFromGpxXml(
         ),
     ],
   );
+}
+
+/// Growing trail for one playhead. Each [sync] appends only the samples the
+/// playhead newly passed, and moves the interpolated tip in place.
+class ReplayTrailBuffer {
+  ReplayTrailBuffer(this.samples);
+
+  final List<FlightTrackSample> samples;
+  final List<FlightTrackSample> points = <FlightTrackSample>[];
+  int storedCount = 0;
+
+  /// Brings [points] in line with [elapsed].
+  ///
+  /// Returns the samples appended since the previous call, including a moved
+  /// tip. Returns null when the playhead jumped backward and [points] was
+  /// rebuilt from the start of the track.
+  List<FlightTrackSample>? sync(FlightReplayTrack track, Duration elapsed) {
+    final timeMs = track.timeMsAt(elapsed);
+    final prefix = track.countStrictlyBefore(timeMs);
+    final tip = track.sampleAt(elapsed);
+    final rewound = prefix < storedCount;
+    if (rewound) {
+      points.clear();
+      storedCount = 0;
+    }
+    final added = rewound ? null : <FlightTrackSample>[];
+    while (storedCount < prefix) {
+      final sample = samples[storedCount++];
+      points.add(sample);
+      added?.add(sample);
+    }
+    final tipAlreadyStored =
+        points.length == storedCount &&
+        storedCount > 0 &&
+        points[storedCount - 1].timeMs == tip.timeMs &&
+        points[storedCount - 1].latitude == tip.latitude &&
+        points[storedCount - 1].longitude == tip.longitude;
+    if (tipAlreadyStored) {
+      if (points.length > storedCount) {
+        points.removeRange(storedCount, points.length);
+      }
+      return added ?? List<FlightTrackSample>.of(points);
+    }
+    if (points.length == storedCount) {
+      points.add(tip);
+      added?.add(tip);
+    } else {
+      points[storedCount] = tip;
+      if (points.length > storedCount + 1) {
+        points.removeRange(storedCount + 1, points.length);
+      }
+      added?.add(tip);
+    }
+    return added ?? List<FlightTrackSample>.of(points);
+  }
 }
 
 double? _initialBearing(FlightTrackSample start, FlightTrackSample end) {

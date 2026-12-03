@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../ci_test_keys.dart';
 import '../map/flight_replay_controller.dart';
+import '../map/flight_replay_track.dart';
 import '../map/globe_bridge.dart';
 import '../map/map_tile_config.dart';
 import '../map/trail_styles.dart';
@@ -49,6 +50,19 @@ class FlightReplayMap extends StatefulWidget {
 class _FlightReplayMapState extends State<FlightReplayMap> {
   final MapController _mapController = MapController();
   bool _mapReady = false;
+  List<LatLng>? _routePoints;
+  LatLng? _routeCenter;
+  String? _routeTrackId;
+  final List<LatLng> _playedPoints = <LatLng>[];
+  int _playedStored = 0;
+  String? _playedTrackId;
+  List<GlobeBridgeFlight>? _overviewFlights;
+  String? _overviewTrackId;
+  final List<GlobeBridgePoint> _followPoints = <GlobeBridgePoint>[];
+  GlobeBridgeFlight? _followFlight;
+  int _followStored = 0;
+  int _followAccepted = 0;
+  String? _followTrackId;
 
   @override
   void initState() {
@@ -62,6 +76,10 @@ class _FlightReplayMapState extends State<FlightReplayMap> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onPlayhead);
       widget.controller.addListener(_onPlayhead);
+      _routePoints = null;
+      _overviewFlights = null;
+      _resetPlayed();
+      _resetFollow();
     }
     if (!widget.is3d &&
         (oldWidget.is3d || oldWidget.followPlayhead != widget.followPlayhead)) {
@@ -118,20 +136,157 @@ class _FlightReplayMapState extends State<FlightReplayMap> {
   }
 
   List<GlobeBridgeFlight> _globeFlights() {
+    if (!widget.followPlayhead) return _cachedOverview();
+    _syncFollowBridge();
+    final flight = _followFlight;
+    if (flight == null) return const [];
+    return <GlobeBridgeFlight>[flight];
+  }
+
+  List<GlobeBridgeFlight> _cachedOverview() {
     final track = widget.controller.track;
-    final samples =
-        widget.followPlayhead
-            ? widget.controller.trailSoFar
-            : track.openingFrameSamples();
-    return buildGlobeBridgeFlights(
+    if (_overviewFlights != null && _overviewTrackId == track.id) {
+      return _overviewFlights!;
+    }
+    _overviewTrackId = track.id;
+    _overviewFlights = buildGlobeBridgeFlights(
       showOwn: true,
       ownFlightId: track.id,
       ownTail: track.tail,
       ownTailSource: 'pilot',
-      ownTrailPoints: [for (final sample in samples) sample.toLocalFix()],
+      ownTrailPoints: [
+        for (final sample in track.openingFrameSamples()) sample.toLocalFix(),
+      ],
       includeClub: false,
       includePublic: false,
     );
+    return _overviewFlights!;
+  }
+
+  void _resetFollow() {
+    _followPoints.clear();
+    _followFlight = null;
+    _followStored = 0;
+    _followAccepted = 0;
+    _followTrackId = null;
+  }
+
+  void _syncFollowBridge() {
+    final track = widget.controller.track;
+    final timeMs = track.timeMsAt(widget.controller.position);
+    final prefix = track.countStrictlyBefore(timeMs);
+    if (_followTrackId != track.id || prefix < _followStored) {
+      _resetFollow();
+      _followTrackId = track.id;
+    }
+    if (_followPoints.length > _followAccepted) {
+      _followPoints.removeRange(_followAccepted, _followPoints.length);
+    }
+    final samples = track.samples;
+    while (_followStored < prefix) {
+      final point = _bridgePoint(samples[_followStored]);
+      _followStored++;
+      if (point == null) continue;
+      _followPoints.add(point);
+      _followAccepted++;
+    }
+    final tip = widget.controller.playhead;
+    final tipPoint = _bridgePoint(tip);
+    final duplicateTip =
+        tipPoint != null &&
+        _followAccepted > 0 &&
+        _sameBridgePoint(_followPoints[_followAccepted - 1], tipPoint);
+    if (tipPoint != null && !duplicateTip) {
+      _followPoints.add(tipPoint);
+    }
+    if (_followPoints.isEmpty) return;
+    _followFlight ??= _flightShell();
+  }
+
+  GlobeBridgePoint? _bridgePoint(FlightTrackSample sample) {
+    return GlobeBridgePoint.tryCreate(
+      timeMs: sample.timeMs ?? 0,
+      latitude: sample.latitude,
+      longitude: sample.longitude,
+      altitudeMeters: sample.altitudeMeters,
+    );
+  }
+
+  bool _sameBridgePoint(GlobeBridgePoint a, GlobeBridgePoint b) {
+    return a.timeMs == b.timeMs &&
+        a.latitude == b.latitude &&
+        a.longitude == b.longitude;
+  }
+
+  GlobeBridgeFlight _flightShell() {
+    final track = widget.controller.track;
+    final id = sanitizeGlobeBridgeId(track.id) ?? 'replay';
+    final tail =
+        sanitizeGlobeBridgeTail(track.tail) ??
+        globeBridgeLocalOwnTailPlaceholder;
+    return GlobeBridgeFlight(
+      id: id,
+      tail: tail,
+      tailSource: 'pilot',
+      layer: 'own',
+      points: _followPoints,
+    );
+  }
+
+  void _resetPlayed() {
+    _playedPoints.clear();
+    _playedStored = 0;
+    _playedTrackId = null;
+  }
+
+  void _syncPlayedTrail() {
+    final track = widget.controller.track;
+    final timeMs = track.timeMsAt(widget.controller.position);
+    final prefix = track.countStrictlyBefore(timeMs);
+    if (_playedTrackId != track.id || prefix < _playedStored) {
+      _resetPlayed();
+      _playedTrackId = track.id;
+    }
+    final samples = track.samples;
+    while (_playedStored < prefix) {
+      final sample = samples[_playedStored++];
+      _playedPoints.add(LatLng(sample.latitude, sample.longitude));
+    }
+    final tip = widget.controller.playhead;
+    final tipPoint = LatLng(tip.latitude, tip.longitude);
+    final sameAsLastStored =
+        _playedPoints.length == _playedStored &&
+        _playedStored > 0 &&
+        _playedPoints[_playedStored - 1].latitude == tip.latitude &&
+        _playedPoints[_playedStored - 1].longitude == tip.longitude;
+    if (sameAsLastStored) {
+      if (_playedPoints.length > _playedStored) {
+        _playedPoints.removeRange(_playedStored, _playedPoints.length);
+      }
+      return;
+    }
+    if (_playedPoints.length == _playedStored) {
+      _playedPoints.add(tipPoint);
+    } else {
+      _playedPoints[_playedStored] = tipPoint;
+      if (_playedPoints.length > _playedStored + 1) {
+        _playedPoints.removeRange(_playedStored + 1, _playedPoints.length);
+      }
+    }
+  }
+
+  List<LatLng> _cachedRoute() {
+    final track = widget.controller.track;
+    if (_routePoints != null && _routeTrackId == track.id) {
+      return _routePoints!;
+    }
+    _routeTrackId = track.id;
+    _routePoints = <LatLng>[
+      for (final sample in track.samples)
+        LatLng(sample.latitude, sample.longitude),
+    ];
+    _routeCenter = _average(_routePoints!);
+    return _routePoints!;
   }
 
   @override
@@ -164,16 +319,12 @@ class _FlightReplayMapState extends State<FlightReplayMap> {
 
   Widget _build2d(BuildContext context) {
     final theme = Theme.of(context);
-    final track = widget.controller.track;
     final playhead = widget.controller.playhead;
-    final trail = widget.controller.trailSoFar;
+    _syncPlayedTrail();
     final tileProvider =
         widget.tileProvider ?? TrackingMapTestHooks.tileProviderOverride;
-    final fullPoints = [
-      for (final sample in track.samples)
-        LatLng(sample.latitude, sample.longitude),
-    ];
-    final center = _average(fullPoints);
+    final fullPoints = _cachedRoute();
+    final center = _routeCenter ?? _average(fullPoints);
 
     return FlutterMap(
       key: FlightVisTestKeys.trackingMap,
@@ -210,16 +361,20 @@ class _FlightReplayMapState extends State<FlightReplayMap> {
               ),
             ],
           ),
-        if (trail.length >= 2)
+        if (_playedPoints.length >= 2)
           PolylineLayer(
-            polylines: buildFadedTrailPolylines(
-              points: [
-                for (final sample in trail)
-                  LatLng(sample.latitude, sample.longitude),
-              ],
-              timestampsMs: [for (final sample in trail) sample.timeMs ?? 0],
-              kind: MapTrailKind.own,
-            ),
+            polylines: [
+              Polyline(
+                points: _playedPoints,
+                strokeWidth: 7,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
+              Polyline(
+                points: _playedPoints,
+                strokeWidth: 5,
+                color: TrailPalette.ownColor,
+              ),
+            ],
           ),
         MarkerLayer(
           markers: [

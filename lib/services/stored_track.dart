@@ -11,13 +11,13 @@ import '../storage/gpx_flight_codec.dart';
 /// still has it.
 ///
 /// Export bytes, in order:
-/// 1. [originalGpxXml] when that document contains track points (as-is, no
-///    rewrite — timestamps and every other byte stay).
-/// 2. Otherwise [storedGpxXml] when that on-disk file contains points (also
-///    as-is). Recordings are already [GpxFlightCodec] output, so this is the
-///    stored track with nothing dropped.
-/// 3. Otherwise a faithful GPX 1.1 re-serialization of [fixes] when the file
-///    is missing but the in-memory track remains.
+/// 1. [originalGpxXml] when that document contains track points. A foreign
+///    file is copied unchanged. A FlightVis document loses internal ids
+///    ([GpxFlightCodec.redactForExport]) and keeps every track byte.
+/// 2. Otherwise [storedGpxXml] when that on-disk file contains points, with
+///    the same redaction. The library file itself is not rewritten.
+/// 3. Otherwise a GPX 1.1 re-serialization of [fixes] in
+///    [GpxEncodeMode.export] when the file is missing but the track remains.
 ///
 /// There is no authenticated download of a finished flight's track on the
 /// API client: `myFlights` is metadata only, and live-trail polling is a
@@ -65,8 +65,8 @@ class StoredTrack {
   /// Imported GPX kept verbatim. Exported unchanged when it has points.
   final String? originalGpxXml;
 
-  /// On-disk library GPX (`LocalFlightStore.readGpxXml`). Exported unchanged
-  /// when it has points and no [originalGpxXml] is set.
+  /// On-disk library GPX (`LocalFlightStore.readGpxXml`). Exported with
+  /// internal ids removed when it has points and no [originalGpxXml] is set.
   final String? storedGpxXml;
 
   /// True when this flight is known on the server (live id, remote id, or a
@@ -77,13 +77,19 @@ class StoredTrack {
   final LocalFlight? flight;
 
   /// GPX to write, or null when there is no local track.
+  ///
+  /// Internal account, club, server, and upload fields are not included.
   String? bytesForExport() {
     final original = originalGpxXml;
-    if (original != null && gpxDocumentHasPoints(original)) return original;
+    if (original != null && gpxDocumentHasPoints(original)) {
+      return GpxFlightCodec.redactForExport(original);
+    }
     final stored = storedGpxXml;
-    if (stored != null && gpxDocumentHasPoints(stored)) return stored;
+    if (stored != null && gpxDocumentHasPoints(stored)) {
+      return GpxFlightCodec.redactForExport(stored);
+    }
     if (fixes.isNotEmpty) {
-      return GpxFlightCodec.encode(_sourceFlight());
+      return GpxFlightCodec.encode(_sourceFlight(), mode: GpxEncodeMode.export);
     }
     return null;
   }
