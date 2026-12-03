@@ -358,10 +358,13 @@ void main() {
       expect(saved.single.fixes, hasLength(2));
       expect(saved.single.endedAtMs, greaterThanOrEqualTo(saved.single.startedAtMs));
 
-      // Verify "Mis vuelos locales" displays the saved flight and opens static map.
+      // Verify "Mis vuelos" displays the saved flight and opens static map.
+      expect(find.text('Mis vuelos'), findsOneWidget);
+      expect(find.text('Mis vuelos locales'), findsNothing);
       await tester.tap(find.byKey(FlightVisTestKeys.hubLocalFlights));
       await tester.pumpAndSettle();
       expect(find.byKey(FlightVisTestKeys.localFlightsListScreen), findsOneWidget);
+      expect(find.text('Mis vuelos'), findsOneWidget);
       expect(find.text('CC-LOC'), findsOneWidget);
       await tester.tap(find.text('CC-LOC'));
       await tester.pumpAndSettle();
@@ -1176,12 +1179,13 @@ void main() {
         isEmpty,
       );
 
-      // Logout -> guest cannot see pilot A's tracks in "Mis vuelos locales".
+      // Logout -> guest cannot see pilot A's tracks in "Mis vuelos".
       await tester.tap(find.byIcon(Icons.logout));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(FlightVisTestKeys.hubLocalFlights));
       await tester.pumpAndSettle();
       expect(find.text('CC-GST'), findsNothing);
+      expect(find.text('Mis vuelos'), findsOneWidget);
       expect(
         find.text('Todavía no tienes vuelos guardados en este teléfono.'),
         findsOneWidget,
@@ -1926,7 +1930,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(FlightVisTestKeys.localFlightsLegacyDialog), findsOneWidget);
 
-      // Dismiss dialog again, then adopt via the legacy banner in "Mis vuelos locales".
+      // Dismiss dialog again, then adopt via the legacy banner in "Mis vuelos".
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
       await loginA2;
