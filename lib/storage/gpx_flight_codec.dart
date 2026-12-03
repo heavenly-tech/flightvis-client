@@ -1,5 +1,8 @@
 import 'dart:io';
 
+import 'package:xml/xml.dart';
+import 'package:xml/xml_events.dart';
+
 import '../map/own_trail_buffer.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
@@ -320,30 +323,103 @@ abstract final class GpxFlightCodec {
 
   static bool _looksComplete(String raw) => raw.trimRight().endsWith('</gpx>');
 
-  static final RegExp _flightTag = RegExp(r'<fv:flight\b([^>]*)/?>');
-
   /// Attribute names that identify the account, the club, the server row, or
   /// why an upload was rejected. They stay in [GpxEncodeMode.storage] files
   /// and are removed from anything a pilot exports.
-  static final RegExp _sensitiveExportAttr = RegExp(
-    r'''[\s\n]+(?:flightUuid|remoteFlightId|serverFlightId|boundAccountBucket|storageBucket|uploadPermanentFailure|uploadRejectReason|syncState|uploaded|clubId|id)="[^"]*"''',
-  );
+  static const Set<String> _sensitiveExportNames = {
+    'flightUuid',
+    'remoteFlightId',
+    'serverFlightId',
+    'boundAccountBucket',
+    'storageBucket',
+    'uploadPermanentFailure',
+    'uploadRejectReason',
+    'syncState',
+    'uploaded',
+    'clubId',
+    'id',
+  };
 
   /// Returns [xml] with internal `fv:flight` fields removed.
   ///
-  /// Track points, timestamps, elevation, speed, course, and the
-  /// callsign/registration (`tail`, `fv:aircraftId`) stay byte for byte.
-  /// A document with no `fv:flight` element is returned unchanged.
+  /// The element is parsed and written again with package:xml, so a
+  /// self-closing tag stays well-formed and quotes or `>` inside an attribute
+  /// value are not treated as markup. Bytes outside that element, including
+  /// every track point, are left as they were. A document with no `fv:flight`
+  /// element is returned unchanged.
   static String redactForExport(String xml) {
     if (!xml.contains('<fv:flight')) return xml;
-    return xml.replaceAllMapped(_flightTag, (match) {
-      final attrs = (match.group(1) ?? '').replaceAll(_sensitiveExportAttr, '');
-      final raw = match.group(0)!;
-      final selfClosing = raw.trimRight().endsWith('/>');
-      if (attrs.trim().isEmpty) return '';
-      final spaced = attrs.startsWith(RegExp(r'\s')) ? attrs : ' $attrs';
-      return selfClosing ? '<fv:flight$spaced/>' : '<fv:flight$spaced>';
-    });
+    final Iterable<XmlEvent> events;
+    try {
+      events = parseEvents(xml, validateNesting: true, withLocation: true);
+    } on XmlException {
+      return xml;
+    }
+    final spans = <_ExportTagSpan>[];
+    try {
+      for (final event in events) {
+        if (event is! XmlStartElementEvent || event.name != 'fv:flight') {
+          continue;
+        }
+        final start = event.start;
+        final stop = event.stop;
+        if (start == null || stop == null || stop < start) continue;
+        final kept = <XmlAttribute>[
+          for (final attr in event.attributes)
+            if (!_sensitiveExportNames.contains(_attrLocalName(attr.name)))
+              XmlAttribute(XmlName.fromString(attr.name), attr.value),
+        ];
+        spans.add(
+          _ExportTagSpan(
+            start,
+            stop,
+            _serializedFlightTag(kept, selfClosing: event.isSelfClosing),
+          ),
+        );
+      }
+    } on XmlException {
+      return xml;
+    }
+    if (spans.isEmpty) return xml;
+    final buf = StringBuffer();
+    var cursor = 0;
+    for (final span in spans) {
+      if (span.start < cursor || span.stop > xml.length) return xml;
+      buf
+        ..write(xml.substring(cursor, span.start))
+        ..write(span.replacement);
+      cursor = span.stop;
+    }
+    buf.write(xml.substring(cursor));
+    return buf.toString();
+  }
+
+  static String _attrLocalName(String qualified) {
+    final colon = qualified.indexOf(':');
+    if (colon < 0 || colon == qualified.length - 1) return qualified;
+    return qualified.substring(colon + 1);
+  }
+
+  /// Writes only the start tag. A non-empty element keeps its existing close
+  /// tag in the surrounding document.
+  static String _serializedFlightTag(
+    List<XmlAttribute> attributes, {
+    required bool selfClosing,
+  }) {
+    if (attributes.isEmpty && selfClosing) return '';
+    final element = XmlElement(
+      XmlName.fromString('fv:flight'),
+      attributes,
+      const [],
+      selfClosing,
+    );
+    final written = element.toXmlString();
+    if (selfClosing) return written;
+    const closer = '</fv:flight>';
+    if (written.endsWith(closer)) {
+      return written.substring(0, written.length - closer.length);
+    }
+    return written;
   }
 
   static String? _attr(String attrs, String name) {
@@ -485,4 +561,12 @@ class GpxParseResult {
   final LocalFlight? flight;
   final bool truncatedRecovery;
   final int recoveredPointCount;
+}
+
+class _ExportTagSpan {
+  const _ExportTagSpan(this.start, this.stop, this.replacement);
+
+  final int start;
+  final int stop;
+  final String replacement;
 }

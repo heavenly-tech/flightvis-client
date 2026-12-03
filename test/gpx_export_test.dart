@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flight_vis/api/flight_vis_client.dart';
@@ -8,6 +9,8 @@ import 'package:flight_vis/models/local_flight.dart';
 import 'package:flight_vis/models/local_flight_cloud_sync.dart';
 import 'package:flight_vis/screens/local_flights_list_screen.dart';
 import 'package:flight_vis/services/app_repository.dart';
+import 'package:flight_vis/services/gpx_document_check.dart';
+import 'package:flight_vis/services/imported_gpx_library.dart';
 import 'package:flight_vis/services/local_gpx_export.dart';
 import 'package:flight_vis/services/stored_track.dart';
 import 'package:flight_vis/storage/gpx_flight_codec.dart';
@@ -15,6 +18,7 @@ import 'package:flight_vis/storage/local_flight_store.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
 import 'package:flight_vis/storage/secure_store.dart';
 import 'package:flutter/material.dart';
+import 'package:xml/xml.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -277,6 +281,89 @@ void main() {
       ]) {
         expect(exported, isNot(contains(secret)), reason: secret);
       }
+      expect(exported, isNot(contains('//>')));
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+    });
+
+    test('self-closing fv:flight stays importable after redaction', () {
+      final stored = GpxFlightCodec.encode(_flight());
+      expect(stored, contains('<fv:flight'));
+      expect(stored.trimRight(), contains('/>'));
+      final exported = StoredTrack.fromFlight(
+        _flight(),
+        storedGpxXml: stored,
+      ).bytesForExport()!;
+      expect(exported, isNot(contains('//>')));
+      expect(exported, contains('<trkpt'));
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+      final flight = XmlDocument.parse(
+        exported,
+      ).findAllElements('fv:flight').single;
+      expect(flight.getAttribute('tail'), 'CC-TST');
+      expect(flight.getAttribute('flightUuid'), isNull);
+      expect(flight.getAttribute('id'), isNull);
+    });
+
+    test('redacts single-quoted attributes and values that contain >', () {
+      const xml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="synthetic" xmlns="http://www.topografix.com/GPX/1/1" xmlns:fv="https://flight.heavenly.cl/xmlns/gpx/1">
+  <metadata><extensions>
+    <fv:flight id='secret-id' flightUuid='11111111-1111-4111-8111-111111111111' clubId='club>secret' tail='CC>TST' startedAtMs='1700000000000'/>
+  </extensions></metadata>
+  <trk><trkseg>
+    <trkpt lat="1.25" lon="2.5"><ele>10</ele><time>2023-11-14T22:13:20.123Z</time></trkpt>
+  </trkseg></trk>
+</gpx>
+''';
+      final exported = GpxFlightCodec.redactForExport(xml);
+      expect(exported, contains('<trkpt lat="1.25" lon="2.5">'));
+      expect(exported, isNot(contains('secret-id')));
+      expect(exported, isNot(contains('flightUuid')));
+      expect(exported, isNot(contains('club>secret')));
+      expect(exported, isNot(contains('//>')));
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+      final flight = XmlDocument.parse(
+        exported,
+      ).findAllElements('fv:flight').single;
+      expect(flight.getAttribute('tail'), 'CC>TST');
+      expect(flight.getAttribute('startedAtMs'), '1700000000000');
+      expect(flight.getAttribute('clubId'), isNull);
+    });
+
+    test('exported GPX imports through the library importer', () async {
+      final stored = GpxFlightCodec.encode(
+        _flight().copyWith(clubId: 'club-secret', serverFlightId: 'srv-1'),
+      );
+      final exported = StoredTrack.fromFlight(
+        _flight(),
+        storedGpxXml: stored,
+      ).bytesForExport()!;
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+      final temp = await Directory.systemTemp.createTemp('gpx_reimport_');
+      addTearDown(() => temp.delete(recursive: true));
+      final store = FileLocalFlightStore(directoryProvider: () async => temp);
+      const bucket = 'acct_example';
+      expect(
+        await persistImportedGpx(
+          store: store,
+          flightId: 'reimport-1',
+          flightUuid: '22222222-2222-4222-8222-222222222222',
+          bytes: utf8.encode(exported),
+          bucket: bucket,
+        ),
+        isTrue,
+      );
+      final flight = await store.getFlight('reimport-1', bucket: bucket);
+      expect(flight, isNotNull);
+      expect(flight!.fixes, hasLength(1));
+      expect(flight.fixes.single.latitude, 1.25);
+      expect(flight.fixes.single.longitude, 2.5);
+      expect(flight.tail, 'CC-TST');
+      final saved = await store.readGpxXml('reimport-1', bucket: bucket);
+      expect(saved, isNot(contains('flightUuid')));
+      expect(saved, isNot(contains('club-secret')));
+      expect(saved, isNot(contains('//>')));
     });
 
     test('synced flight with no points has nothing to export', () async {
