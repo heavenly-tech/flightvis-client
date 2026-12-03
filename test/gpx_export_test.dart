@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flight_vis/api/flight_vis_client.dart';
@@ -8,13 +9,17 @@ import 'package:flight_vis/models/local_flight.dart';
 import 'package:flight_vis/models/local_flight_cloud_sync.dart';
 import 'package:flight_vis/screens/local_flights_list_screen.dart';
 import 'package:flight_vis/services/app_repository.dart';
+import 'package:flight_vis/services/gpx_document_check.dart';
+import 'package:flight_vis/services/imported_gpx_library.dart';
 import 'package:flight_vis/services/local_gpx_export.dart';
 import 'package:flight_vis/services/stored_track.dart';
 import 'package:flight_vis/storage/gpx_flight_codec.dart';
+import 'package:flight_vis/storage/imported_gpx_quota.dart';
 import 'package:flight_vis/storage/local_flight_store.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
 import 'package:flight_vis/storage/secure_store.dart';
 import 'package:flutter/material.dart';
+import 'package:xml/xml.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -223,11 +228,143 @@ void main() {
       );
       final xml = loaded.bytesForExport()!;
       expect(xml, contains('<time>2023-11-14T22:13:20.123Z</time>'));
-      final decoded = GpxFlightCodec.decode(xml).flight!;
-      expect(decoded.fixes.single.timeMs, _pointMs);
-      expect(decoded.fixes.single.altitude, 320.5);
-      expect(decoded.fixes.single.speed, 12.25);
-      expect(decoded.fixes.single.bearing, 90.5);
+      expect(xml, contains('<ele>320.5</ele>'));
+      expect(xml, contains('speed="12.25"'));
+      expect(xml, contains('course="90.5"'));
+      expect(xml, contains('CC-TST'));
+      expect(xml, isNot(contains('flightUuid')));
+      expect(xml, isNot(contains('11111111-1111-4111-8111-111111111111')));
+      expect(xml, isNot(contains('syncState')));
+      expect(xml, isNot(contains('uploaded=')));
+    });
+
+    test('stored FlightVis GPX drops internal ids and keeps the track', () {
+      final flight = _flight().copyWith(
+        clubId: 'club-secret',
+        serverFlightId: 'srv-1',
+        remoteFlightId: 'rem-1',
+        boundAccountBucket: 'acct_secret',
+        lastUploadRejectReason: 'not_owner',
+        cloudUploadPermanentFailure: true,
+      );
+      final stored = GpxFlightCodec.encode(
+        flight,
+        accountBucket: 'acct_secret',
+      );
+      expect(stored, contains('flightUuid='));
+      expect(stored, contains('club-secret'));
+      expect(GpxFlightCodec.decode(stored).flight!.clubId, 'club-secret');
+      final exported =
+          StoredTrack.fromFlight(
+            flight,
+            storedGpxXml: stored,
+          ).bytesForExport()!;
+      expect(exported, contains('<trkpt'));
+      expect(exported, contains('<ele>320.5</ele>'));
+      expect(exported, contains('2023-11-14T22:13:20.123Z'));
+      expect(exported, contains('tail="CC-TST"'));
+      for (final secret in const [
+        'flightUuid',
+        '11111111-1111-4111-8111-111111111111',
+        'club-secret',
+        'srv-1',
+        'rem-1',
+        'acct_secret',
+        'not_owner',
+        'synthetic-1',
+        'uploadRejectReason',
+        'boundAccountBucket',
+        'storageBucket',
+        'serverFlightId',
+        'remoteFlightId',
+        'uploadPermanentFailure',
+        'syncState',
+      ]) {
+        expect(exported, isNot(contains(secret)), reason: secret);
+      }
+      expect(exported, isNot(contains('//>')));
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+    });
+
+    test('self-closing fv:flight stays importable after redaction', () {
+      final stored = GpxFlightCodec.encode(_flight());
+      expect(stored, contains('<fv:flight'));
+      expect(stored.trimRight(), contains('/>'));
+      final exported = StoredTrack.fromFlight(
+        _flight(),
+        storedGpxXml: stored,
+      ).bytesForExport()!;
+      expect(exported, isNot(contains('//>')));
+      expect(exported, contains('<trkpt'));
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+      final flight = XmlDocument.parse(
+        exported,
+      ).findAllElements('fv:flight').single;
+      expect(flight.getAttribute('tail'), 'CC-TST');
+      expect(flight.getAttribute('flightUuid'), isNull);
+      expect(flight.getAttribute('id'), isNull);
+    });
+
+    test('redacts single-quoted attributes and values that contain >', () {
+      const xml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="synthetic" xmlns="http://www.topografix.com/GPX/1/1" xmlns:fv="https://flight.heavenly.cl/xmlns/gpx/1">
+  <metadata><extensions>
+    <fv:flight id='secret-id' flightUuid='11111111-1111-4111-8111-111111111111' clubId='club>secret' tail='CC>TST' startedAtMs='1700000000000'/>
+  </extensions></metadata>
+  <trk><trkseg>
+    <trkpt lat="1.25" lon="2.5"><ele>10</ele><time>2023-11-14T22:13:20.123Z</time></trkpt>
+  </trkseg></trk>
+</gpx>
+''';
+      final exported = GpxFlightCodec.redactForExport(xml);
+      expect(exported, contains('<trkpt lat="1.25" lon="2.5">'));
+      expect(exported, isNot(contains('secret-id')));
+      expect(exported, isNot(contains('flightUuid')));
+      expect(exported, isNot(contains('club>secret')));
+      expect(exported, isNot(contains('//>')));
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+      final flight = XmlDocument.parse(
+        exported,
+      ).findAllElements('fv:flight').single;
+      expect(flight.getAttribute('tail'), 'CC>TST');
+      expect(flight.getAttribute('startedAtMs'), '1700000000000');
+      expect(flight.getAttribute('clubId'), isNull);
+    });
+
+    test('exported GPX imports through the library importer', () async {
+      final stored = GpxFlightCodec.encode(
+        _flight().copyWith(clubId: 'club-secret', serverFlightId: 'srv-1'),
+      );
+      final exported = StoredTrack.fromFlight(
+        _flight(),
+        storedGpxXml: stored,
+      ).bytesForExport()!;
+      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+      final temp = await Directory.systemTemp.createTemp('gpx_reimport_');
+      addTearDown(() => temp.delete(recursive: true));
+      final store = FileLocalFlightStore(directoryProvider: () async => temp);
+      const bucket = 'acct_example';
+      expect(
+        await persistImportedGpx(
+          store: store,
+          flightId: 'reimport-1',
+          flightUuid: '22222222-2222-4222-8222-222222222222',
+          bytes: utf8.encode(exported),
+          bucket: bucket,
+        ),
+        ImportedGpxWrite.saved,
+      );
+      final flight = await store.loadFlightForOpen('reimport-1', bucket: bucket);
+      expect(flight, isNotNull);
+      expect(flight!.fixes, hasLength(1));
+      expect(flight.fixes.single.latitude, 1.25);
+      expect(flight.fixes.single.longitude, 2.5);
+      expect(flight.tail, 'CC-TST');
+      final saved = await store.readGpxXml('reimport-1', bucket: bucket);
+      expect(saved, isNot(contains('flightUuid')));
+      expect(saved, isNot(contains('club-secret')));
+      expect(saved, isNot(contains('//>')));
     });
 
     test('synced flight with no points has nothing to export', () async {
@@ -262,7 +399,11 @@ void main() {
         final exporter = LocalGpxExport(
           tempDirectory: () async => dir,
           localTime: (_) => DateTime.utc(2024, 6, 15, 9, 5),
-          shareFile: (file, {required String subject}) async {
+          shareFile: (
+            file, {
+            required String subject,
+            Rect? sharePositionOrigin,
+          }) async {
             pathDuringShare = file.path;
             written = await File(file.path).readAsString();
             expect(subject, '2024-06-15_0905_CC-TST.gpx');
@@ -310,7 +451,8 @@ void main() {
         final saved = await exporter.saveToDownloads(
           StoredTrack.fromFlight(_flight(), originalGpxXml: _importedGpx),
         );
-        expect(saved, '2024-06-15_0905_CC-TST (2).gpx');
+        expect(saved.kind, GpxSaveKind.downloads);
+        expect(saved.fileName, '2024-06-15_0905_CC-TST (2).gpx');
         expect(calls, hasLength(2));
         expect(calls[0].method, 'listDownloadFileNames');
         expect(calls[0].arguments['relativePath'], gpxDownloadsRelativePath);
@@ -339,7 +481,82 @@ void main() {
       final saved = await LocalGpxExport().saveToDownloads(
         StoredTrack.fromFlight(_flight()),
       );
-      expect(saved, isNull);
+      expect(saved.kind, GpxSaveKind.cancelled);
+    });
+
+    test('a picked folder is not reported as Downloads', () async {
+      const channel = MethodChannel(gpxExportChannelName);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'listDownloadFileNames') return const <String>[];
+            return const {
+              'location': 'picked',
+              'fileName': 'en-otra-carpeta.gpx',
+            };
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+      final saved = await LocalGpxExport().saveToDownloads(
+        StoredTrack.fromFlight(_flight(), originalGpxXml: _importedGpx),
+      );
+      expect(saved.kind, GpxSaveKind.pickedFolder);
+      expect(saved.fileName, 'en-otra-carpeta.gpx');
+    });
+
+    test('share deletes the temp file and the share_plus cache copy', () async {
+      final dir = await Directory.systemTemp.createTemp('gpx-share-cache');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final exporter = LocalGpxExport(
+        tempDirectory: () async => dir,
+        localTime: (_) => DateTime.utc(2024, 6, 15, 9, 5),
+        shareFile: (
+          file, {
+          required String subject,
+          Rect? sharePositionOrigin,
+        }) async {
+          final cache = Directory('${dir.path}/share_plus');
+          await cache.create();
+          await File(
+            '${cache.path}/2024-06-15_0905_CC-TST.gpx',
+          ).writeAsString('cached');
+        },
+      );
+      await exporter.share(
+        StoredTrack.fromFlight(_flight(), originalGpxXml: _importedGpx),
+      );
+      final exportDir = Directory('${dir.path}/flightvis-gpx-export');
+      final leftover =
+          exportDir.existsSync()
+              ? exportDir.listSync().whereType<File>().toList()
+              : const <File>[];
+      expect(leftover, isEmpty);
+      expect(
+        File('${dir.path}/share_plus/2024-06-15_0905_CC-TST.gpx').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('startup sweep removes stale export and share cache files', () async {
+      final dir = await Directory.systemTemp.createTemp('gpx-sweep');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final exportDir = Directory('${dir.path}/flightvis-gpx-export')
+        ..createSync();
+      File('${exportDir.path}/old.gpx').writeAsStringSync('<gpx/>');
+      final cache = Directory('${dir.path}/share_plus')..createSync();
+      File('${cache.path}/stale.gpx').writeAsStringSync('stale');
+      File('${cache.path}/notes.txt').writeAsStringSync('keep');
+      await LocalGpxExport.sweepStaleExportFiles(
+        tempDirectory: () async => dir,
+      );
+      expect(File('${exportDir.path}/old.gpx').existsSync(), isFalse);
+      expect(File('${cache.path}/stale.gpx').existsSync(), isFalse);
+      expect(File('${cache.path}/notes.txt').existsSync(), isTrue);
     });
   });
 
@@ -541,6 +758,112 @@ void main() {
       expect(exporter.saved, isTrue);
       expect(find.text('Guardado en Descargas/FlightVis'), findsOneWidget);
     });
+
+    testWidgets('save snackbar matches Downloads, SAF, cancel, and share', (
+      tester,
+    ) async {
+      final flight = sampleLocalFlight(
+        't1',
+        'CC-TST',
+        _startMs,
+        fixes: [_point()],
+      );
+      final store = InMemoryLocalFlightStore(initial: [flight]);
+      final exporter = _RecordingExporter();
+
+      Future<void> openSave() async {
+        await tester.pumpWidget(
+          KeyedSubtree(
+            key: UniqueKey(),
+            child: PilotAppShell(
+              locale: const Locale('es', 'CL'),
+              home: LocalFlightsListScreen(
+                repo: await repo(),
+                store: store,
+                tileProvider: FakeTileProvider(),
+                gpxExporter: exporter,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(FlightVisTestKeys.localFlightItemMenu('t1')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Exportar GPX'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(FlightVisTestKeys.localFlightExportSave));
+        await tester.pumpAndSettle();
+      }
+
+      exporter.kind = GpxSaveKind.pickedFolder;
+      await openSave();
+      expect(
+        find.text('Guardaste el GPX en la carpeta que elegiste.'),
+        findsOneWidget,
+      );
+
+      exporter.kind = GpxSaveKind.cancelled;
+      await openSave();
+      expect(
+        find.text('Cancelaste el guardado. El archivo no quedó guardado.'),
+        findsOneWidget,
+      );
+
+      exporter.kind = GpxSaveKind.shareSheet;
+      await openSave();
+      expect(
+        find.text(
+          'Se abrió la hoja para compartir. Elige ahí dónde dejar el archivo.',
+        ),
+        findsOneWidget,
+      );
+
+      exporter.kind = GpxSaveKind.interrupted;
+      await openSave();
+      expect(
+        find.text(
+          'Se cerró el diálogo de guardado antes de escribir el archivo. Vuelve a intentarlo.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Compartir passes the tapped tile as sharePositionOrigin', (
+      tester,
+    ) async {
+      final flight = sampleLocalFlight(
+        't1',
+        'CC-TST',
+        _startMs,
+        fixes: [_point()],
+      );
+      final store = InMemoryLocalFlightStore(initial: [flight]);
+      final exporter = _RecordingExporter();
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: LocalFlightsListScreen(
+            repo: await repo(),
+            store: store,
+            tileProvider: FakeTileProvider(),
+            gpxExporter: exporter,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightItemMenu('t1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Exportar GPX'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(FlightVisTestKeys.localFlightExportShare));
+      await tester.pumpAndSettle();
+      final origin = exporter.shareOrigin;
+      expect(origin, isNotNull);
+      expect(origin!.width, greaterThan(0));
+      expect(origin.height, greaterThan(0));
+    });
   });
 }
 
@@ -582,13 +905,24 @@ class _RecordingExporter implements GpxExporter {
     );
   }
 
+  GpxSaveKind kind = GpxSaveKind.downloads;
+  Rect? shareOrigin;
+
   @override
-  Future<String?> saveToDownloads(StoredTrack track) async {
+  Future<GpxSaveOutcome> saveToDownloads(
+    StoredTrack track, {
+    Rect? sharePositionOrigin,
+  }) async {
     saved = true;
-    expect(track.bytesForExport(), contains('<trkpt'));
-    return '2024-06-15_0905_CC-TST.gpx';
+    shareOrigin = sharePositionOrigin;
+    final xml = track.bytesForExport()!;
+    expect(xml, contains('<trkpt'));
+    expect(xml, isNot(contains('flightUuid')));
+    return GpxSaveOutcome(kind, fileName: '2024-06-15_0905_CC-TST.gpx');
   }
 
   @override
-  Future<void> share(StoredTrack track) async {}
+  Future<void> share(StoredTrack track, {Rect? sharePositionOrigin}) async {
+    shareOrigin = sharePositionOrigin;
+  }
 }
