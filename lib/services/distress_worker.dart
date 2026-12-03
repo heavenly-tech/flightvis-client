@@ -12,22 +12,22 @@ typedef DistressPostCallback = Future<DistressResponse> Function(
 
 typedef DistressBackoffSleep = Future<void> Function(Duration delay);
 
-typedef DistressPermanentFailureHandler = void Function(
+typedef DistressPermanentFailureHandler = Future<void> Function(
   DistressQueuedRequest item,
   Object error,
 );
 
-typedef DistressServerResponseHandler = void Function(
+typedef DistressServerResponseHandler = Future<void> Function(
   DistressResponse response,
   DistressQueuedRequest item,
 );
 
-typedef DistressCancelPermanentFailureHandler = void Function(
+typedef DistressCancelPermanentFailureHandler = Future<void> Function(
   DistressQueuedRequest item,
   Object error,
 );
 
-typedef DistressSessionAuthFailureHandler = void Function(
+typedef DistressSessionAuthFailureHandler = Future<void> Function(
   DistressQueuedRequest item,
   FlightVisException error,
 );
@@ -114,7 +114,7 @@ class DistressWorker {
     }
     if (notifyPermanentFailure &&
         distressPermanentFailureShowsBanner(head)) {
-      onPermanentFailure?.call(head, error);
+      await onPermanentFailure?.call(head, error);
     }
     await refreshPending();
   }
@@ -160,13 +160,13 @@ class DistressWorker {
           );
           if (!await queue.containsId(head.id)) continue;
           await queue.remove(head.id);
-          onServerResponse?.call(response, head);
+          await onServerResponse?.call(response, head);
         } on FlightVisException catch (e) {
           if (!await queue.containsId(head.id)) continue;
           if (head.action == DistressAction.cancel &&
               distressCancelTreatsAsSuccess(e)) {
             await queue.remove(head.id);
-            onServerResponse?.call(
+            await onServerResponse?.call(
               DistressResponse(
                 alertId: head.alertUuid,
                 status: 'cancelled',
@@ -183,7 +183,7 @@ class DistressWorker {
               error: e,
               notifyPermanentFailure: false,
             );
-            onCancelPermanentFailure?.call(head, e);
+            await onCancelPermanentFailure?.call(head, e);
             continue;
           }
           if (head.action == DistressAction.update) {
@@ -191,14 +191,14 @@ class DistressWorker {
                 head.attempt >= distressMaxSendAttempts;
             if (distressExceptionIsPermanent(e) || capped) {
               if (distressExceptionIsSessionAuth(e)) {
-                onSessionAuthFailure?.call(head, e);
+                await onSessionAuthFailure?.call(head, e);
               }
               await _removeQuietly(head);
               continue;
             }
           } else if (head.action == DistressAction.cancel) {
             if (distressExceptionIsSessionAuth(e)) {
-              onSessionAuthFailure?.call(head, e);
+              await onSessionAuthFailure?.call(head, e);
             }
           } else if (head.action == DistressAction.raise) {
             if (await queue.hasCancelForAlert(head.alertUuid) &&

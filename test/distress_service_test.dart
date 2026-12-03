@@ -65,9 +65,24 @@ Future<FileDistressQueueStore> _fileStore() async {
 Future<void> _drainService(DistressService service, {int rounds = 80}) async {
   for (var i = 0; i < rounds; i++) {
     service.worker.kick();
-    await Future<void>.delayed(const Duration(milliseconds: 5));
     await service.worker.awaitIdle();
     if (await service.queue.pendingCount() == 0) return;
+  }
+}
+
+Future<void> _awaitPersistedRaiseFailure({
+  required DistressService service,
+  required PreferencesStore prefs,
+  required String accountId,
+  required String failureCode,
+}) async {
+  for (var i = 0; i < 80; i++) {
+    service.worker.kick();
+    await service.worker.awaitIdle();
+    if (prefs.distressSavedFailureForAccount(accountId) == failureCode &&
+        prefs.distressActiveAlertUuid() == null) {
+      return;
+    }
   }
 }
 
@@ -92,7 +107,11 @@ void main() {
       client: client,
     );
     final queue = await _fileStore();
-    final service = DistressService(repo: repo, queue: queue);
+    final service = DistressService(
+      repo: repo,
+      queue: queue,
+      workerSleep: (_) async {},
+    );
     final c1 = service.createController();
     c1.setContext(const DistressFlightContext(signedIn: true, flightId: 'f'));
     await c1.refreshClubBinding();
@@ -100,11 +119,12 @@ void main() {
     c1.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
     await c1.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
     c1.dispose();
-    for (var i = 0; i < 40; i++) {
-      service.worker.kick();
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-      if (prefs.distressSavedFailureForAccount('acct-test') != null) break;
-    }
+    await _awaitPersistedRaiseFailure(
+      service: service,
+      prefs: prefs,
+      accountId: 'acct-test',
+      failureCode: DistressFailureReason.raiseNoMembership,
+    );
     expect(prefs.distressActiveAlertUuid(), isNull);
     expect(
       prefs.distressSavedFailureForAccount('acct-test'),

@@ -524,12 +524,12 @@ class FixUploadWorker {
             _log('Backoff wait exceeds drain time cap; stopping drain');
             return;
           }
-          // Safety guard if a test/clock uses 0ms jittered delays on persistent
-          // non-429 failures so a bounded drain always terminates.
-          if (zeroDelayFailures >= 8) {
-            _log('Consecutive zero-delay failures hit bounded drain cap');
-            return;
-          }
+        }
+        // Safety guard when jittered backoff resolves to 0ms (instant test sleep
+        // or unlucky roll) so an unbounded background drain cannot CPU-spin forever.
+        if (zeroDelayFailures >= 8) {
+          _log('Consecutive zero-delay failures hit bounded drain cap');
+          return;
         }
 
         if (maxAttempts != null && failedRounds >= maxAttempts) {

@@ -1825,6 +1825,7 @@ class _FlightVisAppState extends State<FlightVisApp>
           accountBucket: _currentFlightBucket,
           tracking: _tracking,
           uploadQueue: widget.uploadQueue,
+          uploadWorker: widget.uploadWorker,
           localFlightStore: _localFlightStore,
           onStopped: _stopped,
           onSessionExpired: _openSignInFromActiveFlight,

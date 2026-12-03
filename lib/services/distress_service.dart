@@ -140,28 +140,28 @@ class DistressService {
     }
   }
 
-  void _handleServerResponse(
+  Future<void> _handleServerResponse(
     DistressResponse response,
     DistressQueuedRequest item,
-  ) {
+  ) async {
     final accountId = item.accountId ?? _currentAccountId();
     if (response.isTerminal) {
-      unawaited(_handleTerminalServerResponse(item, accountId));
+      await _handleTerminalServerResponse(item, accountId);
     } else if (item.action == DistressAction.raise) {
       if (!distressResponseTargetsSavedAlert(repo.prefs, item.alertUuid)) {
         _notifyControllers();
         return;
       }
       if (accountId != null && accountId.isNotEmpty) {
-        unawaited(repo.prefs.setDistressAlertAcknowledged(
+        await repo.prefs.setDistressAlertAcknowledged(
           accountId: accountId,
           alertUuid: item.alertUuid,
-        ));
-        unawaited(repo.prefs.setDistressCancelling(
+        );
+        await repo.prefs.setDistressCancelling(
           accountId: accountId,
           alertUuid: item.alertUuid,
           value: false,
-        ));
+        );
       }
     }
     _notifyControllers();
