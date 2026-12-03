@@ -34,6 +34,7 @@ import 'services/imported_gpx_library.dart';
 import 'widgets/gpx_export_sheet.dart';
 import 'storage/fix_upload_queue.dart';
 import 'storage/gpx_flight_upload_queue.dart';
+import 'storage/gpx_import_idempotency_store.dart';
 import 'storage/local_flight_migration.dart';
 import 'storage/local_flight_store.dart';
 import 'storage/preferences_store.dart';
@@ -1599,6 +1600,11 @@ class _FlightVisAppState extends State<FlightVisApp>
           store: _localFlightStore,
           accountBucket: accountBucket,
           flightIds: guestIds,
+          activeAccountBucket: () => LocalFlightStore.bucketForPilot(_pilot),
+          guestIdempotency: GpxImportIdempotencyStore(
+            readJson: () async => widget.repo.prefs.gpxImportIdempotencyJson(),
+            writeJson: widget.repo.prefs.setGpxImportIdempotencyJson,
+          ),
           uploadBytes: ({
             required List<int> gpxBytes,
             required String flightUuid,

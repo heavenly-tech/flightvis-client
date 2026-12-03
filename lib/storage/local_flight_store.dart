@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -128,8 +129,11 @@ abstract class LocalFlightStore {
   /// from [fromBucket].
   ///
   /// When [flightIds] is provided, only flights whose `id` is in [flightIds]
-  /// are moved. Refuses reserved buckets (returns `0`).
-  /// Returns the number of flights moved.
+  /// are moved. Refuses reserved buckets (returns `0`). A same-id file already
+  /// in [toBucket] is kept and the source is removed, the same way
+  /// [adoptLegacyFlights] refuses a collision. The destination pending marker
+  /// is written before the source is moved or deleted. Returns the number of
+  /// flights moved.
   Future<int> moveFlights({
     required String fromBucket,
     required String toBucket,
@@ -185,6 +189,25 @@ String _stableAccountHashHex(String input) {
   return buf.toString();
 }
 
+/// Durable steps of [FileLocalFlightStore.moveFlights], in order.
+///
+/// A crash after a step leaves either the source or the verified destination
+/// copy, never both and never neither. The next store open finishes or rolls
+/// the move back. Tests throw [LocalFlightMoveCrash] from [FileLocalFlightStore.moveFault].
+enum LocalFlightMoveStep {
+  destinationPending,
+  destinationSidecar,
+  destinationGpxTemp,
+  destinationGpxCommitted,
+  sourceRemoved,
+  pendingCleared,
+}
+
+/// Thrown by a [FileLocalFlightStore.moveFault] to stop a move mid-flight.
+final class LocalFlightMoveCrash implements Exception {
+  const LocalFlightMoveCrash();
+}
+
 /// File-backed [LocalFlightStore] writing one GPX 1.1 file per flight under
 /// `<appDocumentsDir>/local_flights/<bucket>/<id>.gpx`.
 ///
@@ -200,11 +223,18 @@ class FileLocalFlightStore implements LocalFlightStore {
     String defaultBucket = LocalFlightStore.guestBucket,
     int importedQuotaBytes = ImportedGpxQuota.maxBytesPerBucket,
     int importedQuotaCount = ImportedGpxQuota.maxFlightsPerBucket,
+    this.moveFault,
   }) : _directoryProvider =
            directoryProvider ?? getApplicationDocumentsDirectory,
        _defaultBucket = LocalFlightStore.sanitizeBucket(defaultBucket),
        _importedQuotaBytes = importedQuotaBytes,
        _importedQuotaCount = importedQuotaCount;
+
+  /// When set, called after each durable [LocalFlightMoveStep].
+  ///
+  /// Throw [LocalFlightMoveCrash] to leave that step's files on disk. A later
+  /// [FileLocalFlightStore] recovers them. Production leaves this null.
+  final void Function(LocalFlightMoveStep step)? moveFault;
 
   final Future<Directory> Function() _directoryProvider;
   final String _defaultBucket;
@@ -795,11 +825,17 @@ class FileLocalFlightStore implements LocalFlightStore {
       await meta.delete();
     }
     final pending = _importPendingFile(dir, id);
+    final movePending = _movePendingFile(dir, id);
+    final moving = File('${file.path}.moving');
     for (final extra in [
       pending,
+      movePending,
+      moving,
       File('${file.path}.tmp'),
       File('${meta.path}.tmp'),
       File('${pending.path}.tmp'),
+      File('${movePending.path}.tmp'),
+      File('${moving.path}.tmp'),
     ]) {
       if (await extra.exists()) {
         try {
@@ -835,34 +871,238 @@ class FileLocalFlightStore implements LocalFlightStore {
     final targetDir = await _bucketDir(targetBucket, create: true);
     var moved = 0;
     for (final flight in flights) {
-      final fileName = _safeFileName(flight.id);
-      final srcFile = File(
-        '${sourceDir.path}${Platform.pathSeparator}$fileName',
-      );
-      final dstPath = '${targetDir.path}${Platform.pathSeparator}$fileName';
-      if (!await srcFile.exists()) continue;
-      final srcMeta = _importMetaFile(sourceDir, flight.id);
-      final dstMeta = _importMetaFile(targetDir, flight.id);
       try {
-        await srcFile.rename(dstPath);
-        if (await srcMeta.exists()) {
-          if (await dstMeta.exists()) await dstMeta.delete();
-          await srcMeta.rename(dstMeta.path);
-        }
-        moved++;
+        final did = await _moveOneFlight(
+          sourceDir: sourceDir,
+          targetDir: targetDir,
+          sourceBucket: sourceBucket,
+          flightId: flight.id,
+        );
+        if (did) moved++;
+      } on LocalFlightMoveCrash {
+        rethrow;
       } catch (_) {
         try {
-          await srcFile.copy(dstPath);
-          await srcFile.delete();
-          if (await srcMeta.exists()) {
-            await srcMeta.copy(dstMeta.path);
-            await srcMeta.delete();
-          }
-          moved++;
+          await _recoverBucketMoves(targetDir);
         } catch (_) {}
       }
     }
     return moved;
+  }
+
+  /// Writes the destination marker, then the sidecar, then the GPX, and only
+  /// then deletes the source. [moveFault] runs after each of those writes.
+  Future<bool> _moveOneFlight({
+    required Directory sourceDir,
+    required Directory targetDir,
+    required String sourceBucket,
+    required String flightId,
+  }) async {
+    final sep = Platform.pathSeparator;
+    final fileName = _safeFileName(flightId);
+    final srcFile = File('${sourceDir.path}$sep$fileName');
+    if (!await srcFile.exists()) return false;
+    final dstFile = File('${targetDir.path}$sep$fileName');
+    final srcMeta = _importMetaFile(sourceDir, flightId);
+    final pending = _movePendingFile(targetDir, flightId);
+    final moving = File('${dstFile.path}.moving');
+
+    if (await pending.exists() || await moving.exists()) {
+      await _recoverBucketMoves(targetDir);
+      if (!await srcFile.exists()) return true;
+    }
+    if (await dstFile.exists()) {
+      // Same id already in the destination. Keep that copy. The marker is
+      // written first so a crash while the source is being removed still
+      // finishes on the next open, and the destination bytes stay put.
+      final kept = await dstFile.readAsBytes();
+      final dstMeta = _importMetaFile(targetDir, flightId);
+      await _atomicWriteBytes(
+        pending,
+        utf8.encode(
+          jsonEncode({
+            'v': 1,
+            'sourceBucket': sourceBucket,
+            'bytes': kept.length,
+            'sha256': sha256.convert(kept).toString(),
+            'sidecar': await dstMeta.exists(),
+            'collision': true,
+          }),
+        ),
+      );
+      await _deleteQuiet(srcFile);
+      await _deleteQuiet(srcMeta);
+      if (!await srcFile.exists()) await _deleteQuiet(pending);
+      return !await srcFile.exists();
+    }
+
+    final bytes = await srcFile.readAsBytes();
+    final digest = sha256.convert(bytes).toString();
+    final hasSidecar = await srcMeta.exists();
+    await _atomicWriteBytes(
+      pending,
+      utf8.encode(
+        jsonEncode({
+          'v': 1,
+          'sourceBucket': sourceBucket,
+          'bytes': bytes.length,
+          'sha256': digest,
+          'sidecar': hasSidecar,
+        }),
+      ),
+    );
+    _fault(LocalFlightMoveStep.destinationPending);
+
+    if (hasSidecar) {
+      final sideBytes = await srcMeta.readAsBytes();
+      await _atomicWriteBytes(_importMetaFile(targetDir, flightId), sideBytes);
+    }
+    _fault(LocalFlightMoveStep.destinationSidecar);
+
+    await _atomicWriteBytes(moving, bytes);
+    _fault(LocalFlightMoveStep.destinationGpxTemp);
+
+    if (!await _gpxMatches(moving, bytes.length, digest)) {
+      throw const FileSystemException(
+        'moved GPX temp did not match the source',
+      );
+    }
+    await _renameOver(moving, dstFile);
+    if (!await _gpxMatches(dstFile, bytes.length, digest)) {
+      throw const FileSystemException('moved GPX did not match the source');
+    }
+    _fault(LocalFlightMoveStep.destinationGpxCommitted);
+
+    await _deleteQuiet(srcFile);
+    await _deleteQuiet(srcMeta);
+    _fault(LocalFlightMoveStep.sourceRemoved);
+
+    await _deleteQuiet(pending);
+    await _deleteQuiet(moving);
+    _fault(LocalFlightMoveStep.pendingCleared);
+    return true;
+  }
+
+  void _fault(LocalFlightMoveStep step) => moveFault?.call(step);
+
+  Future<void> _renameOver(File from, File to) async {
+    try {
+      await from.rename(to.path);
+    } on FileSystemException {
+      if (await to.exists()) await to.delete();
+      await from.rename(to.path);
+    }
+  }
+
+  Future<bool> _gpxMatches(File file, int length, String digest) async {
+    if (length < 0 || digest.isEmpty || !await file.exists()) return false;
+    final bytes = await file.readAsBytes();
+    return bytes.length == length && sha256.convert(bytes).toString() == digest;
+  }
+
+  Future<void> _deleteQuiet(File file) async {
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
+
+  File _movePendingFile(Directory dir, String id) {
+    final gpxName = _safeFileName(id);
+    final stem = gpxName.substring(0, gpxName.length - 4);
+    return File('${dir.path}${Platform.pathSeparator}$stem.move.pending');
+  }
+
+  Future<void> _recoverIncompleteMoves(Directory root) async {
+    if (!await root.exists()) return;
+    final dirs = <Directory>[];
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is Directory) dirs.add(entity);
+    }
+    for (final dir in dirs) {
+      await _recoverBucketMoves(dir);
+    }
+  }
+
+  Future<void> _recoverBucketMoves(Directory destDir) async {
+    if (!await destDir.exists()) return;
+    final sep = Platform.pathSeparator;
+    final markers = <File>[];
+    await for (final entity in destDir.list(followLinks: false)) {
+      if (entity is File && entity.path.endsWith('.move.pending')) {
+        markers.add(entity);
+      }
+    }
+    for (final markerFile in markers) {
+      await _recoverOneMove(destDir, markerFile, sep);
+    }
+  }
+
+  Future<void> _recoverOneMove(
+    Directory destDir,
+    File markerFile,
+    String sep,
+  ) async {
+    final name = markerFile.path.split(sep).last;
+    const suffix = '.move.pending';
+    if (!name.endsWith(suffix)) return;
+    final stem = name.substring(0, name.length - suffix.length);
+    if (stem.isEmpty || stem.contains('..') || stem.contains(sep)) {
+      await _deleteQuiet(markerFile);
+      return;
+    }
+    final dstGpx = File('${destDir.path}$sep$stem.gpx');
+    final moving = File('${dstGpx.path}.moving');
+    final dstMeta = File('${destDir.path}$sep$stem.import.json');
+    Map<String, dynamic>? marker;
+    try {
+      final decoded = jsonDecode(await markerFile.readAsString());
+      if (decoded is Map) {
+        marker = {
+          for (final entry in decoded.entries)
+            entry.key.toString(): entry.value,
+        };
+      }
+    } catch (_) {}
+    final rawSource = marker?['sourceBucket']?.toString().trim() ?? '';
+    final sourceBucket = LocalFlightStore.sanitizeBucket(rawSource);
+    final destBucket = destDir.path.split(sep).last;
+    final expected = marker?['bytes'];
+    final length = expected is num ? expected.toInt() : -1;
+    final digest = marker?['sha256']?.toString().trim() ?? '';
+    final collision = marker?['collision'] == true;
+    final sourceOk =
+        rawSource.isNotEmpty &&
+        rawSource == sourceBucket &&
+        sourceBucket != destBucket &&
+        !LocalFlightStore.isReservedBucket(rawSource);
+    final committed = await _gpxMatches(dstGpx, length, digest);
+    if (committed) {
+      if (sourceOk) {
+        final root = destDir.parent;
+        final sourceDir = Directory('${root.path}$sep$sourceBucket');
+        final srcGpx = File('${sourceDir.path}$sep$stem.gpx');
+        final srcMeta = File('${sourceDir.path}$sep$stem.import.json');
+        final srcExists = await srcGpx.exists();
+        // A collision keeps the destination even when the source bytes differ.
+        // A copy in progress only drops a source that still matches.
+        if (collision ||
+            !srcExists ||
+            await _gpxMatches(srcGpx, length, digest)) {
+          await _deleteQuiet(srcGpx);
+          await _deleteQuiet(srcMeta);
+        }
+      }
+      await _deleteQuiet(moving);
+      await _deleteQuiet(File('${moving.path}.tmp'));
+      await _deleteQuiet(markerFile);
+      return;
+    }
+    await _deleteQuiet(moving);
+    await _deleteQuiet(File('${moving.path}.tmp'));
+    if (!await dstGpx.exists()) {
+      await _deleteQuiet(dstMeta);
+    }
+    await _deleteQuiet(markerFile);
   }
 
   @override
@@ -957,6 +1197,10 @@ class FileLocalFlightStore implements LocalFlightStore {
   }
 
   Future<void> _sweepImportArtifacts(Directory root) async {
+    // Recover moves before tmp and orphan cleanup. An imported GPX with no
+    // sidecar is deleted below; the marker is what keeps that from becoming
+    // the only copy's deletion.
+    await _recoverIncompleteMoves(root);
     await _deleteLeftoverTmp(root);
     if (!await root.exists()) return;
     await for (final entity in root.list(followLinks: false)) {
@@ -1362,15 +1606,24 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
     final dstMap = _byBucket.putIfAbsent(target, () => {});
     final srcRaw = _rawGpx[source];
     final dstRaw = _rawGpx.putIfAbsent(target, () => {});
+    var moved = 0;
     for (final id in idsToMove) {
-      final flight = srcMap.remove(id);
-      if (flight != null) {
-        dstMap[id] = flight;
+      final flight = srcMap[id];
+      if (flight == null) continue;
+      if (dstMap.containsKey(id)) {
+        // Keep the destination flight. Do not overwrite it with the source.
+        srcMap.remove(id);
+        srcRaw?.remove(id);
+        moved++;
+        continue;
       }
+      srcMap.remove(id);
+      dstMap[id] = flight;
       final bytes = srcRaw?.remove(id);
       if (bytes != null) dstRaw[id] = bytes;
+      moved++;
     }
-    return idsToMove.length;
+    return moved;
   }
 
   @override

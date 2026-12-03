@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
 import 'package:flight_vis/map/flight_replay_track.dart';
@@ -51,7 +53,7 @@ class FakeScreenWakelock implements ScreenWakelock {
 
 Future<FlightReplayScreenState> _open(
   WidgetTester tester, {
-  required FakeScreenWakelock wake,
+  required ScreenWakelock wake,
   FlightReplayTrack? track,
 }) async {
   await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -181,4 +183,48 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(state.replay.playing, isFalse);
   });
+
+  testWidgets('enable that finishes after pause does not leave the lock on', (
+    tester,
+  ) async {
+    final wake = _LateEnableWakelock();
+    final state = await _open(tester, wake: wake);
+    await tester.tap(find.byKey(FlightVisTestKeys.replayPlayPause));
+    await tester.pump();
+    expect(state.replay.playing, isTrue);
+    expect(wake.enables, 1);
+    expect(wake.enabled, isFalse);
+
+    await tester.tap(find.byKey(FlightVisTestKeys.replayPlayPause));
+    await tester.pump();
+    expect(state.replay.playing, isFalse);
+    final disablesBefore = wake.disables;
+
+    wake.release.complete();
+    await tester.pump();
+    expect(wake.enabled, isFalse);
+    expect(wake.disables, greaterThan(disablesBefore));
+    expect(state.replay.playing, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _LateEnableWakelock implements ScreenWakelock {
+  final Completer<void> release = Completer<void>();
+  bool enabled = false;
+  int enables = 0;
+  int disables = 0;
+
+  @override
+  Future<void> enable() async {
+    enables++;
+    await release.future;
+    enabled = true;
+  }
+
+  @override
+  Future<void> disable() async {
+    disables++;
+    enabled = false;
+  }
 }

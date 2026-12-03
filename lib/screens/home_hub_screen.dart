@@ -846,6 +846,8 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                           store: _localFlightStore,
                           accountBucket: _accountBucket,
                           accountId: widget.accountProfile?.id,
+                          activeAccountBucket: () =>
+                              LocalFlightStore.bucketForPilot(widget.pilot),
                           tileProvider: widget.tileProvider,
                           gpxUploadWorker: widget.gpxUploadWorker,
                           onRequestLogin: () {
