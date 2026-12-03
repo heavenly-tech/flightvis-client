@@ -100,16 +100,10 @@ void main() {
     c1.onFix(LocalFix(timeMs: t0, latitude: -33, longitude: -70));
     await c1.raiseAlert(deviceTokenProvider: () async => 'd' * 32);
     c1.dispose();
-    // The worker clears the active alert and records the failure in separate
-    // unawaited writes. Under CI load the failure can land first; keep
-    // kicking until both have settled (same budget as the H-12 waits).
-    for (var i = 0; i < 400; i++) {
+    for (var i = 0; i < 40; i++) {
       service.worker.kick();
-      await Future<void>.delayed(const Duration(milliseconds: 15));
-      if (prefs.distressSavedFailureForAccount('acct-test') != null &&
-          prefs.distressActiveAlertUuid() == null) {
-        break;
-      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (prefs.distressSavedFailureForAccount('acct-test') != null) break;
     }
     expect(prefs.distressActiveAlertUuid(), isNull);
     expect(
