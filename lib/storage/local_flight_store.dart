@@ -142,11 +142,15 @@ abstract class LocalFlightStore {
   /// When [flightIds] is provided, only flights whose `id` is in [flightIds]
   /// are considered. Reserved buckets move nothing. A same-id file already in
   /// [toBucket] is kept. The source is removed only when its bytes hash to the
-  /// same value as the destination; a different copy stays in [fromBucket].
-  /// Imported copies that would exceed [toBucket]'s byte or count quota stay
-  /// in [fromBucket] as well. The destination pending marker is written before
-  /// a source file is moved or deleted. [LocalFlightMoveResult.moved] is how
-  /// many flights left [fromBucket].
+  /// same value as the destination. An imported source stays when that
+  /// destination has no sidecar: the next sweep deletes a GPX with no sidecar,
+  /// and removing the source would lose the only copy. Recovery applies that
+  /// sidecar check to every marker, including one that claims the move was
+  /// not a collision. A different copy stays in [fromBucket]. Imported copies
+  /// that would exceed [toBucket]'s byte or
+  /// count quota stay in [fromBucket] as well. The destination pending marker
+  /// is written before a source file is moved or deleted.
+  /// [LocalFlightMoveResult.moved] is how many flights left [fromBucket].
   Future<LocalFlightMoveResult> moveFlights({
     required String fromBucket,
     required String toBucket,
@@ -262,7 +266,14 @@ final class ImportedFlightSaveRefused implements Exception {
 /// Temp files younger than this belong to a writer that may still be open.
 const Duration localFlightLeftoverTmpMinAge = Duration(minutes: 5);
 
-enum _OneMove { moved, differentCopy, absent }
+/// A `.tmp` mtime this far past the sweep clock is not a live writer.
+///
+/// A file a few seconds ahead can be a write that started after the sweep
+/// sampled `now`, or a small clock step. Only a skew past this limit is
+/// discarded.
+const Duration localFlightTmpFutureSkew = Duration(hours: 1);
+
+enum _OneMove { moved, differentCopy, absent, keptSource }
 
 class _ParsedMoveMarker {
   const _ParsedMoveMarker({
@@ -587,6 +598,9 @@ class FileLocalFlightStore implements LocalFlightStore {
       for (final extra in [
         File(gpxPath),
         File('$gpxPath.tmp'),
+        File('$gpxPath.moving'),
+        File('$stem.move.pending'),
+        File('$stem.move.pending.bad'),
         File('$stem.import.pending'),
         File('$stem.import.json.tmp'),
       ]) {
@@ -597,7 +611,21 @@ class FileLocalFlightStore implements LocalFlightStore {
         }
       }
     }
+    // A crash at destinationPending quarantines the marker and never writes
+    // a sidecar, so the loop above does not see `.move.pending.bad` or a
+    // stray `.gpx.moving` left beside it.
+    await _deleteMoveCrashLeftovers(dir);
     await _deleteLeftoverTmp(dir, minAge: Duration.zero);
+  }
+
+  /// Removes quarantined move markers and stray `{id}.gpx.moving` files.
+  ///
+  /// Logout calls this for every auth-reset bucket. [deleteImportedFlights]
+  /// calls it as well. Flight GPX files are not touched.
+  Future<void> deleteMoveCrashLeftovers({String? bucket}) async {
+    final resolved = _resolveBucket(bucket);
+    final dir = await _bucketDir(resolved, create: false);
+    await _deleteMoveCrashLeftovers(dir);
   }
 
   @override
@@ -954,6 +982,7 @@ class FileLocalFlightStore implements LocalFlightStore {
       File('${meta.path}.tmp'),
       File('${pending.path}.tmp'),
       File('${movePending.path}.tmp'),
+      File('${movePending.path}.bad'),
       File('${moving.path}.tmp'),
     ]) {
       if (await extra.exists()) {
@@ -1042,6 +1071,7 @@ class FileLocalFlightStore implements LocalFlightStore {
               ),
             );
           case _OneMove.absent:
+          case _OneMove.keptSource:
             break;
         }
       } on LocalFlightMoveCrash {
@@ -1078,7 +1108,8 @@ class FileLocalFlightStore implements LocalFlightStore {
     }
     if (await dstFile.exists()) {
       // Same id already in the destination. Keep that copy. Delete the source
-      // only when it is the same bytes; a different file stays where it is.
+      // only when the bytes match and the destination already has a sidecar,
+      // or the source is a recording. A different file stays where it is.
       final dstBytes = await dstFile.readAsBytes();
       final srcBytes = await srcFile.readAsBytes();
       final dstDigest = sha256.convert(dstBytes).toString();
@@ -1086,6 +1117,14 @@ class FileLocalFlightStore implements LocalFlightStore {
         return _OneMove.differentCopy;
       }
       final dstMeta = _importMetaFile(targetDir, flightId);
+      final destHasSidecar = await dstMeta.exists();
+      // Identical bytes. Keep an imported source unless the destination
+      // already has the sidecar. The sweep treats a GPX with no sidecar and
+      // no `fv:flight` header as an orphan and deletes it, so dropping the
+      // source here would lose the only copy.
+      if (await srcMeta.exists() && !destHasSidecar) {
+        return _OneMove.keptSource;
+      }
       await _atomicWriteBytes(
         pending,
         utf8.encode(
@@ -1094,7 +1133,7 @@ class FileLocalFlightStore implements LocalFlightStore {
             'sourceBucket': sourceBucket,
             'bytes': dstBytes.length,
             'sha256': dstDigest,
-            'sidecar': await dstMeta.exists(),
+            'sidecar': destHasSidecar,
             'collision': true,
           }),
         ),
@@ -1266,8 +1305,18 @@ class FileLocalFlightStore implements LocalFlightStore {
       final srcMeta = File('${sourceDir.path}$sep$stem.import.json');
       final srcExists = await srcGpx.exists();
       final sourceMatches =
-          srcExists &&
-          await _gpxMatches(srcGpx, parsed.bytes, parsed.sha256);
+          srcExists && await _gpxMatches(srcGpx, parsed.bytes, parsed.sha256);
+      // The marker is untrusted. Whenever the source sidecar is still on
+      // disk, the destination sidecar must exist before the source is
+      // deleted. A crafted non-collision marker with sidecar:false would
+      // otherwise drop the import, and the sweep would then remove the
+      // destination GPX that has no sidecar.
+      if (await srcMeta.exists() && !await dstMeta.exists()) {
+        await _deleteQuiet(moving);
+        await _deleteQuiet(File('${moving.path}.tmp'));
+        await _deleteQuiet(markerFile);
+        return;
+      }
       // Collision drops the guest file only when it is the same bytes.
       // A copy in progress drops a source that still matches, or is already gone.
       final dropSource =
@@ -1319,9 +1368,11 @@ class FileLocalFlightStore implements LocalFlightStore {
 
   /// Moves a marker aside so a later open does not parse it again.
   ///
-  /// Flight files are not touched. If the rename fails, the marker itself is
+  /// A `{stem}.gpx.moving` file beside the marker is removed. The GPX and
+  /// its sidecar are not touched. If the rename fails, the marker itself is
   /// deleted and nothing else is.
   Future<void> _quarantineMarker(File marker) async {
+    await _deleteMovingBesideMarker(marker);
     try {
       if (!await marker.exists()) return;
       final quarantined = File('${marker.path}.bad');
@@ -1332,6 +1383,31 @@ class FileLocalFlightStore implements LocalFlightStore {
     } catch (_) {
       try {
         if (await marker.exists()) await marker.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// `{stem}.move.pending` and `{stem}.gpx.moving` share a stem.
+  Future<void> _deleteMovingBesideMarker(File marker) async {
+    const suffix = '.move.pending';
+    if (!marker.path.endsWith(suffix)) return;
+    final stem = marker.path.substring(0, marker.path.length - suffix.length);
+    await _deleteQuiet(File('$stem.gpx.moving'));
+    await _deleteQuiet(File('$stem.gpx.moving.tmp'));
+  }
+
+  Future<void> _deleteMoveCrashLeftovers(Directory dir) async {
+    if (!await dir.exists()) return;
+    final sep = Platform.pathSeparator;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.path.split(sep).last;
+      if (!name.endsWith('.move.pending.bad') &&
+          !name.endsWith('.gpx.moving')) {
+        continue;
+      }
+      try {
+        await entity.delete();
       } catch (_) {}
     }
   }
@@ -1498,13 +1574,20 @@ class FileLocalFlightStore implements LocalFlightStore {
     Duration minAge = localFlightLeftoverTmpMinAge,
   }) async {
     if (!await dir.exists()) return;
-    final cutoff = DateTime.now().subtract(minAge);
+    final now = DateTime.now();
+    final cutoff = now.subtract(minAge);
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is! File || !entity.path.endsWith('.tmp')) continue;
       if (minAge > Duration.zero) {
         try {
           final modified = await entity.lastModified();
-          if (!modified.isBefore(cutoff)) continue;
+          // A timestamp more than [localFlightTmpFutureSkew] ahead of this
+          // sweep is bogus. A few seconds ahead can still be an in-flight
+          // write that landed after [now] was sampled.
+          final bogusFuture = modified.isAfter(
+            now.add(localFlightTmpFutureSkew),
+          );
+          if (!bogusFuture && !modified.isBefore(cutoff)) continue;
         } catch (_) {
           // A file whose age we cannot read may still be in flight.
           continue;
