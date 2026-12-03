@@ -71,7 +71,8 @@ class HomeHubScreen extends StatefulWidget {
     String tailLabel, {
     String flightMode,
     int? startedAtMs,
-  })? onStartBroadcastFlight;
+  })?
+  onStartBroadcastFlight;
   final Future<void> Function(AccountMembership membership)? onSwitchClub;
   final VoidCallback onRequestLogin;
   final VoidCallback onLogout;
@@ -81,7 +82,7 @@ class HomeHubScreen extends StatefulWidget {
   /// recording mode. When omitted (e.g. standalone widget tests), [HomeHubScreen]
   /// pushes [LocalFlightScreen] directly.
   final void Function({String? tail, required LocalFlightReason reason})?
-      onStartLocalFlight;
+  onStartLocalFlight;
 
   final FlightPermissionsClient? permissions;
   final DeviceLocationProvider? deviceLocationProvider;
@@ -225,9 +226,9 @@ class _HomeHubScreenState extends State<HomeHubScreen>
   }
 
   CheckinGate get _gate => CheckinGate(
-        expiresAtMs: widget.repo.prefs.checkinExpiresAtMs(),
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
+    expiresAtMs: widget.repo.prefs.checkinExpiresAtMs(),
+    nowMs: DateTime.now().millisecondsSinceEpoch,
+  );
 
   bool get _loggedIn => widget.pilot != null && widget.pilot!.isApproved;
 
@@ -239,10 +240,11 @@ class _HomeHubScreenState extends State<HomeHubScreen>
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => HiddenSettingsScreen(
-            repo: widget.repo,
-            onLocaleChanged: widget.onLocaleChanged,
-          ),
+          builder:
+              (_) => HiddenSettingsScreen(
+                repo: widget.repo,
+                onLocaleChanged: widget.onLocaleChanged,
+              ),
         ),
       );
     }
@@ -252,17 +254,18 @@ class _HomeHubScreenState extends State<HomeHubScreen>
     Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (routeContext) => LiveMapScreen(
-          repo: widget.repo,
-          loggedIn: _loggedIn,
-          deviceLocationProvider: widget.deviceLocationProvider,
-          tileProvider: widget.tileProvider,
-          enableMapPolling: widget.enableMapPolling,
-          onSessionExpired: () {
-            Navigator.of(routeContext).maybePop();
-            widget.onRequestLogin();
-          },
-        ),
+        builder:
+            (routeContext) => LiveMapScreen(
+              repo: widget.repo,
+              loggedIn: _loggedIn,
+              deviceLocationProvider: widget.deviceLocationProvider,
+              tileProvider: widget.tileProvider,
+              enableMapPolling: widget.enableMapPolling,
+              onSessionExpired: () {
+                Navigator.of(routeContext).maybePop();
+                widget.onRequestLogin();
+              },
+            ),
       ),
     );
   }
@@ -295,20 +298,21 @@ class _HomeHubScreenState extends State<HomeHubScreen>
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (routeContext) => PersonalFlightStartScreen(
-          repo: widget.repo,
-          pilot: widget.pilot,
-          permissions: widget.permissions,
-          onFlightStarted: (flight, tail) {
-            Navigator.of(routeContext).pop();
-            _notifyStartBroadcast(
-              flight.id,
-              tail,
-              flightMode: 'personal',
-              startedAtMs: flight.startedAtMs,
-            );
-          },
-        ),
+        builder:
+            (routeContext) => PersonalFlightStartScreen(
+              repo: widget.repo,
+              pilot: widget.pilot,
+              permissions: widget.permissions,
+              onFlightStarted: (flight, tail) {
+                Navigator.of(routeContext).pop();
+                _notifyStartBroadcast(
+                  flight.id,
+                  tail,
+                  flightMode: 'personal',
+                  startedAtMs: flight.startedAtMs,
+                );
+              },
+            ),
       ),
     );
   }
@@ -328,23 +332,24 @@ class _HomeHubScreenState extends State<HomeHubScreen>
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (routeContext) => LocalFlightScreen(
-          repo: widget.repo,
-          localRecorder: recorder,
-          localFlightStore: _localFlightStore,
-          storageBucket: bucket,
-          localReason: reason,
-          tail: sanitized,
-          deviceLocationProvider: widget.deviceLocationProvider,
-          tileProvider: widget.tileProvider,
-          enableMapPolling: widget.enableMapPolling,
-          onSessionExpired: () {
-            Navigator.of(routeContext).maybePop();
-            widget.onRequestLogin();
-          },
-          onStopped: () => Navigator.of(routeContext).pop(),
-          autoStartDistress: widget.autoStartDistress,
-        ),
+        builder:
+            (routeContext) => LocalFlightScreen(
+              repo: widget.repo,
+              localRecorder: recorder,
+              localFlightStore: _localFlightStore,
+              storageBucket: bucket,
+              localReason: reason,
+              tail: sanitized,
+              deviceLocationProvider: widget.deviceLocationProvider,
+              tileProvider: widget.tileProvider,
+              enableMapPolling: widget.enableMapPolling,
+              onSessionExpired: () {
+                Navigator.of(routeContext).maybePop();
+                widget.onRequestLogin();
+              },
+              onStopped: () => Navigator.of(routeContext).pop(),
+              autoStartDistress: widget.autoStartDistress,
+            ),
       ),
     );
     await _refreshLocalFlightCount();
@@ -376,33 +381,34 @@ class _HomeHubScreenState extends State<HomeHubScreen>
     final activeId = widget.accountProfile?.activeMembershipId;
     final chosen = await showModalBottomSheet<AccountMembership>(
       context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(
-                l10n.pilotHubClubPickerTitle,
-                style: Theme.of(sheetCtx).textTheme.titleMedium,
-              ),
-            ),
-            for (final m in memberships)
-              ListTile(
-                key: FlightVisTestKeys.clubPickerOption(m.id),
-                leading: Icon(
-                  m.id == activeId
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
+      builder:
+          (sheetCtx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Text(
+                    l10n.pilotHubClubPickerTitle,
+                    style: Theme.of(sheetCtx).textTheme.titleMedium,
+                  ),
                 ),
-                title: Text(m.name),
-                subtitle: Text(m.slug),
-                onTap: () => Navigator.pop(sheetCtx, m),
-              ),
-          ],
-        ),
-      ),
+                for (final m in memberships)
+                  ListTile(
+                    key: FlightVisTestKeys.clubPickerOption(m.id),
+                    leading: Icon(
+                      m.id == activeId
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                    ),
+                    title: Text(m.name),
+                    subtitle: Text(m.slug),
+                    onTap: () => Navigator.pop(sheetCtx, m),
+                  ),
+              ],
+            ),
+          ),
     );
     if (chosen == null || !mounted) return;
     setState(() => _switchingClub = true);
@@ -413,7 +419,9 @@ class _HomeHubScreenState extends State<HomeHubScreen>
           ?..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
-              content: Text(context.pilotL10n.pilotHubClubSwitched(chosen.name)),
+              content: Text(
+                context.pilotL10n.pilotHubClubSwitched(chosen.name),
+              ),
             ),
           );
       }
@@ -455,20 +463,21 @@ class _HomeHubScreenState extends State<HomeHubScreen>
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (routeContext) => TailPickerScreen(
-            repo: widget.repo,
-            pilot: widget.pilot,
-            permissions: widget.permissions,
-            onFlightStarted: (flight, tail) {
-              Navigator.of(routeContext).pop();
-              _notifyStartBroadcast(
-                flight.id,
-                tail,
-                flightMode: 'club',
-                startedAtMs: flight.startedAtMs,
-              );
-            },
-          ),
+          builder:
+              (routeContext) => TailPickerScreen(
+                repo: widget.repo,
+                pilot: widget.pilot,
+                permissions: widget.permissions,
+                onFlightStarted: (flight, tail) {
+                  Navigator.of(routeContext).pop();
+                  _notifyStartBroadcast(
+                    flight.id,
+                    tail,
+                    flightMode: 'club',
+                    startedAtMs: flight.startedAtMs,
+                  );
+                },
+              ),
         ),
       );
       return;
@@ -499,22 +508,24 @@ class _HomeHubScreenState extends State<HomeHubScreen>
           title: Text(l10n.pilotCheckInExpired),
           subtitle: Text(l10n.pilotCheckInExpiredRescan),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CheckinScreen(
-                repo: widget.repo,
-                pilot: widget.pilot,
-                permissions: widget.permissions,
-                onCheckedIn: () {
-                  if (mounted) setState(() {});
-                },
-                onStartFlight: widget.onStartFlight,
-              ),
-            ),
-          ).then((_) {
-            if (mounted) setState(() {});
-          }),
+          onTap:
+              () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder:
+                      (_) => CheckinScreen(
+                        repo: widget.repo,
+                        pilot: widget.pilot,
+                        permissions: widget.permissions,
+                        onCheckedIn: () {
+                          if (mounted) setState(() {});
+                        },
+                        onStartFlight: widget.onStartFlight,
+                      ),
+                ),
+              ).then((_) {
+                if (mounted) setState(() {});
+              }),
         ),
       );
     }
@@ -540,7 +551,8 @@ class _HomeHubScreenState extends State<HomeHubScreen>
       return l10n.pilotHubPublicPilotStatus;
     }
     final name =
-        widget.repo.prefs.activeClubName() ?? widget.repo.prefs.activeClubSlug();
+        widget.repo.prefs.activeClubName() ??
+        widget.repo.prefs.activeClubSlug();
     if (name != null && name.isNotEmpty) {
       return l10n.pilotHubActiveClub(name);
     }
@@ -558,36 +570,37 @@ class _HomeHubScreenState extends State<HomeHubScreen>
     final canBroadcastClub =
         loggedIn && gate.canStartFlight && !widget.clubUnavailableNotice;
     final canBroadcastCard = inPersonalMode || canBroadcastClub;
-    final broadcastTitle = inPersonalMode
-        ? l10n.pilotHubPersonalBroadcastTitle
-        : l10n.pilotHubFlightTitle;
-    final broadcastSubtitle = inPersonalMode
-        ? l10n.pilotHubPersonalBroadcastSubtitle
-        : (widget.clubUnavailableNotice
-            ? l10n.clubUnavailableNotice
-            : (canBroadcastClub
-                ? l10n.pilotHubFlightSubtitle
-                : (!loggedIn
-                    ? l10n.pilotHubFlightBroadcastSignedOut
-                    : l10n.pilotHubFlightBroadcastNoCheckIn)));
-    final localFlightsSubtitle = _localFlightCount == null
-        ? l10n.pilotHubLocalFlightsSubtitle
-        : l10n.pilotHubLocalFlightsCount(_localFlightCount!);
+    final broadcastTitle =
+        inPersonalMode
+            ? l10n.pilotHubPersonalBroadcastTitle
+            : l10n.pilotHubFlightTitle;
+    final broadcastSubtitle =
+        inPersonalMode
+            ? l10n.pilotHubPersonalBroadcastSubtitle
+            : (widget.clubUnavailableNotice
+                ? l10n.clubUnavailableNotice
+                : (canBroadcastClub
+                    ? l10n.pilotHubFlightSubtitle
+                    : (!loggedIn
+                        ? l10n.pilotHubFlightBroadcastSignedOut
+                        : l10n.pilotHubFlightBroadcastNoCheckIn)));
+    final localFlightsSubtitle =
+        _localFlightCount == null
+            ? l10n.pilotHubLocalFlightsSubtitle
+            : l10n.pilotHubLocalFlightsCount(_localFlightCount!);
 
     return Scaffold(
       key: FlightVisTestKeys.hub,
       appBar: AppBar(
-        title: GestureDetector(
-          onTap: _openHidden,
-          child: Text(l10n.appName),
-        ),
+        title: GestureDetector(onTap: _openHidden, child: Text(l10n.appName)),
         actions: [
           IconButton(
-            onPressed: () => showLanguagePickerSheet(
-              context: context,
-              repo: widget.repo,
-              onChanged: () => widget.onLocaleChanged?.call(),
-            ),
+            onPressed:
+                () => showLanguagePickerSheet(
+                  context: context,
+                  repo: widget.repo,
+                  onChanged: () => widget.onLocaleChanged?.call(),
+                ),
             icon: const Icon(Icons.language),
             tooltip: l10n.pilotLanguageTitle,
           ),
@@ -612,7 +625,9 @@ class _HomeHubScreenState extends State<HomeHubScreen>
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            loggedIn ? l10n.pilotHubSignedInAs(pilot!.name) : l10n.pilotHubGuestMode,
+            loggedIn
+                ? l10n.pilotHubSignedInAs(pilot!.name)
+                : l10n.pilotHubGuestMode,
           ),
           const SizedBox(height: 4),
           if (_showClubPicker)
@@ -669,9 +684,10 @@ class _HomeHubScreenState extends State<HomeHubScreen>
               widget.magicLinkNotice!.isNotEmpty) ...[
             Card(
               key: FlightVisTestKeys.hubMagicStatusBanner,
-              color: widget.magicLinkNoticeIsError
-                  ? theme.colorScheme.errorContainer
-                  : theme.colorScheme.primaryContainer,
+              color:
+                  widget.magicLinkNoticeIsError
+                      ? theme.colorScheme.errorContainer
+                      : theme.colorScheme.primaryContainer,
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
@@ -680,9 +696,10 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                     Text(
                       widget.magicLinkNotice!,
                       style: TextStyle(
-                        color: widget.magicLinkNoticeIsError
-                            ? theme.colorScheme.onErrorContainer
-                            : theme.colorScheme.onPrimaryContainer,
+                        color:
+                            widget.magicLinkNoticeIsError
+                                ? theme.colorScheme.onErrorContainer
+                                : theme.colorScheme.onPrimaryContainer,
                       ),
                     ),
                     if (widget.magicLinkNoticeActionLabel != null &&
@@ -819,18 +836,25 @@ class _HomeHubScreenState extends State<HomeHubScreen>
             title: l10n.pilotHubLocalFlightsTitle,
             subtitle: localFlightsSubtitle,
             icon: Icons.history,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => LocalFlightsListScreen(
-                  repo: widget.repo,
-                  store: _localFlightStore,
-                  accountBucket: _accountBucket,
-                  tileProvider: widget.tileProvider,
-                  gpxUploadWorker: widget.gpxUploadWorker,
-                ),
-              ),
-            ).then((_) => _refreshLocalFlightCount()),
+            onTap:
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder:
+                        (_) => LocalFlightsListScreen(
+                          repo: widget.repo,
+                          store: _localFlightStore,
+                          accountBucket: _accountBucket,
+                          accountId: widget.accountProfile?.id,
+                          tileProvider: widget.tileProvider,
+                          gpxUploadWorker: widget.gpxUploadWorker,
+                          onRequestLogin: () {
+                            Navigator.of(context).maybePop();
+                            widget.onRequestLogin();
+                          },
+                        ),
+                  ),
+                ).then((_) => _refreshLocalFlightCount()),
           ),
           _navCard(
             context,
@@ -838,22 +862,24 @@ class _HomeHubScreenState extends State<HomeHubScreen>
             title: l10n.pilotHubCheckInTitle,
             subtitle: l10n.pilotHubCheckInSubtitle,
             icon: Icons.qr_code_2,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => CheckinScreen(
-                  repo: widget.repo,
-                  pilot: widget.pilot,
-                  permissions: widget.permissions,
-                  onCheckedIn: () {
-                    if (mounted) setState(() {});
-                  },
-                  onStartFlight: widget.onStartFlight,
-                ),
-              ),
-            ).then((_) {
-              if (mounted) setState(() {});
-            }),
+            onTap:
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder:
+                        (_) => CheckinScreen(
+                          repo: widget.repo,
+                          pilot: widget.pilot,
+                          permissions: widget.permissions,
+                          onCheckedIn: () {
+                            if (mounted) setState(() {});
+                          },
+                          onStartFlight: widget.onStartFlight,
+                        ),
+                  ),
+                ).then((_) {
+                  if (mounted) setState(() {});
+                }),
           ),
           _navCard(
             context,
@@ -862,33 +888,35 @@ class _HomeHubScreenState extends State<HomeHubScreen>
             subtitle: broadcastSubtitle,
             icon: Icons.cell_tower,
             enabled: canBroadcastCard,
-            onTap: canBroadcastCard
-                ? () {
-                    if (inPersonalMode) {
-                      unawaited(_openPersonalFlightStart());
-                    } else {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => TailPickerScreen(
-                            repo: widget.repo,
-                            pilot: widget.pilot,
-                            permissions: widget.permissions,
-                            onFlightStarted: (flight, tail) {
-                              Navigator.pop(context);
-                              _notifyStartBroadcast(
-                                flight.id,
-                                tail,
-                                flightMode: 'club',
-                                startedAtMs: flight.startedAtMs,
-                              );
-                            },
+            onTap:
+                canBroadcastCard
+                    ? () {
+                      if (inPersonalMode) {
+                        unawaited(_openPersonalFlightStart());
+                      } else {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder:
+                                (_) => TailPickerScreen(
+                                  repo: widget.repo,
+                                  pilot: widget.pilot,
+                                  permissions: widget.permissions,
+                                  onFlightStarted: (flight, tail) {
+                                    Navigator.pop(context);
+                                    _notifyStartBroadcast(
+                                      flight.id,
+                                      tail,
+                                      flightMode: 'club',
+                                      startedAtMs: flight.startedAtMs,
+                                    );
+                                  },
+                                ),
                           ),
-                        ),
-                      );
+                        );
+                      }
                     }
-                  }
-                : null,
+                    : null,
           ),
           if (loggedIn)
             _navCard(
@@ -896,15 +924,17 @@ class _HomeHubScreenState extends State<HomeHubScreen>
               title: l10n.pilotHubPairingTitle,
               subtitle: l10n.pilotHubPairingSubtitle,
               icon: Icons.phonelink_setup,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => PairingScreen(
-                    repo: widget.repo,
-                    onPaired: () => Navigator.pop(context),
+              onTap:
+                  () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder:
+                          (_) => PairingScreen(
+                            repo: widget.repo,
+                            onPaired: () => Navigator.pop(context),
+                          ),
+                    ),
                   ),
-                ),
-              ),
             ),
         ],
             ),
@@ -927,7 +957,10 @@ class _HomeHubScreenState extends State<HomeHubScreen>
     return Card(
       child: ListTile(
         key: key,
-        leading: Icon(icon, color: enabled ? null : Theme.of(context).disabledColor),
+        leading: Icon(
+          icon,
+          color: enabled ? null : Theme.of(context).disabledColor,
+        ),
         title: Text(title),
         subtitle: Text(subtitle),
         trailing: const Icon(Icons.chevron_right),
@@ -980,9 +1013,7 @@ class _LocalFlightStartDialogState extends State<_LocalFlightStartDialog> {
               controller: _controller,
               textCapitalization: TextCapitalization.characters,
               maxLength: LocalFlight.maxTailLength,
-              inputFormatters: [
-                _UpperCaseTailFormatter(),
-              ],
+              inputFormatters: [_UpperCaseTailFormatter()],
               decoration: InputDecoration(
                 labelText: l10n.localFlightTailLabel,
                 hintText: l10n.localFlightTailHint,
@@ -1013,11 +1044,14 @@ class _UpperCaseTailFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final cleaned =
-        newValue.text.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9-]'), '');
-    final truncated = cleaned.length <= LocalFlight.maxTailLength
-        ? cleaned
-        : cleaned.substring(0, LocalFlight.maxTailLength);
+    final cleaned = newValue.text.toUpperCase().replaceAll(
+      RegExp(r'[^A-Z0-9-]'),
+      '',
+    );
+    final truncated =
+        cleaned.length <= LocalFlight.maxTailLength
+            ? cleaned
+            : cleaned.substring(0, LocalFlight.maxTailLength);
     return TextEditingValue(
       text: truncated,
       selection: TextSelection.collapsed(offset: truncated.length),
