@@ -347,51 +347,92 @@ abstract final class GpxFlightCodec {
   /// value are not treated as markup. Bytes outside that element, including
   /// every track point, are left as they were. A document with no `fv:flight`
   /// element is returned unchanged.
-  static String redactForExport(String xml) {
+  ///
+  /// Nesting is not validated, so a truncated track can still lose its
+  /// internal fields. A parse error never returns [xml]: the flight is
+  /// re-encoded with [GpxEncodeMode.export], or the export is refused.
+  static String? redactForExport(String xml) {
     if (!xml.contains('<fv:flight')) return xml;
-    final Iterable<XmlEvent> events;
     try {
-      events = parseEvents(xml, validateNesting: true, withLocation: true);
+      final redacted = _redactFlightTags(xml);
+      if (redacted != null) return redacted;
     } on XmlException {
-      return xml;
+      // Fall through to a clean re-encode, or refuse.
     }
+    return _reencodeExportOrRefuse(xml);
+  }
+
+  static String? _redactFlightTags(String xml) {
+    final events = parseEvents(
+      xml,
+      validateNesting: false,
+      withLocation: true,
+    );
     final spans = <_ExportTagSpan>[];
-    try {
-      for (final event in events) {
-        if (event is! XmlStartElementEvent || event.name != 'fv:flight') {
-          continue;
-        }
-        final start = event.start;
-        final stop = event.stop;
-        if (start == null || stop == null || stop < start) continue;
-        final kept = <XmlAttribute>[
-          for (final attr in event.attributes)
-            if (!_sensitiveExportNames.contains(_attrLocalName(attr.name)))
-              XmlAttribute(XmlName.fromString(attr.name), attr.value),
-        ];
-        spans.add(
-          _ExportTagSpan(
-            start,
-            stop,
-            _serializedFlightTag(kept, selfClosing: event.isSelfClosing),
-          ),
-        );
+    for (final event in events) {
+      if (event is! XmlStartElementEvent || event.name != 'fv:flight') {
+        continue;
       }
-    } on XmlException {
-      return xml;
+      final start = event.start;
+      final stop = event.stop;
+      if (start == null || stop == null || stop < start) continue;
+      final kept = <XmlAttribute>[
+        for (final attr in event.attributes)
+          if (!_sensitiveExportNames.contains(_attrLocalName(attr.name)))
+            XmlAttribute(XmlName.fromString(attr.name), attr.value),
+      ];
+      spans.add(
+        _ExportTagSpan(
+          start,
+          stop,
+          _serializedFlightTag(kept, selfClosing: event.isSelfClosing),
+        ),
+      );
     }
-    if (spans.isEmpty) return xml;
+    if (spans.isEmpty) return null;
     final buf = StringBuffer();
     var cursor = 0;
     for (final span in spans) {
-      if (span.start < cursor || span.stop > xml.length) return xml;
+      if (span.start < cursor || span.stop > xml.length) return null;
       buf
         ..write(xml.substring(cursor, span.start))
         ..write(span.replacement);
       cursor = span.stop;
     }
     buf.write(xml.substring(cursor));
-    return buf.toString();
+    final redacted = buf.toString();
+    if (redacted.contains('<fv:flight') &&
+        _stillHasSensitiveExportField(redacted)) {
+      return null;
+    }
+    return redacted;
+  }
+
+  static bool _stillHasSensitiveExportField(String xml) {
+    for (final name in _sensitiveExportNames) {
+      if (RegExp('(?:^|[\\s])${RegExp.escape(name)}\\s*=').hasMatch(xml)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Builds an export GPX from whatever points [decode] can still read.
+  ///
+  /// Null when that also fails. Callers must not send the original bytes.
+  static String? _reencodeExportOrRefuse(String xml) {
+    try {
+      final parsed = decode(xml, tolerantTruncation: true);
+      final flight = parsed.flight;
+      if (flight == null || flight.fixes.isEmpty) return null;
+      if (!LocalFlight.epochMsFitsDateTime(flight.startedAtMs) ||
+          !LocalFlight.epochMsFitsDateTime(flight.endedAtMs)) {
+        return null;
+      }
+      return encode(flight, mode: GpxEncodeMode.export);
+    } catch (_) {
+      return null;
+    }
   }
 
   static String _attrLocalName(String qualified) {

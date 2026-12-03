@@ -21,8 +21,18 @@ const String gpxDownloadsRelativePath = 'Download/FlightVis';
 /// Subdirectory of the app temp dir for GPX files handed to the share sheet.
 const String gpxExportTempFolderName = 'flightvis-gpx-export';
 
-/// Cache folder share_plus copies into and keeps until the next share.
+/// Cache folder share_plus copies into. The copy stays until it is older
+/// than [gpxSharedFileSafeAge], then the next export or a cold start removes it.
 const String gpxSharePlusCacheFolderName = 'share_plus';
+
+/// How long a shared GPX must stay readable after the chooser returns.
+///
+/// The target app can open the content URI after [SharePlus] returns. Files
+/// younger than this are left in place.
+const Duration gpxSharedFileSafeAge = Duration(hours: 1);
+
+/// Platform error when a document-picker URI is not a foreign `content://` URI.
+const String gpxSaveRejectedUriCode = 'rejected_uri';
 
 /// Thrown when share or save is asked for a flight with no local track.
 class GpxExportNoTrack implements Exception {
@@ -107,10 +117,11 @@ GpxSaveOutcome? gpxSaveOutcomeFromChannel(dynamic raw) {
 }
 
 /// Default exporter: on-disk GPX when the store has one, otherwise a
-/// re-serialization. Share uses a temp file that is deleted after the sheet
-/// finishes, including the copy share_plus keeps until the next share. Save
-/// asks the platform channel for names already in [gpxDownloadsRelativePath],
-/// then writes a non-colliding file.
+/// re-serialization. Share writes a temp file and leaves it, plus the
+/// share_plus copy, until [gpxSharedFileSafeAge] has passed. The next export
+/// and a cold start remove only those stale files. Save asks the platform
+/// channel for names already in [gpxDownloadsRelativePath], then writes a
+/// non-colliding file.
 class LocalGpxExport implements GpxExporter {
   LocalGpxExport({
     MethodChannel? channel,
@@ -129,17 +140,37 @@ class LocalGpxExport implements GpxExporter {
   final GpxFileShare _shareFile;
   final DateTime Function(int epochMs)? _localTime;
 
-  /// Deletes leftover export temp files and share_plus GPX copies. Safe to
-  /// call on every cold start; a share that is not in progress has no file
-  /// that still needs to exist.
+  /// Deletes export temp files and share_plus GPX copies older than
+  /// [gpxSharedFileSafeAge]. A share that just returned is still readable.
   static Future<void> sweepStaleExportFiles({
     Future<Directory> Function()? tempDirectory,
+    Duration? olderThan,
+    DateTime Function()? now,
   }) async {
     final dir = await (tempDirectory ?? getTemporaryDirectory)();
-    await _deleteChildren(Directory(_child(dir, gpxExportTempFolderName)));
-    await _deleteGpxChildren(
-      Directory(_child(dir, gpxSharePlusCacheFolderName)),
+    final clock = now ?? DateTime.now;
+    final cutoff = clock().subtract(olderThan ?? gpxSharedFileSafeAge);
+    await _deleteStaleChildren(
+      Directory(_child(dir, gpxExportTempFolderName)),
+      cutoff,
     );
+    await _deleteStaleChildren(
+      Directory(_child(dir, gpxSharePlusCacheFolderName)),
+      cutoff,
+      gpxOnly: true,
+    );
+  }
+
+  /// Deletes the SAF payload in app files. Logout, cancel, and a failed save
+  /// call this so the track does not stay in `filesDir`.
+  static Future<void> clearPendingSave({MethodChannel? channel}) async {
+    final messenger = channel ?? const MethodChannel(gpxExportChannelName);
+    try {
+      // A test binding with no handler never answers. Logout must still finish.
+      await messenger
+          .invokeMethod<void>('clearPendingGpxSave')
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
   }
 
   /// Outcome stashed by Android when the activity was recreated and the
@@ -184,27 +215,18 @@ class LocalGpxExport implements GpxExporter {
     final xml = _xmlOrThrow(track);
     final fileName = _fileName(track);
     final dir = await _tempDirectory();
+    await LocalGpxExport.sweepStaleExportFiles(tempDirectory: () async => dir);
     final exportDir = Directory(_child(dir, gpxExportTempFolderName));
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final stampDir = Directory(_child(exportDir, '$stamp'));
     await stampDir.create(recursive: true);
     final file = File(_child(stampDir, fileName));
-    try {
-      await file.writeAsString(xml, flush: true);
-      await _shareFile(
-        XFile(file.path, mimeType: 'application/gpx+xml', name: fileName),
-        subject: fileName,
-        sharePositionOrigin: sharePositionOrigin,
-      );
-    } finally {
-      await _deleteFile(file);
-      try {
-        if (await stampDir.exists()) await stampDir.delete(recursive: true);
-      } catch (_) {}
-      await _deleteGpxChildren(
-        Directory(_child(dir, gpxSharePlusCacheFolderName)),
-      );
-    }
+    await file.writeAsString(xml, flush: true);
+    await _shareFile(
+      XFile(file.path, mimeType: 'application/gpx+xml', name: fileName),
+      subject: fileName,
+      sharePositionOrigin: sharePositionOrigin,
+    );
   }
 
   @override
@@ -214,6 +236,12 @@ class LocalGpxExport implements GpxExporter {
   }) async {
     final xml = _xmlOrThrow(track);
     final fileName = _fileName(track);
+    try {
+      final dir = await _tempDirectory();
+      await LocalGpxExport.sweepStaleExportFiles(
+        tempDirectory: () async => dir,
+      );
+    } catch (_) {}
     try {
       final existing = await _existingDownloadNames();
       final unique = GpxFlightCodec.uniqueExportFileName(fileName, existing);
@@ -228,6 +256,7 @@ class LocalGpxExport implements GpxExporter {
       await share(track, sharePositionOrigin: sharePositionOrigin);
       return GpxSaveOutcome(GpxSaveKind.shareSheet, fileName: fileName);
     } on PlatformException catch (error) {
+      await clearPendingSave(channel: _channel);
       if (error.code == 'cancelled') {
         return const GpxSaveOutcome(GpxSaveKind.cancelled);
       }
@@ -279,31 +308,28 @@ Future<void> _defaultShare(
 String _child(Directory parent, String name) =>
     '${parent.path}${Platform.pathSeparator}$name';
 
-Future<void> _deleteFile(File file) async {
-  try {
-    if (await file.exists()) await file.delete();
-  } catch (_) {}
-}
-
-Future<void> _deleteChildren(Directory dir) async {
+Future<void> _deleteStaleChildren(
+  Directory dir,
+  DateTime cutoff, {
+  bool gpxOnly = false,
+}) async {
   if (!await dir.exists()) return;
   await for (final entity in dir.list(followLinks: false)) {
-    try {
-      await entity.delete(recursive: true);
-    } catch (_) {}
-  }
-}
-
-Future<void> _deleteGpxChildren(Directory dir) async {
-  if (!await dir.exists()) return;
-  await for (final entity in dir.list(followLinks: false)) {
-    final name = entity.path.split(Platform.pathSeparator).last.toLowerCase();
     if (entity is Directory) {
-      await _deleteGpxChildren(entity);
+      await _deleteStaleChildren(entity, cutoff, gpxOnly: gpxOnly);
+      try {
+        if (await entity.list(followLinks: false).isEmpty) {
+          await entity.delete();
+        }
+      } catch (_) {}
       continue;
     }
-    if (!name.endsWith('.gpx')) continue;
+    if (entity is! File) continue;
+    final name = entity.path.split(Platform.pathSeparator).last.toLowerCase();
+    if (gpxOnly && !name.endsWith('.gpx')) continue;
     try {
+      final modified = await entity.lastModified();
+      if (!modified.isBefore(cutoff)) continue;
       await entity.delete();
     } catch (_) {}
   }

@@ -109,15 +109,20 @@ void main() {
   CheckinExpiryFormat.ensureInitialized();
 
   const trackingChannel = MethodChannel('cl.heavenly.flightvis/tracking');
+  const gpxExportChannel = MethodChannel('cl.heavenly.flightvis/gpx_export');
 
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(trackingChannel, (_) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(gpxExportChannel, (_) async => null);
   });
 
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(trackingChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(gpxExportChannel, null);
   });
 
   group('F3: meProfile() restore error handling', () {
@@ -339,9 +344,17 @@ void main() {
       fakeTracker.started = true;
       final stopsBeforeLogout = fakeTracker.stopCalls;
 
+      final gpxCalls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(gpxExportChannel, (call) async {
+            gpxCalls.add(call.method);
+            return null;
+          });
+
       await tester.tap(find.byIcon(Icons.logout));
       await tester.pumpAndSettle();
 
+      expect(gpxCalls, contains('clearPendingGpxSave'));
       expect(logoutCalls, 1);
       expect(fakeTracker.stopCalls, greaterThan(stopsBeforeLogout));
       expect(fakeTracker.started, isFalse);

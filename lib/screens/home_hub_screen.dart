@@ -129,13 +129,14 @@ class _HomeHubScreenState extends State<HomeHubScreen>
   int? _localFlightCount;
   String _selectedMode = 'club';
   bool _switchingClub = false;
-  late final LocalFlightStore _fallbackLocalStore;
+  LocalFlightStore? _ownedLocalStore;
 
   FlightPermissionsClient get _permissions =>
       widget.permissions ?? FlightPermissions.instance;
 
   LocalFlightStore get _localFlightStore =>
-      widget.localFlightStore ?? _fallbackLocalStore;
+      widget.localFlightStore ??
+      (_ownedLocalStore ??= FileLocalFlightStore());
 
   String get _accountBucket => LocalFlightStore.bucketForPilot(widget.pilot);
 
@@ -168,7 +169,6 @@ class _HomeHubScreenState extends State<HomeHubScreen>
   @override
   void initState() {
     super.initState();
-    _fallbackLocalStore = FileLocalFlightStore();
     final savedMode = widget.repo.prefs.preferredFlightMode();
     if (savedMode == 'personal' || savedMode == 'club') {
       _selectedMode = savedMode!;
@@ -846,8 +846,10 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                           store: _localFlightStore,
                           accountBucket: _accountBucket,
                           accountId: widget.accountProfile?.id,
-                          activeAccountBucket: () =>
-                              LocalFlightStore.bucketForPilot(widget.pilot),
+                          activeAccountBucket: () => accountBucketWhileMounted(
+                            mounted: mounted,
+                            pilot: widget.pilot,
+                          ),
                           tileProvider: widget.tileProvider,
                           gpxUploadWorker: widget.gpxUploadWorker,
                           onRequestLogin: () {

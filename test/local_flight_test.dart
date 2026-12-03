@@ -123,11 +123,14 @@ void main() {
 
   const trackingChannel = MethodChannel('cl.heavenly.flightvis/tracking');
   const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+  const gpxExportChannel = MethodChannel('cl.heavenly.flightvis/gpx_export');
 
   setUp(() {
     TrackingMapTestHooks.tileProviderOverride = FakeTileProvider();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(trackingChannel, (_) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(gpxExportChannel, (_) async => null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProviderChannel, (call) async {
       if (call.method == 'getApplicationDocumentsDirectory') {
@@ -141,6 +144,8 @@ void main() {
     TrackingMapTestHooks.tileProviderOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(trackingChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(gpxExportChannel, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProviderChannel, null);
   });
@@ -882,17 +887,17 @@ void main() {
       );
       expect(await store.countLegacyFlights(), 0);
       expect(
-        await store.moveFlights(
+        (await store.moveFlights(
           fromBucket: LocalFlightStore.legacyBucket,
           toBucket: bucketA,
-        ),
+        )).moved,
         0,
       );
       expect(
-        await store.moveFlights(
+        (await store.moveFlights(
           fromBucket: LocalFlightStore.guestBucket,
           toBucket: LocalFlightStore.legacyBucket,
-        ),
+        )).moved,
         0,
       );
       // Guest flight was NOT accidentally moved when fromBucket was 'legacy'.

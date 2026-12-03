@@ -895,6 +895,7 @@ class _FlightVisAppState extends State<FlightVisApp>
       await widget.repo.distress.onSessionExpired();
     }
     await _tracking.nativeFixQueue.clearAll();
+    await LocalGpxExport.clearPendingSave();
     try {
       final buckets = widget.repo.uploadQueueBucketsForAuthReset(
         pilot: _pilot,
@@ -1600,7 +1601,10 @@ class _FlightVisAppState extends State<FlightVisApp>
           store: _localFlightStore,
           accountBucket: accountBucket,
           flightIds: guestIds,
-          activeAccountBucket: () => LocalFlightStore.bucketForPilot(_pilot),
+          activeAccountBucket: () => accountBucketWhileMounted(
+            mounted: mounted,
+            pilot: _pilot,
+          ),
           guestIdempotency: GpxImportIdempotencyStore(
             readJson: () async => widget.repo.prefs.gpxImportIdempotencyJson(),
             writeJson: widget.repo.prefs.setGpxImportIdempotencyJson,

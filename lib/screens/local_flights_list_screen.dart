@@ -89,6 +89,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
   Set<String> _unacknowledgedGuestIds = const {};
   bool _busy = false;
   bool _loading = true;
+  bool _openingFlight = false;
 
   bool get _isSignedInBucket =>
       !LocalFlightStore.isReservedBucket(widget.accountBucket) &&
@@ -184,7 +185,22 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     ).whenComplete(controller.dispose);
   }
 
+  bool _beginOpen() {
+    if (_openingFlight) return false;
+    _openingFlight = true;
+    return true;
+  }
+
   Future<void> _openReplay(LocalFlight flight) async {
+    if (!_beginOpen()) return;
+    try {
+      await _openReplayBody(flight);
+    } finally {
+      _openingFlight = false;
+    }
+  }
+
+  Future<void> _openReplayBody(LocalFlight flight) async {
     final opened = await widget.store.loadFlightForOpen(
       flight.id,
       bucket: widget.accountBucket,
@@ -205,6 +221,15 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
   }
 
   Future<void> _openDetail(LocalFlight flight) async {
+    if (!_beginOpen()) return;
+    try {
+      await _openDetailBody(flight);
+    } finally {
+      _openingFlight = false;
+    }
+  }
+
+  Future<void> _openDetailBody(LocalFlight flight) async {
     final opened = await widget.store.loadFlightForOpen(
       flight.id,
       bucket: widget.accountBucket,
@@ -219,7 +244,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
               store: widget.store,
               storageBucket: widget.accountBucket,
               flight: opened,
-              dateLabel: _formatDate(opened.startedAtMs),
+              dateLabel: _dateLabel(opened),
               tileProvider: widget.tileProvider,
               gpxExporter: widget.gpxExporter,
               globeThrottleInterval: widget.globeThrottleInterval,
@@ -401,10 +426,27 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     await _load();
   }
 
+  String _dateLabel(LocalFlight flight) {
+    if (!flight.summaryTimeKnown ||
+        !LocalFlight.epochMsFitsDateTime(flight.startedAtMs)) {
+      return context.pilotL10n.localFlightDateUnavailable;
+    }
+    return _formatDate(flight.startedAtMs);
+  }
+
+  int _durationMinutes(LocalFlight flight) => _durationMinutesOf(flight);
+
   String _formatDate(int epochMs) {
-    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs).toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+    if (!LocalFlight.epochMsFitsDateTime(epochMs)) {
+      return context.pilotL10n.localFlightDateUnavailable;
+    }
+    try {
+      final dt = DateTime.fromMillisecondsSinceEpoch(epochMs).toLocal();
+      String two(int v) => v.toString().padLeft(2, '0');
+      return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+    } on ArgumentError {
+      return context.pilotL10n.localFlightDateUnavailable;
+    }
   }
 
   Widget _buildLegacyChoiceBanner(BuildContext context) {
@@ -621,7 +663,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                       flight.tail ?? l10n.localFlightNoTail,
                                     ),
                                     subtitle: Text(
-                                      '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.pointCount)} · ${flight.syncStatusLabel(l10n)}',
+                                      '${_dateLabel(flight)} · ${l10n.localFlightDurationMinutes(_durationMinutes(flight))} · ${l10n.localFlightPointsCount(flight.pointCount)} · ${flight.syncStatusLabel(l10n)}',
                                     ),
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -750,6 +792,19 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
   }
 }
 
+int _durationMinutesOf(LocalFlight flight) {
+  if (!flight.summaryTimeKnown ||
+      !LocalFlight.epochMsFitsDateTime(flight.startedAtMs) ||
+      !LocalFlight.epochMsFitsDateTime(flight.endedAtMs)) {
+    return 0;
+  }
+  try {
+    return flight.duration.inMinutes;
+  } catch (_) {
+    return 0;
+  }
+}
+
 class _LocalFlightDetailScreen extends StatelessWidget {
   const _LocalFlightDetailScreen({
     required this.repo,
@@ -781,6 +836,7 @@ class _LocalFlightDetailScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final title = flight.tail ?? l10n.localFlightNoTail;
     final exportBlocked = localFlightExportBlocked(flight);
+    final minutes = _durationMinutesOf(flight);
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: SafeArea(
@@ -790,7 +846,7 @@ class _LocalFlightDetailScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '$dateLabel · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.pointCount)}',
+                '$dateLabel · ${l10n.localFlightDurationMinutes(minutes)} · ${l10n.localFlightPointsCount(flight.pointCount)}',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: 8),
