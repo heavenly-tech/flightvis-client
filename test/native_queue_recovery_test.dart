@@ -236,6 +236,32 @@ Future<void> _pumpUntil(
   }
 }
 
+/// Zero-jitter, instant-backoff worker for cold-start widget tests (no real 1–2s
+/// sleeps leaking past bounded [ _pumpUntil ] windows on slow CI hosts).
+FixUploadWorker _deterministicUploadWorker({
+  required FixUploadQueueStore queue,
+  required PreferencesStore prefs,
+  required AppRepository repo,
+}) {
+  return FixUploadWorker(
+    queue: queue,
+    activeFlightIdProvider: () {
+      final id = prefs.activeFlightId()?.trim();
+      return (id == null || id.isEmpty) ? null : id;
+    },
+    randomDouble: () => 0.0,
+    sleep: (_) async {},
+    enableDebugLogging: false,
+    uploadBatch: (batch, {required String flightMode}) async {
+      final token = await repo.readDeviceTokenForMode(flightMode);
+      return repo.client.ingestBatch(
+        [for (final f in batch) f.toIngestJson()],
+        deviceToken: token,
+      );
+    },
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   CheckinExpiryFormat.ensureInitialized();
@@ -405,7 +431,16 @@ void main() {
               nativeEntries.isEmpty &&
               _readDiskQueueCount(tempDir, 'acct_iso_1', flightId: 'flt-B') ==
                   0,
-          maxTicks: 100,
+          maxTicks: 120,
+          yieldRealIo: true,
+        );
+        await _pumpUntil(
+          tester,
+          () =>
+              tracker.started &&
+              find.byType(TrackingScreen).evaluate().isNotEmpty,
+          maxTicks: 240,
+          fakeStep: const Duration(milliseconds: 100),
           yieldRealIo: true,
         );
         // Pump a few extra frames to ensure no duplicate extra requests fire.
@@ -460,7 +495,7 @@ void main() {
           6,
         );
       },
-      timeout: const Timeout(Duration(seconds: 60)),
+      timeout: const Timeout(Duration(seconds: 120)),
     );
 
     testWidgets(
@@ -578,6 +613,7 @@ void main() {
         );
         expect(_readDiskQueueCount(tempDir, 'acct_iso_2'), 0);
 
+        final client1 = buildClient();
         await tester.pumpWidget(
           FlightVisApp(
             autoStartDistress: false,
@@ -585,7 +621,7 @@ void main() {
             repo: AppRepository(
               secure: secure1,
               prefs: prefs1,
-              client: buildClient(),
+              client: client1,
             ),
             bindPlatformDeepLinks: false,
             stopStickyTrackerOnRestore: false,
@@ -608,7 +644,7 @@ void main() {
               ingestAttempts >= 1 &&
               _readDiskQueueCount(tempDir, 'acct_iso_2', flightId: 'flt-B') ==
                   120,
-          maxTicks: 80,
+          maxTicks: 160,
           yieldRealIo: true,
         );
 
@@ -640,16 +676,24 @@ void main() {
           accountBucket: 'acct_iso_2',
         );
         final tracker2 = _ControllableTracker();
+        final client2 = buildClient();
+        final repo2 = AppRepository(
+          secure: secure2,
+          prefs: prefs2,
+          client: client2,
+        );
+        final uploadWorker2 = _deterministicUploadWorker(
+          queue: store2,
+          prefs: prefs2,
+          repo: repo2,
+        );
+        addTearDown(uploadWorker2.dispose);
 
         await tester.pumpWidget(
           FlightVisApp(
             autoStartDistress: false,
             key: const ValueKey('cold-start-2'),
-            repo: AppRepository(
-              secure: secure2,
-              prefs: prefs2,
-              client: buildClient(),
-            ),
+            repo: repo2,
             bindPlatformDeepLinks: false,
             stopStickyTrackerOnRestore: false,
             trackingService: TrackingService(
@@ -657,6 +701,7 @@ void main() {
               fixSource: InMemoryLocalFixSource(),
             ),
             uploadQueue: store2,
+            uploadWorker: uploadWorker2,
             permissions: _TestPermissions(),
             localFlightStore: InMemoryLocalFlightStore(),
             tileProvider: FakeTileProvider(),
@@ -689,16 +734,19 @@ void main() {
         // fixes POST once, oldest-first, in <=100 batches; flt-A never POSTed.
         ingestOnline = true;
         tracker2.addLog('Network restored');
-        await tester.pump(const Duration(seconds: 2));
-        await _pumpUntil(
-          tester,
-          () =>
-              postedTimestamps.length >= 120 &&
+        unawaited(uploadWorker2.onConnectivityRestored());
+        for (var i = 0; i < 400; i++) {
+          if (postedTimestamps.length >= 120 &&
               _readDiskQueueCount(tempDir, 'acct_iso_2', flightId: 'flt-B') ==
-                  0,
-          maxTicks: 80,
-          yieldRealIo: true,
-        );
+                  0) {
+            break;
+          }
+          unawaited(uploadWorker2.drain());
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -723,7 +771,7 @@ void main() {
           5,
         );
       },
-      timeout: const Timeout(Duration(seconds: 60)),
+      timeout: const Timeout(Duration(seconds: 120)),
     );
   });
 

@@ -540,7 +540,10 @@ class DistressController extends ChangeNotifier {
     _safeNotify();
   }
 
-  void _onServerResponse(DistressResponse response, DistressQueuedRequest item) {
+  Future<void> _onServerResponse(
+    DistressResponse response,
+    DistressQueuedRequest item,
+  ) async {
     if (_disposed) return;
     if (response.emergencyNumbers != null) {
       _emergencyNumbers = response.emergencyNumbers!;
@@ -610,26 +613,30 @@ class DistressController extends ChangeNotifier {
     _safeNotify();
   }
 
-  void _onPermanentFailure(DistressQueuedRequest item, Object error) {
+  Future<void> _onPermanentFailure(
+    DistressQueuedRequest item,
+    Object error,
+  ) async {
     if (_disposed) return;
     if (item.action != DistressAction.raise || !item.raiseMustAck) return;
-    unawaited(queue.removeAllForAlert(item.alertUuid));
+    await queue.removeAllForAlert(item.alertUuid);
     if (!distressResponseTargetsSavedAlert(prefs, item.alertUuid) &&
         _alertUuid != item.alertUuid) {
       return;
     }
     _stopActiveAlert(clearPersisted: true);
     final code = DistressFailureReason.fromPermanentError(error);
-    unawaited(
-      prefs.setDistressSavedFailure(
-        accountId: accountId ?? '',
-        code: code,
-      ),
+    await prefs.setDistressSavedFailure(
+      accountId: accountId ?? '',
+      code: code,
     );
     _showFailure(code);
   }
 
-  void _onCancelPermanentFailure(DistressQueuedRequest item, Object error) {
+  Future<void> _onCancelPermanentFailure(
+    DistressQueuedRequest item,
+    Object error,
+  ) async {
     if (_disposed) return;
     if (!distressResponseTargetsSavedAlert(prefs, item.alertUuid) &&
         _alertUuid != item.alertUuid) {
@@ -660,17 +667,15 @@ class DistressController extends ChangeNotifier {
     );
   }
 
-  void _onSessionAuthFailure(
+  Future<void> _onSessionAuthFailure(
     DistressQueuedRequest item,
     FlightVisException error,
-  ) {
+  ) async {
     if (_disposed) return;
     _sessionWarning = true;
-    unawaited(
-      prefs.setDistressSessionWarning(
-        accountId: accountId ?? '',
-        value: true,
-      ),
+    await prefs.setDistressSessionWarning(
+      accountId: accountId ?? '',
+      value: true,
     );
     _safeNotify();
   }
