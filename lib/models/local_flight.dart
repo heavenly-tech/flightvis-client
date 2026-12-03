@@ -108,8 +108,10 @@ class LocalFlight {
     final middleBudget = maxPoints - 2;
     final middleCount = valid.length - 2;
     for (var i = 1; i <= middleBudget; i++) {
-      final src =
-          ((i * (middleCount + 1)) / (middleBudget + 1)).floor().clamp(1, valid.length - 2);
+      final src = ((i * (middleCount + 1)) / (middleBudget + 1)).floor().clamp(
+        1,
+        valid.length - 2,
+      );
       out.add(valid[src]);
     }
     out.add(valid.last);
@@ -136,31 +138,31 @@ class LocalFlight {
     bool? cloudUploadPermanentFailure,
     String? lastUploadRejectReason,
     bool clearLastUploadRejectReason = false,
-  }) =>
-      LocalFlight(
-        id: id ?? this.id,
-        flightUuid: flightUuid ?? this.flightUuid,
-        startedAtMs: startedAtMs ?? this.startedAtMs,
-        endedAtMs: endedAtMs ?? this.endedAtMs,
-        tail: tail ?? this.tail,
-        fixes: fixes ?? this.fixes,
-        uploaded: uploaded ?? this.uploaded,
-        cloudSyncState: cloudSyncState ?? this.cloudSyncState,
-        remoteFlightId:
-            clearRemoteFlightId ? null : (remoteFlightId ?? this.remoteFlightId),
-        boundAccountBucket: clearBoundAccountBucket
+  }) => LocalFlight(
+    id: id ?? this.id,
+    flightUuid: flightUuid ?? this.flightUuid,
+    startedAtMs: startedAtMs ?? this.startedAtMs,
+    endedAtMs: endedAtMs ?? this.endedAtMs,
+    tail: tail ?? this.tail,
+    fixes: fixes ?? this.fixes,
+    uploaded: uploaded ?? this.uploaded,
+    cloudSyncState: cloudSyncState ?? this.cloudSyncState,
+    remoteFlightId:
+        clearRemoteFlightId ? null : (remoteFlightId ?? this.remoteFlightId),
+    boundAccountBucket:
+        clearBoundAccountBucket
             ? null
             : (boundAccountBucket ?? this.boundAccountBucket),
-        clubId: clearClubId ? null : (clubId ?? this.clubId),
-        serverFlightId: clearServerFlightId
-            ? null
-            : (serverFlightId ?? this.serverFlightId),
-        cloudUploadPermanentFailure:
-            cloudUploadPermanentFailure ?? this.cloudUploadPermanentFailure,
-        lastUploadRejectReason: clearLastUploadRejectReason
+    clubId: clearClubId ? null : (clubId ?? this.clubId),
+    serverFlightId:
+        clearServerFlightId ? null : (serverFlightId ?? this.serverFlightId),
+    cloudUploadPermanentFailure:
+        cloudUploadPermanentFailure ?? this.cloudUploadPermanentFailure,
+    lastUploadRejectReason:
+        clearLastUploadRejectReason
             ? null
             : (lastUploadRejectReason ?? this.lastUploadRejectReason),
-      );
+  );
 
   bool get skipCloudImport =>
       serverFlightId != null &&
@@ -168,32 +170,25 @@ class LocalFlight {
       cloudSyncState == LocalFlightCloudSyncState.cloudSaved;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'flightUuid': flightUuid,
-        'startedAtMs': startedAtMs,
-        'endedAtMs': endedAtMs,
-        if (tail != null) 'tail': tail,
-        'uploaded': uploaded,
-        'cloudSyncState': cloudSyncStateToStorage(cloudSyncState),
-        if (remoteFlightId != null) 'remoteFlightId': remoteFlightId,
-        if (boundAccountBucket != null) 'boundAccountBucket': boundAccountBucket,
-        if (clubId != null) 'clubId': clubId,
-        if (serverFlightId != null) 'serverFlightId': serverFlightId,
-        'cloudUploadPermanentFailure': cloudUploadPermanentFailure,
-        if (lastUploadRejectReason != null)
-          'lastUploadRejectReason': lastUploadRejectReason,
-        'fixes': [
-          for (final f in fixes)
-            [
-              f.timeMs,
-              f.latitude,
-              f.longitude,
-              f.altitude,
-              if (f.speed != null) f.speed,
-              if (f.bearing != null) f.bearing,
-            ],
-        ],
-      };
+    'id': id,
+    'flightUuid': flightUuid,
+    'startedAtMs': startedAtMs,
+    'endedAtMs': endedAtMs,
+    if (tail != null) 'tail': tail,
+    'uploaded': uploaded,
+    'cloudSyncState': cloudSyncStateToStorage(cloudSyncState),
+    if (remoteFlightId != null) 'remoteFlightId': remoteFlightId,
+    if (boundAccountBucket != null) 'boundAccountBucket': boundAccountBucket,
+    if (clubId != null) 'clubId': clubId,
+    if (serverFlightId != null) 'serverFlightId': serverFlightId,
+    'cloudUploadPermanentFailure': cloudUploadPermanentFailure,
+    if (lastUploadRejectReason != null)
+      'lastUploadRejectReason': lastUploadRejectReason,
+    'fixes': [
+      for (final f in fixes)
+        [f.timeMs, f.latitude, f.longitude, f.altitude, f.speed, f.bearing],
+    ],
+  };
 
   static LocalFlight? fromJson(Map<String, dynamic> json) {
     final id = (json['id'] as String?)?.trim();
@@ -218,21 +213,35 @@ class LocalFlight {
         if (t is num && lat is num && lon is num) {
           final altRaw = item.length >= 4 ? item[3] : null;
           final alt =
-              altRaw is num && altRaw.toDouble().isFinite ? altRaw.toDouble() : null;
+              altRaw is num && altRaw.toDouble().isFinite
+                  ? altRaw.toDouble()
+                  : null;
+          final speedRaw = item.length >= 5 ? item[4] : null;
+          final bearingRaw = item.length >= 6 ? item[5] : null;
+          final speed =
+              speedRaw is num && speedRaw.toDouble().isFinite
+                  ? speedRaw.toDouble()
+                  : null;
+          final bearing =
+              bearingRaw is num && bearingRaw.toDouble().isFinite
+                  ? bearingRaw.toDouble()
+                  : null;
           final fix = LocalFix(
             timeMs: t.toInt(),
             latitude: lat.toDouble(),
             longitude: lon.toDouble(),
             altitude: alt,
+            speed: speed,
+            bearing: bearing,
           );
           if (fix.hasValidCoordinates) parsedFixes.add(fix);
         }
       }
     }
-    final sync =
-        cloudSyncStateFromStorage(json['cloudSyncState'] as String?);
+    final sync = cloudSyncStateFromStorage(json['cloudSyncState'] as String?);
     final uploaded =
-        json['uploaded'] == true || sync == LocalFlightCloudSyncState.cloudSaved;
+        json['uploaded'] == true ||
+        sync == LocalFlightCloudSyncState.cloudSaved;
     return LocalFlight(
       id: id,
       flightUuid: flightUuid,

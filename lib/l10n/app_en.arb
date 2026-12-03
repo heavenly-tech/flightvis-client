@@ -516,6 +516,97 @@
   "distressLogoutWarningBody": "You have an emergency alert active or queued. Do you want to cancel it before signing out?",
   "distressLogoutStay": "Stay signed in",
   "distressLogoutProceed": "Sign out anyway",
+  "localFlightViewReplay": "View flight",
+  "localFlightReplayEmpty": "This flight has no points to play.",
+  "flightReadoutClockLabel": "Time",
+  "flightReadoutElapsedLabel": "Elapsed",
+  "flightReadoutGroundSpeedLabel": "Ground",
+  "flightReadoutVerticalSpeedLabel": "Vertical",
+  "flightReadoutAltitudeLabel": "Altitude",
+  "flightReadoutValueUnavailable": "—",
+  "flightReadoutKnots": "{value} kt",
+  "@flightReadoutKnots": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutFpm": "{value} ft/min",
+  "@flightReadoutFpm": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutFeet": "{value} ft",
+  "@flightReadoutFeet": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutClockSemantic": "Time {value}",
+  "@flightReadoutClockSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutElapsedSemantic": "Elapsed time {value}",
+  "@flightReadoutElapsedSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutGroundSpeedSemantic": "Ground speed {value}",
+  "@flightReadoutGroundSpeedSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutVerticalSpeedSemantic": "Vertical speed {value}",
+  "@flightReadoutVerticalSpeedSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReadoutAltitudeSemantic": "Altitude {value}",
+  "@flightReadoutAltitudeSemantic": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "flightReplayPlay": "Play",
+  "flightReplayPause": "Pause",
+  "flightReplayBack10": "Back 10 s",
+  "flightReplayForward10": "Forward 10 s",
+  "flightReplayBackMinute": "Back 1 min",
+  "flightReplayForwardMinute": "Forward 1 min",
+  "flightReplaySpeed": "Speed",
+  "flightReplaySpeedValue": "{factor}×",
+  "@flightReplaySpeedValue": {
+    "placeholders": {
+      "factor": {"type": "int"}
+    }
+  },
+  "flightReplaySpeedSemantic": "Speed {factor}×",
+  "@flightReplaySpeedSemantic": {
+    "placeholders": {
+      "factor": {"type": "int"}
+    }
+  },
+  "flightReplayProgress": "{elapsed} / {total}",
+  "@flightReplayProgress": {
+    "placeholders": {
+      "elapsed": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "flightReplayScrubSemantic": "Playback position, {elapsed} of {total}",
+  "@flightReplayScrubSemantic": {
+    "placeholders": {
+      "elapsed": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "flightReplayControlsSemantic": "Playback controls",
+  "flightReplayTerrainOffline": "Offline: 3D terrain isn't available. The track is shown in 2D.",
   "distressResolvedByLine": "Resolved by: {name}",
   "@distressResolvedByLine": {
     "placeholders": {

@@ -46,7 +46,7 @@ abstract class GlobeWebViewController {
 
   Future<void> setNavigationDelegate({
     required FutureOr<NavigationDecision> Function(NavigationRequest request)
-        onNavigationRequest,
+    onNavigationRequest,
     required void Function(WebResourceError error) onWebResourceError,
     required void Function(HttpResponseError error) onHttpError,
     void Function()? onRenderProcessGone,
@@ -79,7 +79,7 @@ abstract class GlobeWebViewController {
 /// - Only registers the single `FvBridge` channel requested by [GlobeView].
 class WebViewFlutterGlobeController implements GlobeWebViewController {
   WebViewFlutterGlobeController({WebViewController? controller})
-      : _controller = controller ?? WebViewController();
+    : _controller = controller ?? WebViewController();
 
   /// Test hook to assert L-100 without a device WebView.
   @visibleForTesting
@@ -136,7 +136,7 @@ class WebViewFlutterGlobeController implements GlobeWebViewController {
   @override
   Future<void> setNavigationDelegate({
     required FutureOr<NavigationDecision> Function(NavigationRequest request)
-        onNavigationRequest,
+    onNavigationRequest,
     required void Function(WebResourceError error) onWebResourceError,
     required void Function(HttpResponseError error) onHttpError,
     void Function()? onRenderProcessGone,
@@ -242,6 +242,13 @@ abstract final class GlobeViewTestHooks {
   static GlobeBridgeLivenessWatchdog? lastLivenessWatchdog;
 }
 
+/// How replay asks the existing globe to frame the camera.
+///
+/// Live flight leaves this unset and keeps follow-on-ready. Replay uses
+/// [overview] to frame the whole track on open, then [follow] once the
+/// playhead moves, without constructing a second viewer.
+enum GlobeReplayCamera { overview, follow }
+
 /// Embedded Cesium 3D globe view communicating with `/embed/3d?ui=mobile&v=1`
 /// over the protocol v1 `FvBridge` channel.
 ///
@@ -258,6 +265,7 @@ class GlobeView extends StatefulWidget {
     required this.onFallback,
     this.ownFlightId,
     this.followOwnInitially = false,
+    this.replayCamera,
     this.controllerFactory,
     this.externalUrlLauncher,
     this.readyTimeout = globeBridgeReadyTimeout,
@@ -271,6 +279,10 @@ class GlobeView extends StatefulWidget {
   final String lang;
   final String? ownFlightId;
   final bool followOwnInitially;
+
+  /// When set, replay owns the camera: overview frames the track, follow
+  /// tracks the aircraft at the last bridge point (the playhead).
+  final GlobeReplayCamera? replayCamera;
   final List<GlobeBridgeFlight> flights;
   final bool hasOwnAircraft;
   final bool paused;
@@ -309,12 +321,15 @@ class _GlobeViewState extends State<GlobeView> {
   @override
   void initState() {
     super.initState();
-    _followOn = widget.followOwnInitially;
+    _followOn =
+        widget.replayCamera == GlobeReplayCamera.follow ||
+        (widget.replayCamera == null && widget.followOwnInitially);
     _throttler = GlobeBridgeThrottler(
       minInterval: widget.throttleInterval,
       clock: widget.clock,
     );
-    final factory = widget.controllerFactory ??
+    final factory =
+        widget.controllerFactory ??
         GlobeViewTestHooks.controllerFactoryOverride ??
         () => WebViewFlutterGlobeController();
     _controller = factory();
@@ -340,8 +355,8 @@ class _GlobeViewState extends State<GlobeView> {
         onNavigationRequest: _onNavigationRequest,
         onWebResourceError: _onWebResourceError,
         onHttpError: _onHttpError,
-        onRenderProcessGone: () =>
-            _triggerFallback(GlobeFallbackReason.renderProcessGone),
+        onRenderProcessGone:
+            () => _triggerFallback(GlobeFallbackReason.renderProcessGone),
       );
       if (_disposed) return;
       await _controller.loadRequest(widget.embedUri);
@@ -372,6 +387,9 @@ class _GlobeViewState extends State<GlobeView> {
     }
     if (oldWidget.hasOwnAircraft && !widget.hasOwnAircraft && _followOn) {
       setState(() => _followOn = false);
+    }
+    if (widget.replayCamera != oldWidget.replayCamera) {
+      _applyReplayCamera();
     }
     _scheduleFlightsSync();
   }
@@ -410,9 +428,9 @@ class _GlobeViewState extends State<GlobeView> {
 
   Future<void> _promptExternalHttpsLink(Uri uri) async {
     if (_disposed || !mounted || _externalPromptOpen) return;
-  if (uri.scheme.toLowerCase() != 'https' ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty) {
+    if (uri.scheme.toLowerCase() != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
       return;
     }
     if (!isAllowedGlobeExternalCreditUri(uri)) return;
@@ -421,22 +439,23 @@ class _GlobeViewState extends State<GlobeView> {
       final l10n = context.pilotL10n;
       final open = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          key: FlightVisTestKeys.globeExternalLinkDialog,
-          title: Text(l10n.globeExternalLinkTitle),
-          content: Text(l10n.globeExternalLinkBody),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(l10n.cancelButton),
+        builder:
+            (ctx) => AlertDialog(
+              key: FlightVisTestKeys.globeExternalLinkDialog,
+              title: Text(l10n.globeExternalLinkTitle),
+              content: Text(l10n.globeExternalLinkBody),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.cancelButton),
+                ),
+                FilledButton(
+                  key: FlightVisTestKeys.globeExternalLinkOpen,
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l10n.globeExternalLinkOpen),
+                ),
+              ],
             ),
-            FilledButton(
-              key: FlightVisTestKeys.globeExternalLinkOpen,
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.globeExternalLinkOpen),
-            ),
-          ],
-        ),
       );
       if (open == true) {
         await _openExternalHttpsLink(uri);
@@ -453,7 +472,8 @@ class _GlobeViewState extends State<GlobeView> {
       return;
     }
     try {
-      final launcher = widget.externalUrlLauncher ??
+      final launcher =
+          widget.externalUrlLauncher ??
           GlobeViewTestHooks.externalUrlLauncherOverride;
       if (launcher != null) {
         await launcher(uri);
@@ -507,7 +527,9 @@ class _GlobeViewState extends State<GlobeView> {
         _sendInit();
         _syncTracker.reset();
         _scheduleFlightsSync();
-        if (widget.followOwnInitially || _followOn) {
+        if (widget.replayCamera != null) {
+          _applyReplayCamera();
+        } else if (widget.followOwnInitially || _followOn) {
           if (widget.hasOwnAircraft) {
             _followOn = true;
             _sendPayload(
@@ -561,15 +583,17 @@ class _GlobeViewState extends State<GlobeView> {
   void _startLivenessWatchdog() {
     _livenessWatchdog?.dispose();
     _livenessWatchdog = GlobeBridgeLivenessWatchdog(
-      silenceLimit: widget.livenessSilenceLimit ??
+      silenceLimit:
+          widget.livenessSilenceLimit ??
           GlobeViewTestHooks.livenessSilenceLimitOverride ??
           globeBridgeLivenessSilenceTimeout,
-      probeInterval: widget.livenessProbeInterval ??
+      probeInterval:
+          widget.livenessProbeInterval ??
           GlobeViewTestHooks.livenessProbeIntervalOverride ??
           globeBridgeLivenessProbeInterval,
       clock: widget.clock,
-      onSilenceExpired: () =>
-          _triggerFallback(GlobeFallbackReason.bridgeLivenessTimeout),
+      onSilenceExpired:
+          () => _triggerFallback(GlobeFallbackReason.bridgeLivenessTimeout),
     );
     _livenessWatchdog!.setProbe(_runLivenessProbe);
     _livenessWatchdog!.start();
@@ -608,6 +632,24 @@ class _GlobeViewState extends State<GlobeView> {
     });
   }
 
+  void _applyReplayCamera() {
+    switch (widget.replayCamera) {
+      case GlobeReplayCamera.overview:
+        _followOn = false;
+        _sendPayload('overview', GlobeBridgeEncoder.overview);
+      case GlobeReplayCamera.follow:
+        if (!widget.hasOwnAircraft) return;
+        _followOn = true;
+        _sendPayload(
+          'follow',
+          () =>
+              GlobeBridgeEncoder.follow(on: true, flightId: widget.ownFlightId),
+        );
+      case null:
+        break;
+    }
+  }
+
   void _sendInit() {
     _sendPayload(
       'init',
@@ -641,10 +683,7 @@ class _GlobeViewState extends State<GlobeView> {
     if (!widget.hasOwnAircraft) return;
     final next = !_followOn;
     setState(() => _followOn = next);
-    _sendPayload(
-      'follow',
-      () => GlobeBridgeEncoder.follow(on: next),
-    );
+    _sendPayload('follow', () => GlobeBridgeEncoder.follow(on: next));
   }
 
   void _onTapRecenter() {
@@ -662,9 +701,7 @@ class _GlobeViewState extends State<GlobeView> {
       children: [
         ColoredBox(
           color: _globeBgColor,
-          child: _controller.buildView(
-            gestureRecognizers: _gestureRecognizers,
-          ),
+          child: _controller.buildView(gestureRecognizers: _gestureRecognizers),
         ),
         if (!_ready)
           IgnorePointer(
@@ -783,9 +820,9 @@ class _GlobeOverlayButton extends StatelessWidget {
                 Text(
                   label,
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: fg,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    color: fg,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ],
             ),

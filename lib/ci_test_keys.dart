@@ -266,17 +266,23 @@ abstract final class FlightVisTestKeys {
   static ValueKey<String> localFlightDelete(String id) =>
       ValueKey<String>('flightvis_local_flight_delete_$id');
 
+  static ValueKey<String> localFlightReplay(String id) =>
+      ValueKey<String>('flightvis_local_flight_replay_$id');
+
   static ValueKey<String> localFlightItemMenu(String id) =>
       ValueKey<String>('flightvis_local_flight_item_menu_$id');
 
-  static const localFlightExportGpx =
-      ValueKey<String>('flightvis_local_flight_export_gpx');
+  static const localFlightExportGpx = ValueKey<String>(
+    'flightvis_local_flight_export_gpx',
+  );
 
-  static const localFlightExportShare =
-      ValueKey<String>('flightvis_local_flight_export_share');
+  static const localFlightExportShare = ValueKey<String>(
+    'flightvis_local_flight_export_share',
+  );
 
-  static const localFlightExportSave =
-      ValueKey<String>('flightvis_local_flight_export_save');
+  static const localFlightExportSave = ValueKey<String>(
+    'flightvis_local_flight_export_save',
+  );
 
   static ValueKey<String> mapPublicRadiusOption(int km) =>
       ValueKey<String>('flightvis_map_public_radius_$km');
@@ -364,4 +370,50 @@ abstract final class FlightVisTestKeys {
   static const importGpxOpenLibrary = ValueKey<String>(
     'flightvis_import_gpx_open_library',
   );
+
+  static const flightReadout = ValueKey<String>('flightvis_flight_readout');
+  static const flightReadoutClock = ValueKey<String>(
+    'flightvis_flight_readout_clock',
+  );
+  static const flightReadoutElapsed = ValueKey<String>(
+    'flightvis_flight_readout_elapsed',
+  );
+  static const flightReadoutGroundSpeed = ValueKey<String>(
+    'flightvis_flight_readout_gs',
+  );
+  static const flightReadoutVerticalSpeed = ValueKey<String>(
+    'flightvis_flight_readout_vs',
+  );
+  static const flightReadoutAltitude = ValueKey<String>(
+    'flightvis_flight_readout_alt',
+  );
+  static const replayScreen = ValueKey<String>('flightvis_replay_screen');
+  static const replayControls = ValueKey<String>('flightvis_replay_controls');
+  static const replayPlayPause = ValueKey<String>(
+    'flightvis_replay_play_pause',
+  );
+  static const replaySkipBack10 = ValueKey<String>(
+    'flightvis_replay_skip_back_10',
+  );
+  static const replaySkipForward10 = ValueKey<String>(
+    'flightvis_replay_skip_forward_10',
+  );
+  static const replaySkipBack60 = ValueKey<String>(
+    'flightvis_replay_skip_back_60',
+  );
+  static const replaySkipForward60 = ValueKey<String>(
+    'flightvis_replay_skip_forward_60',
+  );
+  static const replayScrub = ValueKey<String>('flightvis_replay_scrub');
+  static const replayProgress = ValueKey<String>('flightvis_replay_progress');
+  static const replayTerrainNotice = ValueKey<String>(
+    'flightvis_replay_terrain_notice',
+  );
+  static const replayAircraft = ValueKey<String>('flightvis_replay_aircraft');
+  static const replayScreenshot = ValueKey<String>(
+    'flightvis_replay_screenshot',
+  );
+
+  static ValueKey<String> replaySpeed(int factor) =>
+      ValueKey<String>('flightvis_replay_speed_$factor');
 }
