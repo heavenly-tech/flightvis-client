@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -74,6 +75,7 @@ class FlightVisApp extends StatefulWidget {
     this.profileRetryDelay = const Duration(seconds: 5),
     this.clock,
     this.autoStartDistress = true,
+    this.gpxExportTempDirectory,
   });
 
   final AppRepository repo;
@@ -125,6 +127,11 @@ class FlightVisApp extends StatefulWidget {
   /// When false, tracking/local flight screens skip auto distress init (widget tests).
   @visibleForTesting
   final bool autoStartDistress;
+
+  /// Temp directory that holds shared GPX copies. Tests pass a directory they
+  /// can inspect. Production uses the platform temp directory.
+  @visibleForTesting
+  final Future<Directory> Function()? gpxExportTempDirectory;
 
   @override
   State<FlightVisApp> createState() => _FlightVisAppState();
@@ -888,19 +895,30 @@ class _FlightVisAppState extends State<FlightVisApp>
   /// Dart upload queues, and GPX import idempotency rows on logout, session
   /// expiry, or account switch.
   Future<void> _clearL93AuthState({bool wipeDistress = false}) async {
-    if (wipeDistress) {
-      await widget.repo.distress.clearOnAuthReset();
-      unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
-    } else {
-      await widget.repo.distress.onSessionExpired();
-    }
-    await _tracking.nativeFixQueue.clearAll();
-    await LocalGpxExport.clearPendingSave();
     try {
-      final buckets = widget.repo.uploadQueueBucketsForAuthReset(
-        pilot: _pilot,
-        account: _accountProfile,
-      );
+      if (wipeDistress) {
+        await widget.repo.distress.clearOnAuthReset();
+        unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
+      } else {
+        await widget.repo.distress.onSessionExpired();
+      }
+    } catch (_) {}
+    try {
+      await _tracking.nativeFixQueue.clearAll();
+    } catch (_) {}
+    try {
+      await LocalGpxExport.clearPendingSave();
+    } catch (_) {}
+    // L-167: a share that just returned is still in the cache. Logout, session
+    // expiry, and account switch remove every shared file.
+    try {
+      await _sweepSharedGpxOnSignOut();
+    } catch (_) {}
+    final buckets = widget.repo.uploadQueueBucketsForAuthReset(
+      pilot: _pilot,
+      account: _accountProfile,
+    );
+    try {
       await clearImportedGpxForBuckets(
         _localFlightStore,
         buckets,
@@ -908,6 +926,16 @@ class _FlightVisAppState extends State<FlightVisApp>
     } catch (_) {
       // Best-effort; path_provider may hang or fail in widget tests.
     }
+    // L-166: `.move.pending.bad` and a stray `.gpx.moving` are not flights,
+    // so the import clear above does not remove them.
+    try {
+      final store = _localFlightStore;
+      if (store is FileLocalFlightStore) {
+        for (final bucket in buckets) {
+          await store.deleteMoveCrashLeftovers(bucket: bucket);
+        }
+      }
+    } catch (_) {}
     try {
       await widget.repo.prefs.clearAccountGpxImportIdempotency();
     } catch (_) {}
@@ -930,6 +958,27 @@ class _FlightVisAppState extends State<FlightVisApp>
     } catch (_) {
       // Best-effort; path_provider may hang or fail in widget tests.
     }
+  }
+
+  /// Deletes every shared GPX. [Duration.zero] includes a file just written
+  /// and one whose mtime is in the future.
+  ///
+  /// A widget test that does not inject [FlightVisApp.gpxExportTempDirectory]
+  /// has no path_provider handler. Waiting on that channel, or timing it out,
+  /// leaves a pending timer after the test disposes the tree.
+  Future<void> _sweepSharedGpxOnSignOut() async {
+    final override = widget.gpxExportTempDirectory;
+    if (override == null && _isAutomatedWidgetTest) return;
+    await LocalGpxExport.sweepStaleExportFiles(
+      olderThan: Duration.zero,
+      tempDirectory: override,
+    );
+  }
+
+  bool get _isAutomatedWidgetTest {
+    final name = WidgetsBinding.instance.runtimeType.toString();
+    return name.contains('TestWidgetsFlutterBinding') &&
+        !name.contains('Integration');
   }
 
   /// Stops active club tracking and clears active flight + check-in state
