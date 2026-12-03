@@ -629,5 +629,15 @@
   "importGpxSuccess": "Flight imported.",
   "importGpxOpenLibrary": "Open in the library",
   "importGpxFailed": "The flight could not be imported. Try again.",
-  "importGpxOpenFailed": "The library could not be opened."
+  "importGpxOpenFailed": "The library could not be opened.",
+  "importGpxUuidConflict": "The file could not be imported: that identifier is already in use. Try again.",
+  "importGpxForbidden": "You do not have permission to import this file.",
+  "importGpxRateLimited": "You are sending files too quickly. Wait a moment and try again.",
+  "importGpxLocalSaveFailed": "The copy could not be saved on this device. The flight is in your account.",
+  "importGpxLocalQuota": "There is no room for another copy on this device (limit {maxMb} MB). The flight is in your account.",
+  "@importGpxLocalQuota": {
+    "placeholders": {
+      "maxMb": {"type": "int"}
+    }
+  }
 }

@@ -10,6 +10,8 @@ import '../models/local_flight_cloud_sync.dart';
 import '../services/gpx_import_limits.dart';
 import 'gpx_flight_codec.dart';
 import 'imported_gpx_parse.dart';
+import 'imported_gpx_quota.dart';
+import 'imported_gpx_summary.dart';
 
 /// Persistent store for locally recorded flights on the device, scoped per
 /// account bucket (`guest` when signed out, or a hashed pilot-ID bucket when
@@ -79,8 +81,12 @@ abstract class LocalFlightStore {
   /// Writes [gpxBytes] unchanged, keyed by [flight.id] and [flight.flightUuid].
   ///
   /// A later save of the same UUID in the bucket replaces the previous file.
-  /// Returns false without writing when the bytes exceed the import cap.
-  Future<bool> saveImportedGpx({
+  /// The GPX is written with a temp file and rename, then the `{id}.import.json`
+  /// sidecar (including the list summary) is written last. Returns
+  /// [ImportedGpxWrite.rejected] without writing when the bytes exceed the
+  /// import cap, and [ImportedGpxWrite.overQuota] when the account bucket
+  /// cannot hold another copy.
+  Future<ImportedGpxWrite> saveImportedGpx({
     required LocalFlight flight,
     required List<int> gpxBytes,
     String? bucket,
@@ -99,7 +105,15 @@ abstract class LocalFlightStore {
   Future<List<LocalFlight>> listFlights({String? bucket});
 
   /// Loads a single flight by [id] from [bucket], or `null` if missing.
+  ///
+  /// An imported copy is the sidecar summary only. The GPX is not parsed.
   Future<LocalFlight?> getFlight(String id, {String? bucket});
+
+  /// Loads [id] for replay or the detail map.
+  ///
+  /// Recordings come back from [getFlight]. An imported copy parses its GPX
+  /// off the UI isolate.
+  Future<LocalFlight?> loadFlightForOpen(String id, {String? bucket});
 
   /// Deletes a single stored flight by [id] from [bucket].
   Future<void> deleteFlight(String id, {String? bucket});
@@ -178,13 +192,20 @@ class FileLocalFlightStore implements LocalFlightStore {
   FileLocalFlightStore({
     Future<Directory> Function()? directoryProvider,
     String defaultBucket = LocalFlightStore.guestBucket,
+    int importedQuotaBytes = ImportedGpxQuota.maxBytesPerBucket,
+    int importedQuotaCount = ImportedGpxQuota.maxFlightsPerBucket,
   }) : _directoryProvider =
            directoryProvider ?? getApplicationDocumentsDirectory,
-       _defaultBucket = LocalFlightStore.sanitizeBucket(defaultBucket);
+       _defaultBucket = LocalFlightStore.sanitizeBucket(defaultBucket),
+       _importedQuotaBytes = importedQuotaBytes,
+       _importedQuotaCount = importedQuotaCount;
 
   final Future<Directory> Function() _directoryProvider;
   final String _defaultBucket;
+  final int _importedQuotaBytes;
+  final int _importedQuotaCount;
   Future<void>? _legacyMigrationFuture;
+  Future<void>? _importSweepFuture;
 
   String _resolveBucket(String? bucket) =>
       bucket == null ? _defaultBucket : LocalFlightStore.sanitizeBucket(bucket);
@@ -202,6 +223,13 @@ class FileLocalFlightStore implements LocalFlightStore {
       await pending;
     } catch (_) {
       _legacyMigrationFuture = null;
+      rethrow;
+    }
+    final sweep = _importSweepFuture ??= _sweepImportArtifacts(root);
+    try {
+      await sweep;
+    } catch (_) {
+      _importSweepFuture = null;
       rethrow;
     }
     return root;
@@ -303,28 +331,65 @@ class FileLocalFlightStore implements LocalFlightStore {
   }
 
   @override
-  Future<bool> saveImportedGpx({
+  Future<ImportedGpxWrite> saveImportedGpx({
     required LocalFlight flight,
     required List<int> gpxBytes,
     String? bucket,
   }) async {
-    if (gpxBytes.length > GpxImportLimits.maxBytes) return false;
+    if (gpxBytes.length > GpxImportLimits.maxBytes) {
+      return ImportedGpxWrite.rejected;
+    }
     final id = flight.id.trim();
     final uuid = flight.flightUuid.trim();
-    if (id.isEmpty || uuid.isEmpty) return false;
+    if (id.isEmpty || uuid.isEmpty) return ImportedGpxWrite.rejected;
+    if (!isSafeImportedFlightId(id)) return ImportedGpxWrite.unsafeId;
+    final summary = ImportedFlightSummary.fromFixes(
+      fixes: flight.fixes,
+      startedAtMs: flight.startedAtMs,
+      endedAtMs: flight.endedAtMs,
+      tail: flight.tail,
+    );
+    if (summary == null) return ImportedGpxWrite.rejected;
     final resolved = _resolveBucket(bucket);
-    await _deleteImportedUuid(resolved, uuid, keepId: id);
     final dir = await _bucketDir(resolved);
+    final rows = await _importRows(dir);
+    final replacing = rows.where((row) => row.id == id || row.uuid == uuid);
+    final replacingBytes = replacing.fold<int>(
+      0,
+      (sum, row) => sum + row.bytes,
+    );
+    if (!importedCopyWithinQuota(
+      existingBytes: rows.fold<int>(0, (sum, row) => sum + row.bytes),
+      existingCount: rows.length,
+      replacingBytes: replacingBytes,
+      replacingCount: replacing.length,
+      incomingBytes: gpxBytes.length,
+      maxBytes: _importedQuotaBytes,
+      maxCount: _importedQuotaCount,
+    )) {
+      return ImportedGpxWrite.overQuota;
+    }
+    final pending = _importPendingFile(dir, id);
+    await _atomicWriteBytes(pending, utf8.encode('1'));
     final dest = File(
       '${dir.path}${Platform.pathSeparator}${_safeFileName(id)}',
     );
     await _atomicWriteBytes(dest, gpxBytes);
-    final meta = _importMetaFile(dir, id);
+    // Sidecar last. A crash before this leaves the pending marker so startup
+    // can remove the GPX that has no sidecar.
     await _atomicWriteBytes(
-      meta,
-      utf8.encode('{"flightUuid":${jsonEncode(uuid)}}'),
+      _importMetaFile(dir, id),
+      utf8.encode(
+        jsonEncode({'flightUuid': uuid, 'summary': summary.toJson()}),
+      ),
     );
-    return true;
+    try {
+      if (await pending.exists()) await pending.delete();
+    } catch (_) {}
+    try {
+      await _deleteImportedUuid(resolved, uuid, keepId: id);
+    } catch (_) {}
+    return ImportedGpxWrite.saved;
   }
 
   @override
@@ -351,16 +416,24 @@ class FileLocalFlightStore implements LocalFlightStore {
         RegExp(r'\.import\.json$'),
         '.gpx',
       );
+      final stem = meta.path.replaceFirst(RegExp(r'\.import\.json$'), '');
       try {
         await meta.delete();
       } catch (_) {}
-      final gpx = File(gpxPath);
-      if (await gpx.exists()) {
-        try {
-          await gpx.delete();
-        } catch (_) {}
+      for (final extra in [
+        File(gpxPath),
+        File('$gpxPath.tmp'),
+        File('$stem.import.pending'),
+        File('$stem.import.json.tmp'),
+      ]) {
+        if (await extra.exists()) {
+          try {
+            await extra.delete();
+          } catch (_) {}
+        }
       }
     }
+    await _deleteLeftoverTmp(dir);
   }
 
   @override
@@ -397,11 +470,52 @@ class FileLocalFlightStore implements LocalFlightStore {
 
   Future<void> _atomicWriteBytes(File dest, List<int> bytes) async {
     final tmp = File('${dest.path}.tmp');
-    await tmp.writeAsBytes(bytes, flush: true);
-    if (await dest.exists()) {
-      await dest.delete();
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      try {
+        await tmp.rename(dest.path);
+      } on FileSystemException {
+        if (await dest.exists()) await dest.delete();
+        await tmp.rename(dest.path);
+      }
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      rethrow;
     }
-    await tmp.rename(dest.path);
+  }
+
+  File _importPendingFile(Directory dir, String id) {
+    final gpxName = _safeFileName(id);
+    final stem = gpxName.substring(0, gpxName.length - 4);
+    return File('${dir.path}${Platform.pathSeparator}$stem.import.pending');
+  }
+
+  Future<List<_ImportDiskRow>> _importRows(Directory dir) async {
+    if (!await dir.exists()) return const [];
+    final rows = <_ImportDiskRow>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File || !entity.path.endsWith('.import.json')) continue;
+      final gpx = File(
+        entity.path.replaceFirst(RegExp(r'\.import\.json$'), '.gpx'),
+      );
+      if (!await gpx.exists()) continue;
+      String? uuid;
+      try {
+        final side = jsonDecode(await entity.readAsString());
+        final raw = side is Map ? side['flightUuid'] : null;
+        if (raw is String && raw.trim().isNotEmpty) uuid = raw.trim();
+      } catch (_) {}
+      rows.add(
+        _ImportDiskRow(
+          id: _idFromGpxFile(gpx),
+          uuid: uuid,
+          bytes: await gpx.length(),
+        ),
+      );
+    }
+    return rows;
   }
 
   Future<void> _deleteImportedUuid(
@@ -411,10 +525,10 @@ class FileLocalFlightStore implements LocalFlightStore {
   }) async {
     final dir = await _bucketDir(bucket, create: false);
     if (!await dir.exists()) return;
-    final flights = await _readDirFlights(dir);
-    for (final flight in flights) {
-      if (flight.flightUuid == uuid && flight.id != keepId) {
-        await deleteFlight(flight.id, bucket: bucket);
+    final rows = await _importRows(dir);
+    for (final row in rows) {
+      if (row.uuid == uuid && row.id != keepId) {
+        await deleteFlight(row.id, bucket: bucket);
       }
     }
   }
@@ -424,32 +538,7 @@ class FileLocalFlightStore implements LocalFlightStore {
       file.path.replaceFirst(RegExp(r'\.gpx$'), '.import.json'),
     );
     if (await meta.exists()) {
-      try {
-        final side = jsonDecode(await meta.readAsString());
-        final uuid = side is Map ? side['flightUuid'] as String? : null;
-        if (uuid != null && uuid.trim().isNotEmpty) {
-          final raw = await file.readAsString();
-          final track = importedTrackFromGpxXml(raw);
-          if (track != null) {
-            final id = _idFromGpxFile(file);
-            return LocalFlight(
-              id: id,
-              flightUuid: uuid.trim(),
-              startedAtMs: track.startedAtMs,
-              endedAtMs: track.endedAtMs,
-              tail: track.tail,
-              fixes: track.fixes,
-              uploaded: true,
-              cloudSyncState: LocalFlightCloudSyncState.cloudSaved,
-              remoteFlightId: id,
-              boundAccountBucket: bucket,
-            );
-          }
-        }
-      } catch (_) {
-        return null;
-      }
-      return null;
+      return _importedFlightFromSidecar(file, meta, bucket);
     }
     try {
       final raw = await file.readAsString();
@@ -463,6 +552,82 @@ class FileLocalFlightStore implements LocalFlightStore {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Sidecar only. A 1.7.1 sidecar without [ImportedFlightSummary] is parsed
+  /// once, off the UI isolate, and written back.
+  Future<LocalFlight?> _importedFlightFromSidecar(
+    File file,
+    File meta,
+    String bucket,
+  ) async {
+    Map<dynamic, dynamic>? side;
+    try {
+      final decoded = jsonDecode(await meta.readAsString());
+      if (decoded is Map) side = decoded;
+    } catch (_) {
+      return null;
+    }
+    final rawUuid = side?['flightUuid'];
+    if (rawUuid is! String || rawUuid.trim().isEmpty) return null;
+    final uuid = rawUuid.trim();
+    final summary = ImportedFlightSummary.fromJson(side?['summary']);
+    if (summary != null) {
+      return _summaryFlight(file, uuid, summary, bucket);
+    }
+    return _backfillImportedSummary(file, meta, uuid, bucket);
+  }
+
+  LocalFlight _summaryFlight(
+    File file,
+    String uuid,
+    ImportedFlightSummary summary,
+    String bucket,
+  ) {
+    final id = _idFromGpxFile(file);
+    return deferredImportedFlight(
+      flight: LocalFlight(
+        id: id,
+        flightUuid: uuid,
+        startedAtMs: summary.startedAtMs,
+        endedAtMs: summary.endedAtMs,
+        tail: summary.tail,
+        fixes: const [],
+        uploaded: true,
+        cloudSyncState: LocalFlightCloudSyncState.cloudSaved,
+        remoteFlightId: id,
+        boundAccountBucket: bucket,
+      ),
+      summary: summary,
+    );
+  }
+
+  Future<LocalFlight?> _backfillImportedSummary(
+    File file,
+    File meta,
+    String uuid,
+    String bucket,
+  ) async {
+    final String raw;
+    try {
+      raw = await file.readAsString();
+    } catch (_) {
+      return null;
+    }
+    final track = await parseImportedGpxXml(raw);
+    final summary = track == null
+        ? null
+        : ImportedFlightSummary.fromTrack(track);
+    if (summary == null) return null;
+    try {
+      await _atomicWriteBytes(
+        meta,
+        utf8.encode(
+          jsonEncode({'flightUuid': uuid, 'summary': summary.toJson()}),
+        ),
+      );
+    } catch (_) {}
+    return _summaryFlight(file, uuid, summary, bucket);
   }
 
   String _idFromGpxFile(File file) {
@@ -508,6 +673,14 @@ class FileLocalFlightStore implements LocalFlightStore {
   }
 
   @override
+  Future<LocalFlight?> loadFlightForOpen(String id, {String? bucket}) async {
+    final flight = await getFlight(id, bucket: bucket);
+    if (flight == null || !flight.trackDeferred) return flight;
+    final xml = await readGpxXml(id, bucket: bucket);
+    return flightWithImportedTrack(flight, xml);
+  }
+
+  @override
   Future<void> deleteFlight(String id, {String? bucket}) async {
     final resolved = _resolveBucket(bucket);
     final dir = await _bucketDir(resolved, create: false);
@@ -521,6 +694,19 @@ class FileLocalFlightStore implements LocalFlightStore {
     final meta = _importMetaFile(dir, id);
     if (await meta.exists()) {
       await meta.delete();
+    }
+    final pending = _importPendingFile(dir, id);
+    for (final extra in [
+      pending,
+      File('${file.path}.tmp'),
+      File('${meta.path}.tmp'),
+      File('${pending.path}.tmp'),
+    ]) {
+      if (await extra.exists()) {
+        try {
+          await extra.delete();
+        } catch (_) {}
+      }
     }
   }
 
@@ -542,10 +728,9 @@ class FileLocalFlightStore implements LocalFlightStore {
     if (!await sourceDir.exists()) return 0;
 
     final allFlights = await _readDirFlights(sourceDir);
-    final flights =
-        flightIds == null
-            ? allFlights
-            : allFlights.where((f) => flightIds.contains(f.id)).toList();
+    final flights = flightIds == null
+        ? allFlights
+        : allFlights.where((f) => flightIds.contains(f.id)).toList();
     if (flights.isEmpty) return 0;
 
     final targetDir = await _bucketDir(targetBucket, create: true);
@@ -671,6 +856,109 @@ class FileLocalFlightStore implements LocalFlightStore {
       }
     } catch (_) {}
   }
+
+  Future<void> _sweepImportArtifacts(Directory root) async {
+    await _deleteLeftoverTmp(root);
+    if (!await root.exists()) return;
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is Directory) {
+        await _sweepBucketImports(entity);
+      }
+    }
+  }
+
+  Future<void> _sweepBucketImports(Directory dir) async {
+    await _deleteLeftoverTmp(dir);
+    final sep = Platform.pathSeparator;
+    final pending = <String, File>{};
+    final sidecars = <String, File>{};
+    final gpx = <String, File>{};
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.path.split(sep).last;
+      if (name.endsWith('.import.pending')) {
+        pending[name.substring(0, name.length - '.import.pending'.length)] =
+            entity;
+      } else if (name.endsWith('.import.json')) {
+        sidecars[name.substring(0, name.length - '.import.json'.length)] =
+            entity;
+      } else if (name.endsWith('.gpx')) {
+        gpx[name.substring(0, name.length - 4)] = entity;
+      }
+    }
+    for (final entry in pending.entries) {
+      final id = entry.key;
+      try {
+        await entry.value.delete();
+      } catch (_) {}
+      if (sidecars.containsKey(id)) continue;
+      final orphan = gpx.remove(id);
+      if (orphan != null) {
+        try {
+          await orphan.delete();
+        } catch (_) {}
+      }
+    }
+    final legacy =
+        dir.path.split(sep).last.toLowerCase() == LocalFlightStore.legacyBucket;
+    if (!legacy) {
+      for (final entry in gpx.entries) {
+        if (sidecars.containsKey(entry.key)) continue;
+        if (await _gpxHeadIsRecording(entry.value)) continue;
+        try {
+          await entry.value.delete();
+        } catch (_) {}
+      }
+    }
+    for (final entry in sidecars.entries) {
+      final file = gpx[entry.key];
+      if (file != null && await file.exists()) continue;
+      try {
+        await entry.value.delete();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _deleteLeftoverTmp(Directory dir) async {
+    if (!await dir.exists()) return;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File && entity.path.endsWith('.tmp')) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// FlightVis recordings carry `fv:flight` in the GPX header. An imported
+  /// file does not, so a GPX left behind without its sidecar is an orphan.
+  Future<bool> _gpxHeadIsRecording(File file) async {
+    RandomAccessFile? raf;
+    try {
+      raf = await file.open();
+      final length = await raf.length();
+      final count = length < 8192 ? length : 8192;
+      final bytes = await raf.read(count);
+      final head = utf8.decode(bytes, allowMalformed: true);
+      return head.contains('fv:flight');
+    } catch (_) {
+      return true;
+    } finally {
+      await raf?.close();
+    }
+  }
+}
+
+class _ImportDiskRow {
+  const _ImportDiskRow({
+    required this.id,
+    required this.uuid,
+    required this.bytes,
+  });
+
+  final String id;
+  final String? uuid;
+  final int bytes;
 }
 
 /// Deterministic in-memory [LocalFlightStore] with per-account bucket isolation
@@ -681,7 +969,11 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
     String initialBucket = LocalFlightStore.guestBucket,
     String defaultBucket = LocalFlightStore.guestBucket,
     List<LocalFlight> initialLegacy = const [],
-  }) : _defaultBucket = LocalFlightStore.sanitizeBucket(defaultBucket) {
+    int importedQuotaBytes = ImportedGpxQuota.maxBytesPerBucket,
+    int importedQuotaCount = ImportedGpxQuota.maxFlightsPerBucket,
+  }) : _defaultBucket = LocalFlightStore.sanitizeBucket(defaultBucket),
+       _importedQuotaBytes = importedQuotaBytes,
+       _importedQuotaCount = importedQuotaCount {
     final bucket = LocalFlightStore.sanitizeBucket(initialBucket);
     if (initial.isNotEmpty) {
       final map = _byBucket.putIfAbsent(bucket, () => {});
@@ -695,6 +987,8 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
   }
 
   final String _defaultBucket;
+  final int _importedQuotaBytes;
+  final int _importedQuotaCount;
   final Map<String, Map<String, LocalFlight>> _byBucket = {};
   final Map<String, Map<String, Uint8List>> _rawGpx = {};
   final Map<String, LocalFlight> _legacy = {};
@@ -726,30 +1020,61 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
   }
 
   @override
-  Future<bool> saveImportedGpx({
+  Future<ImportedGpxWrite> saveImportedGpx({
     required LocalFlight flight,
     required List<int> gpxBytes,
     String? bucket,
   }) async {
-    if (gpxBytes.length > GpxImportLimits.maxBytes) return false;
+    if (gpxBytes.length > GpxImportLimits.maxBytes) {
+      return ImportedGpxWrite.rejected;
+    }
     final id = flight.id.trim();
     final uuid = flight.flightUuid.trim();
-    if (id.isEmpty || uuid.isEmpty) return false;
+    if (id.isEmpty || uuid.isEmpty) return ImportedGpxWrite.rejected;
+    if (!isSafeImportedFlightId(id)) return ImportedGpxWrite.unsafeId;
+    final summary = ImportedFlightSummary.fromFixes(
+      fixes: flight.fixes,
+      startedAtMs: flight.startedAtMs,
+      endedAtMs: flight.endedAtMs,
+      tail: flight.tail,
+    );
+    if (summary == null) return ImportedGpxWrite.rejected;
     final resolved = _resolveBucket(bucket);
     final map = _byBucket.putIfAbsent(resolved, () => {});
     final raw = _rawGpx.putIfAbsent(resolved, () => {});
-    final stale =
-        map.entries
-            .where((e) => e.value.flightUuid == uuid && e.key != id)
-            .map((e) => e.key)
-            .toList();
-    for (final staleId in stale) {
+    final replacingIds = <String>[
+      for (final entry in map.entries)
+        if (raw.containsKey(entry.key) &&
+            (entry.key == id || entry.value.flightUuid == uuid))
+          entry.key,
+    ];
+    final existingBytes = raw.values.fold<int>(
+      0,
+      (sum, bytes) => sum + bytes.length,
+    );
+    final replacingBytes = replacingIds.fold<int>(
+      0,
+      (sum, key) => sum + (raw[key]?.length ?? 0),
+    );
+    if (!importedCopyWithinQuota(
+      existingBytes: existingBytes,
+      existingCount: raw.length,
+      replacingBytes: replacingBytes,
+      replacingCount: replacingIds.length,
+      incomingBytes: gpxBytes.length,
+      maxBytes: _importedQuotaBytes,
+      maxCount: _importedQuotaCount,
+    )) {
+      return ImportedGpxWrite.overQuota;
+    }
+    for (final staleId in replacingIds) {
+      if (staleId == id) continue;
       map.remove(staleId);
       raw.remove(staleId);
     }
-    map[id] = flight;
+    map[id] = deferredImportedFlight(flight: flight, summary: summary);
     raw[id] = Uint8List.fromList(gpxBytes);
-    return true;
+    return ImportedGpxWrite.saved;
   }
 
   @override
@@ -784,10 +1109,16 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
 
   @override
   Future<int> totalGpxBytes({String? bucket}) async {
+    final resolved = _resolveBucket(bucket);
     final flights = await listFlights(bucket: bucket);
     var total = 0;
-    for (final f in flights) {
-      total += GpxFlightCodec.encode(f).length;
+    for (final flight in flights) {
+      final raw = _rawGpx[resolved]?[flight.id];
+      if (raw != null) {
+        total += raw.length;
+      } else {
+        total += GpxFlightCodec.encode(flight).length;
+      }
     }
     return total;
   }
@@ -813,6 +1144,16 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
   }
 
   @override
+  Future<LocalFlight?> loadFlightForOpen(String id, {String? bucket}) async {
+    final flight = await getFlight(id, bucket: bucket);
+    if (flight == null || !flight.trackDeferred) return flight;
+    return flightWithImportedTrack(
+      flight,
+      await readGpxXml(id, bucket: bucket),
+    );
+  }
+
+  @override
   Future<void> deleteFlight(String id, {String? bucket}) async {
     final resolved = _resolveBucket(bucket);
     _byBucket[resolved]?.remove(id);
@@ -834,10 +1175,9 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
     if (source == target) return 0;
     final srcMap = _byBucket[source];
     if (srcMap == null || srcMap.isEmpty) return 0;
-    final idsToMove =
-        flightIds == null
-            ? srcMap.keys.toList()
-            : srcMap.keys.where(flightIds.contains).toList();
+    final idsToMove = flightIds == null
+        ? srcMap.keys.toList()
+        : srcMap.keys.where(flightIds.contains).toList();
     if (idsToMove.isEmpty) return 0;
     final dstMap = _byBucket.putIfAbsent(target, () => {});
     final srcRaw = _rawGpx[source];

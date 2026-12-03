@@ -1552,9 +1552,12 @@ class FlightVisClient {
 
   /// Imports a completed local GPX flight into the signed-in pilot library.
   ///
-  /// Sends raw GPX bytes with `Authorization` only (never embeds tokens in the URL
-  /// or GPX body). `Content-Type` is exactly `application/gpx+xml` and
-  /// `X-Flight-Uuid` must be a UUID v4 — the server rejects other versions.
+  /// Sends raw GPX bytes authenticated by the account session cookie.
+  ///
+  /// The club device bearer is omitted so a stale club token cannot 401 a
+  /// valid account session. Tokens are never embedded in the URL or GPX body.
+  /// `Content-Type` is exactly `application/gpx+xml` and `X-Flight-Uuid` must
+  /// be a UUID v4 — the server rejects other versions.
   Future<ImportFlightResult> importMeFlight({
     required String gpxBody,
     required String flightUuid,
@@ -1601,7 +1604,7 @@ class FlightVisClient {
     String? clubId,
     String? tail,
   }) {
-    final headers = _headers();
+    final headers = _headers(omitBearer: true);
     headers['Content-Type'] = 'application/gpx+xml';
     headers['X-Flight-Uuid'] = flightUuid.trim();
     final sanitizedTail = LocalFlight.sanitizeTail(tail);

@@ -12,6 +12,7 @@ import '../storage/local_flight_store.dart';
 /// The library row can show this before the store is read again. [promptLocalFlightGpxExport]
 /// still checks the stored GPX, so a file that actually has points is exported.
 bool localFlightExportBlocked(LocalFlight flight) {
+  if (flight.trackDeferred) return false;
   return flight.fixes.isEmpty && flightIsServerSynced(flight);
 }
 

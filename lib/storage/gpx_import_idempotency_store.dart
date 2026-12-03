@@ -70,6 +70,32 @@ class GpxImportIdempotencyStore {
     return uuid;
   }
 
+  /// Forgets the UUID stored for this account and these bytes.
+  ///
+  /// A 409 `uuid_conflict` means that UUID cannot be reused. The next
+  /// [uuidFor] for the same file mints a new one.
+  Future<void> drop({
+    required String accountId,
+    required List<int> bytes,
+  }) async {
+    final account = accountId.trim();
+    final hash = sha256.convert(bytes).toString();
+    final entries = _decode(await readJson());
+    final before = entries.length;
+    entries.removeWhere(
+      (entry) => entry.accountId == account && entry.hash == hash,
+    );
+    if (entries.length == before) return;
+    await writeJson(_encode(entries));
+  }
+
+  /// Drops every remembered import UUID.
+  ///
+  /// Called on logout, session expiry, and account switch.
+  Future<void> clear() async {
+    await writeJson('[]');
+  }
+
   static List<_Row> _decode(String? raw) {
     if (raw == null || raw.trim().isEmpty) return [];
     try {

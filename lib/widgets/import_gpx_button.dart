@@ -80,21 +80,21 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
       return;
     }
     final picked = await widget.picker.pick();
-    if (!mounted) return;
-    switch (picked) {
-      case GpxPickCancelled():
-        return;
-      case GpxPickTooLarge():
-        await _showMessage(
-          context.pilotL10n.importGpxTooLarge(GpxImportLimits.maxMegabytes),
-        );
-        return;
-      case GpxPickUnreadable():
-        await _showMessage(context.pilotL10n.importGpxInvalid);
-        return;
-      case GpxPickReady(:final bytes, :final cacheFile):
-        try {
-          final failure = GpxDocumentCheck.validate(bytes);
+    try {
+      if (!mounted) return;
+      switch (picked) {
+        case GpxPickCancelled():
+          return;
+        case GpxPickTooLarge():
+          await _showMessage(
+            context.pilotL10n.importGpxTooLarge(GpxImportLimits.maxMegabytes),
+          );
+          return;
+        case GpxPickUnreadable():
+          await _showMessage(context.pilotL10n.importGpxInvalid);
+          return;
+        case GpxPickReady(:final bytes):
+          final failure = await GpxDocumentCheck.validateAwayFromUi(bytes);
           if (failure != null) {
             if (!mounted) return;
             await _showMessage(
@@ -103,16 +103,16 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
             return;
           }
           await _upload(bytes);
-        } finally {
-          await _deletePickerCache(cacheFile);
-        }
+      }
+    } finally {
+      _deletePickerCache(gpxPickCacheFile(picked));
     }
   }
 
-  Future<void> _deletePickerCache(File? cacheFile) async {
+  void _deletePickerCache(File? cacheFile) {
     if (cacheFile == null) return;
     try {
-      if (await cacheFile.exists()) await cacheFile.delete();
+      if (cacheFile.existsSync()) cacheFile.deleteSync();
     } catch (_) {}
   }
 
@@ -185,7 +185,7 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
           ),
     );
 
-    late final GpxUserImportResult result;
+    late GpxUserImportResult result;
     try {
       result = await importer.importBytes(
         bytes,
@@ -202,14 +202,26 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
           library != null &&
           flightId != null &&
           flightUuid != null) {
-        final saved = await persistImportedGpx(
-          store: library,
-          flightId: flightId,
-          flightUuid: flightUuid,
-          bytes: bytes,
-          bucket: widget.localFlightBucket,
-        );
-        if (saved) await widget.onLocalFlightsChanged?.call();
+        try {
+          final saved = await persistImportedGpx(
+            store: library,
+            flightId: flightId,
+            flightUuid: flightUuid,
+            bytes: bytes,
+            bucket: widget.localFlightBucket,
+          );
+          final note = importLocalCopyMessage(l10n, saved);
+          if (note.isEmpty) {
+            await widget.onLocalFlightsChanged?.call();
+          } else {
+            result = result.withMessage('${result.message} $note');
+          }
+        } catch (_) {
+          // The account already has the flight. A disk failure must not crash.
+          result = result.withMessage(
+            '${result.message} ${l10n.importGpxLocalSaveFailed}',
+          );
+        }
       }
     } finally {
       if (dialogOpen && mounted) {

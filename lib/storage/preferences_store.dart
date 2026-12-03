@@ -200,6 +200,10 @@ class PreferencesStore {
   Future<void> setGpxImportIdempotencyJson(String json) =>
       _prefs.setString(gpxImportIdempotencyKey, json);
 
+  /// Drops every import idempotency row (logout, session expiry, account switch).
+  Future<void> clearGpxImportIdempotency() =>
+      _prefs.remove(gpxImportIdempotencyKey);
+
   Future<void> setActiveFlightId(String? id) async {
     if (id == null) {
       await _prefs.remove(activeFlightIdKey);
