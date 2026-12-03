@@ -165,8 +165,10 @@ void main() {
     },
   );
 
-  test('foreign GPX without speed derives ground speed and keeps altitude', () {
-    const xml = '''
+  test(
+    'foreign GPX without speed derives ground speed and keeps altitude',
+    () async {
+      const xml = '''
 <?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1">
   <trk><name>CC-SYN</name><trkseg>
@@ -182,49 +184,55 @@ void main() {
   </trkseg></trk>
 </gpx>
 ''';
-    final track = FlightReplayTrack.fromGpxXml(xml, id: 'imported');
-    expect(track, isNotNull);
-    expect(track!.clockIsReal, isTrue);
-    expect(track.tail, 'CC-SYN');
-    expect(track.samples, hasLength(3));
-    expect(track.samples.every((s) => s.speedMps == null), isTrue);
-    final snapshot = deriveFlightInstruments(
-      samples: track.samples,
-      playhead: track.sampleAt(track.duration),
-      originTimeMs: track.originTimeMs,
-      clockIsReal: track.clockIsReal,
-    );
-    expect(snapshot.groundSpeedKt, isNotNull);
-    expect(snapshot.groundSpeedKt!, greaterThan(3));
-    expect(snapshot.groundSpeedKt!, lessThan(6));
-    expect(snapshot.altitudeFt, closeTo(1010 * metersToFeet, 1));
-    expect(snapshot.verticalSpeedFpm, isNotNull);
-  });
+      final track = await FlightReplayTrack.fromGpxXml(xml, id: 'imported');
+      expect(track, isNotNull);
+      expect(track!.clockIsReal, isTrue);
+      expect(track.tail, 'CC-SYN');
+      expect(track.samples, hasLength(3));
+      expect(track.samples.every((s) => s.speedMps == null), isTrue);
+      final snapshot = deriveFlightInstruments(
+        samples: track.samples,
+        playhead: track.sampleAt(track.duration),
+        originTimeMs: track.originTimeMs,
+        clockIsReal: track.clockIsReal,
+      );
+      expect(snapshot.groundSpeedKt, isNotNull);
+      expect(snapshot.groundSpeedKt!, greaterThan(3));
+      expect(snapshot.groundSpeedKt!, lessThan(6));
+      expect(snapshot.altitudeFt, closeTo(1010 * metersToFeet, 1));
+      expect(snapshot.verticalSpeedFpm, isNotNull);
+    },
+  );
 
-  test('GPX with no times still builds a playable synthetic timeline', () {
-    const xml = '''
+  test(
+    'GPX with no times still builds a playable synthetic timeline',
+    () async {
+      const xml = '''
 <gpx version="1.1"><rte>
   <rtept lat="-33.45" lon="-70.55"><ele>10</ele></rtept>
   <rtept lat="-33.44" lon="-70.54"><ele>20</ele></rtept>
 </rte></gpx>
 ''';
-    final track = FlightReplayTrack.fromGpxXml(xml);
-    expect(track, isNotNull);
-    expect(track!.clockIsReal, isFalse);
-    expect(track.duration, const Duration(seconds: 1));
-    final snapshot = deriveFlightInstruments(
-      samples: track.samples,
-      playhead: track.sampleAt(track.duration),
-      originTimeMs: track.originTimeMs,
-      clockIsReal: track.clockIsReal,
-    );
-    expect(snapshot.clockLocal, isNull);
-    expect(snapshot.groundSpeedKt, isNotNull);
-  });
+      final track = await FlightReplayTrack.fromGpxXml(xml);
+      expect(track, isNotNull);
+      expect(track!.clockIsReal, isFalse);
+      expect(track.duration, const Duration(seconds: 1));
+      final snapshot = deriveFlightInstruments(
+        samples: track.samples,
+        playhead: track.sampleAt(track.duration),
+        originTimeMs: track.originTimeMs,
+        clockIsReal: track.clockIsReal,
+      );
+      expect(snapshot.clockLocal, isNull);
+      expect(snapshot.groundSpeedKt, isNotNull);
+    },
+  );
 
-  test('GPX with a doctype is rejected', () {
+  test('GPX with a doctype is rejected', () async {
     expect(
-      FlightReplayTrack.fromGpxXml('<!DOCTYPE gpx [<!ENTITY x "y">]><gpx/>'),
+      await FlightReplayTrack.fromGpxXml(
+        '<!DOCTYPE gpx [<!ENTITY x "y">]><gpx/>',
+      ),
       isNull,
     );
   });

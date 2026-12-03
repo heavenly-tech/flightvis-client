@@ -6,6 +6,7 @@ import 'package:flutter_map/flutter_map.dart';
 import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
 import '../map/flight_replay_track.dart';
+import '../map/globe_bridge.dart';
 import '../map/live_trails_source.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
@@ -47,6 +48,7 @@ class LocalFlightsListScreen extends StatefulWidget {
     this.openImportedLibrary,
     this.replayGlobeControllerFactory,
     this.replayIsOnline,
+    this.globeThrottleInterval = globeBridgeThrottleInterval,
   });
 
   final AppRepository repo;
@@ -68,6 +70,10 @@ class LocalFlightsListScreen extends StatefulWidget {
 
   /// Test hook: skips the embed-host lookup when replaying.
   final Future<bool> Function()? replayIsOnline;
+
+  /// Outbound 3D bridge interval. Production uses the 1 s bridge default.
+  /// Tests inject [Duration.zero] here; the screen never hard-codes zero.
+  final Duration globeThrottleInterval;
 
   @override
   State<LocalFlightsListScreen> createState() => _LocalFlightsListScreenState();
@@ -182,7 +188,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
         tileProvider: widget.tileProvider,
         globeControllerFactory: widget.replayGlobeControllerFactory,
         isOnline: widget.replayIsOnline,
-        globeThrottleInterval: Duration.zero,
+        globeThrottleInterval: widget.globeThrottleInterval,
       ),
     );
   }
@@ -505,6 +511,9 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                 picker: widget.gpxPicker ?? const SystemGpxDocumentPicker(),
                 onRequestLogin: widget.onRequestLogin,
                 openLibrary: widget.openImportedLibrary,
+                localFlights: widget.store,
+                localFlightBucket: widget.accountBucket,
+                onLocalFlightsChanged: _load,
               ),
             ),
           ),
@@ -660,6 +669,9 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                                       widget.tileProvider,
                                                   gpxExporter:
                                                       widget.gpxExporter,
+                                                  globeThrottleInterval:
+                                                      widget
+                                                          .globeThrottleInterval,
                                                   replayGlobeControllerFactory:
                                                       widget
                                                           .replayGlobeControllerFactory,
@@ -713,6 +725,7 @@ class _LocalFlightDetailScreen extends StatelessWidget {
     required this.dateLabel,
     this.tileProvider,
     this.gpxExporter,
+    this.globeThrottleInterval = globeBridgeThrottleInterval,
     this.replayGlobeControllerFactory,
     this.replayIsOnline,
   });
@@ -724,6 +737,7 @@ class _LocalFlightDetailScreen extends StatelessWidget {
   final String dateLabel;
   final TileProvider? tileProvider;
   final GpxExporter? gpxExporter;
+  final Duration globeThrottleInterval;
   final GlobeViewControllerFactory? replayGlobeControllerFactory;
   final Future<bool> Function()? replayIsOnline;
 
@@ -772,7 +786,7 @@ class _LocalFlightDetailScreen extends StatelessWidget {
                       tileProvider: tileProvider,
                       globeControllerFactory: replayGlobeControllerFactory,
                       isOnline: replayIsOnline,
-                      globeThrottleInterval: Duration.zero,
+                      globeThrottleInterval: globeThrottleInterval,
                     ),
                 icon: const Icon(Icons.play_circle_outline),
                 label: Text(l10n.localFlightViewReplay),

@@ -235,10 +235,11 @@ void main() {
       accountId: 'acct-test',
     );
     await queue.enqueue(updateItem);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 80; i++) {
       service.worker.kick();
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      if (prefs.distressSessionWarningForAccount('acct-test')) break;
+      await service.worker.awaitIdle();
+      if (controller.showSessionWarning) break;
     }
     expect(controller.isActive, isTrue);
     expect(controller.showSessionWarning, isTrue);
