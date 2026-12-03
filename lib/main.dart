@@ -29,6 +29,7 @@ import 'services/local_flight_recorder.dart';
 import 'services/tracking_lifecycle.dart';
 import 'services/tracking_service.dart';
 import 'services/gpx_flight_upload_worker.dart';
+import 'services/imported_gpx_library.dart';
 import 'storage/fix_upload_queue.dart';
 import 'storage/gpx_flight_upload_queue.dart';
 import 'storage/local_flight_migration.dart';
@@ -876,6 +877,18 @@ class _FlightVisAppState extends State<FlightVisApp>
       await widget.repo.distress.onSessionExpired();
     }
     await _tracking.nativeFixQueue.clearAll();
+    try {
+      final buckets = widget.repo.uploadQueueBucketsForAuthReset(
+        pilot: _pilot,
+        account: _accountProfile,
+      );
+      await clearImportedGpxForBuckets(
+        _localFlightStore,
+        buckets,
+      ).timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Best-effort; path_provider may hang or fail in widget tests.
+    }
     if (widget.uploadQueue != null) {
       await clearFixUploadQueueCoordinated(
         queue: widget.uploadQueue!,

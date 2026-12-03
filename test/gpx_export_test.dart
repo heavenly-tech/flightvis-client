@@ -336,6 +336,7 @@ void main() {
 
   test('source manifest does not request storage permissions', () {
     final xml = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    // Import strips these at manifest merge. tools:node="remove" is not a request.
     for (final forbidden in const [
       'READ_EXTERNAL_STORAGE',
       'WRITE_EXTERNAL_STORAGE',
@@ -344,7 +345,19 @@ void main() {
       'READ_MEDIA_VIDEO',
       'READ_MEDIA_AUDIO',
     ]) {
-      expect(xml, isNot(contains(forbidden)), reason: forbidden);
+      final name = 'android.permission.$forbidden';
+      expect(
+        xml,
+        contains('<uses-permission android:name="$name" tools:node="remove"/>'),
+        reason: forbidden,
+      );
+      expect(
+        RegExp(
+          '<uses-permission\\b(?![^>]*tools:node="remove")[^>]*android:name="$name"',
+        ).hasMatch(xml),
+        isFalse,
+        reason: forbidden,
+      );
     }
   });
 
@@ -396,10 +409,7 @@ void main() {
 
       await tester.tap(find.text('CC-TST'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byKey(FlightVisTestKeys.localFlightExportGpx),
-        400,
-      );
+      await tester.ensureVisible(find.byKey(FlightVisTestKeys.localFlightExportGpx));
       expect(find.byKey(FlightVisTestKeys.localFlightExportGpx), findsOneWidget);
       expect(
         tester.widget<OutlinedButton>(
@@ -452,10 +462,7 @@ void main() {
 
       await tester.tap(find.text('CC-TST'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byKey(FlightVisTestKeys.localFlightExportGpx),
-        400,
-      );
+      await tester.ensureVisible(find.byKey(FlightVisTestKeys.localFlightExportGpx));
       expect(
         tester.widget<OutlinedButton>(
           find.byKey(FlightVisTestKeys.localFlightExportGpx),

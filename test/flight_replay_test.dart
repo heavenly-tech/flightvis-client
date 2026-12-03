@@ -122,6 +122,7 @@ void main() {
           tileProvider: FakeTileProvider(),
           replayGlobeControllerFactory: () => globe,
           replayIsOnline: () async => true,
+          globeThrottleInterval: Duration.zero,
         ),
       ),
     );

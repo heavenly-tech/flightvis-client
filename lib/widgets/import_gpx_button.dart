@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,7 +11,9 @@ import '../services/gpx_document_picker.dart';
 import '../services/gpx_import_limits.dart';
 import '../services/gpx_import_messages.dart';
 import '../services/gpx_user_import.dart';
+import '../services/imported_gpx_library.dart';
 import '../storage/gpx_import_idempotency_store.dart';
+import '../storage/local_flight_store.dart';
 
 /// "Importar GPX" action. Guests are sent to sign-in; signed-in pilots pick a
 /// file, see upload progress, then a link into the globe library.
@@ -24,6 +28,9 @@ class ImportGpxButton extends StatefulWidget {
     required this.picker,
     this.onRequestLogin,
     this.openLibrary,
+    this.localFlights,
+    this.localFlightBucket,
+    this.onLocalFlightsChanged,
   });
 
   final bool signedIn;
@@ -36,6 +43,11 @@ class ImportGpxButton extends StatefulWidget {
 
   /// Test hook. Production opens the library URL in the browser.
   final Future<void> Function(Uri uri)? openLibrary;
+
+  /// On-device library. A 200 or 201 with a flight id is written here.
+  final LocalFlightStore? localFlights;
+  final String? localFlightBucket;
+  final Future<void> Function()? onLocalFlightsChanged;
 
   @override
   State<ImportGpxButton> createState() => _ImportGpxButtonState();
@@ -80,17 +92,28 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
       case GpxPickUnreadable():
         await _showMessage(context.pilotL10n.importGpxInvalid);
         return;
-      case GpxPickReady(:final bytes):
-        final failure = GpxDocumentCheck.validate(bytes);
-        if (failure != null) {
-          if (!mounted) return;
-          await _showMessage(
-            gpxImportMessageForCheck(context.pilotL10n, failure),
-          );
-          return;
+      case GpxPickReady(:final bytes, :final cacheFile):
+        try {
+          final failure = GpxDocumentCheck.validate(bytes);
+          if (failure != null) {
+            if (!mounted) return;
+            await _showMessage(
+              gpxImportMessageForCheck(context.pilotL10n, failure),
+            );
+            return;
+          }
+          await _upload(bytes);
+        } finally {
+          await _deletePickerCache(cacheFile);
         }
-        await _upload(bytes);
     }
+  }
+
+  Future<void> _deletePickerCache(File? cacheFile) async {
+    if (cacheFile == null) return;
+    try {
+      if (await cacheFile.exists()) await cacheFile.delete();
+    } catch (_) {}
   }
 
   Future<void> _promptSignIn() async {
@@ -172,6 +195,22 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
           progress.value = sent / total;
         },
       );
+      final library = widget.localFlights;
+      final flightId = result.flightId;
+      final flightUuid = result.flightUuid;
+      if (result.keepLocalCopy &&
+          library != null &&
+          flightId != null &&
+          flightUuid != null) {
+        final saved = await persistImportedGpx(
+          store: library,
+          flightId: flightId,
+          flightUuid: flightUuid,
+          bytes: bytes,
+          bucket: widget.localFlightBucket,
+        );
+        if (saved) await widget.onLocalFlightsChanged?.call();
+      }
     } finally {
       if (dialogOpen && mounted) {
         Navigator.of(context, rootNavigator: true).pop();
