@@ -1,5 +1,7 @@
+import 'dart:isolate';
 import 'dart:math' as math;
 
+import '../services/gpx_xml_scan.dart';
 import 'own_trail_buffer.dart';
 import '../models/local_flight.dart';
 
@@ -251,66 +253,45 @@ class FlightReplayTrack {
     );
   }
 
-  /// Parses `trkpt` / `rtept` from a GPX document.
+  /// Parses `trkpt` / `rtept` off the UI isolate.
   ///
   /// Does not require the FlightVis extension or a speed field. Points without
-  /// `<time>` stay in order and receive a synthetic time. Rejects documents
-  /// that declare a DOCTYPE or entity (no external resolution).
-  static FlightReplayTrack? fromGpxXml(
+  /// `<time>` stay in order and receive a synthetic time. A DOCTYPE event
+  /// rejects the document. Input above 10 MiB or 200000 points is rejected.
+  static Future<FlightReplayTrack?> fromGpxXml(
     String xml, {
     String id = 'gpx',
     String? tail,
   }) {
-    if (xml.contains('<!DOCTYPE') || xml.contains('<!ENTITY')) return null;
-    final pointPattern = RegExp(
-      r'<(?:trkpt|rtept)\b([^>]*)>(.*?)</(?:trkpt|rtept)>',
-      dotAll: true,
-    );
-    final selfClosing = RegExp(r'<(?:trkpt|rtept)\b([^>]*)/>');
-    final raw = <FlightTrackSample>[];
-    var sawTime = false;
-    void addBlock(String attrs, String inner) {
-      final lat = _attrDouble(attrs, 'lat');
-      final lon = _attrDouble(attrs, 'lon');
-      if (lat == null || lon == null) return;
-      final eleMatch = RegExp(r'<ele>([^<]+)</ele>').firstMatch(inner);
-      final timeMatch = RegExp(r'<time>([^<]+)</time>').firstMatch(inner);
-      final alt =
-          eleMatch == null ? null : double.tryParse(eleMatch.group(1)!.trim());
-      int? timeMs;
-      if (timeMatch != null) {
-        timeMs = _parseGpxTime(timeMatch.group(1)!.trim());
-        if (timeMs != null) sawTime = true;
-      }
-      raw.add(
-        FlightTrackSample(
-          timeMs: timeMs,
-          latitude: lat,
-          longitude: lon,
-          altitudeMeters: alt,
-        ),
-      );
-    }
-
-    final consumed = <int>{};
-    for (final match in pointPattern.allMatches(xml)) {
-      consumed.add(match.start);
-      addBlock(match.group(1) ?? '', match.group(2) ?? '');
-    }
-    for (final match in selfClosing.allMatches(xml)) {
-      if (consumed.contains(match.start)) continue;
-      addBlock(match.group(1) ?? '', '');
-    }
-    if (raw.isEmpty) return null;
-    final nameMatch = RegExp(r'<name>([^<]*)</name>').firstMatch(xml);
-    final parsedTail = tail ?? _cleanTail(nameMatch?.group(1));
-    return fromSamples(
-      id: id,
-      tail: parsedTail,
-      clockIsReal: sawTime,
-      raw: raw,
-    );
+    return Isolate.run(() => replayTrackFromGpxXml(xml, id: id, tail: tail));
   }
+}
+
+/// Top-level so [Isolate.run] can send it. Same result as
+/// [FlightReplayTrack.fromGpxXml].
+FlightReplayTrack? replayTrackFromGpxXml(
+  String xml, {
+  String id = 'gpx',
+  String? tail,
+}) {
+  final scan = scanGpxXml(xml);
+  if (!scan.accepted || scan.points.isEmpty) return null;
+  final parsedTail =
+      tail ?? _cleanTail(scan.aircraftId) ?? _cleanTail(scan.trackName);
+  return FlightReplayTrack.fromSamples(
+    id: id,
+    tail: parsedTail,
+    clockIsReal: scan.sawTimedPoint,
+    raw: [
+      for (final point in scan.points)
+        FlightTrackSample(
+          timeMs: point.timeMs,
+          latitude: point.latitude,
+          longitude: point.longitude,
+          altitudeMeters: point.altitudeMeters,
+        ),
+    ],
+  );
 }
 
 double? _initialBearing(FlightTrackSample start, FlightTrackSample end) {
@@ -327,26 +308,9 @@ double? _initialBearing(FlightTrackSample start, FlightTrackSample end) {
   return (degrees + 360) % 360;
 }
 
-double? _attrDouble(String attrs, String name) {
-  final match = RegExp('$name="([^"]+)"').firstMatch(attrs);
-  if (match == null) return null;
-  return double.tryParse(match.group(1)!.trim());
-}
-
 String? _cleanTail(String? raw) {
   if (raw == null) return null;
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
   return trimmed.length <= 16 ? trimmed : trimmed.substring(0, 16);
-}
-
-int? _parseGpxTime(String raw) {
-  var text = raw.trim();
-  if (text.isEmpty) return null;
-  final hasZone =
-      text.endsWith('Z') || RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(text);
-  if (!hasZone && text.contains('T')) {
-    text = '${text}Z';
-  }
-  return DateTime.tryParse(text)?.millisecondsSinceEpoch;
 }

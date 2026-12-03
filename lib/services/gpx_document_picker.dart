@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'gpx_import_limits.dart';
@@ -20,8 +21,11 @@ class GpxPickUnreadable extends GpxPickOutcome {
 }
 
 class GpxPickReady extends GpxPickOutcome {
-  const GpxPickReady(this.bytes);
+  const GpxPickReady(this.bytes, {this.cacheFile});
   final Uint8List bytes;
+
+  /// Picker temp file under the app cache, deleted after the import attempt.
+  final File? cacheFile;
 }
 
 /// Reads a picker stream without exceeding [GpxImportLimits.maxBytes].

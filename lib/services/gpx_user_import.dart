@@ -25,6 +25,9 @@ class GpxUserImportResult {
     required this.alreadyImported,
     required this.message,
     this.libraryUri,
+    this.flightId,
+    this.flightUuid,
+    this.keepLocalCopy = false,
   });
 
   final bool success;
@@ -37,6 +40,15 @@ class GpxUserImportResult {
   /// Set on success. Points at `/{flightId}` when the response includes a
   /// library slug, otherwise the globe root (library list).
   final Uri? libraryUri;
+
+  /// Server flight id from a 200 or 201 body. Null on errors and on 409.
+  final String? flightId;
+
+  /// `X-Flight-Uuid` sent with a 200 or 201. Null when nothing should be stored.
+  final String? flightUuid;
+
+  /// True only for HTTP 200 or 201 that include [flightId].
+  final bool keepLocalCopy;
 
   bool get opensSpecificFlight {
     final uri = libraryUri;
@@ -89,6 +101,9 @@ class GpxUserImporter {
         message:
             already ? l10n.importGpxAlreadyImported : l10n.importGpxSuccess,
         libraryUri: gpxLibraryUri(baseUrl: baseUrl, flightId: flightId),
+        flightId: flightId,
+        flightUuid: uuid,
+        keepLocalCopy: flightId != null,
       );
     } on FlightVisException catch (error) {
       if (error.statusCode == 409) {

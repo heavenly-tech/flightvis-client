@@ -71,7 +71,15 @@ class LocalGpxExport implements GpxExporter {
     required String storageBucket,
   }) async {
     final stored = await store.readGpxXml(flight.id, bucket: storageBucket);
-    return StoredTrack.fromFlight(flight, storedGpxXml: stored);
+    final imported = await store.isImportedCopy(
+      flight.id,
+      bucket: storageBucket,
+    );
+    return StoredTrack.fromFlight(
+      flight,
+      originalGpxXml: imported ? stored : null,
+      storedGpxXml: stored,
+    );
   }
 
   @override
