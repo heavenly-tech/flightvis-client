@@ -11,6 +11,8 @@ import '../api/flight_vis_client.dart';
 import '../app_config.dart';
 import '../ci_test_keys.dart';
 import '../l10n/pilot_l10n.dart';
+import '../map/flight_kinematics.dart';
+import '../map/flight_replay_track.dart';
 import '../map/globe_bridge.dart';
 import '../map/inflight_own_trail_buffer.dart';
 import '../map/live_trails_source.dart';
@@ -21,6 +23,7 @@ import '../services/device_location_provider.dart';
 import '../services/local_fix_source.dart';
 import '../services/native_fix_queue.dart';
 import '../storage/preferences_store.dart';
+import 'flight_readout_bar.dart';
 import 'globe_view.dart';
 
 /// Default map center (Tobalaba aerodrome, SCTB) before first GPS fix arrives.
@@ -209,8 +212,7 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    _isForeground =
-        lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _isForeground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
 
     _trailsSource =
         widget.trailsSource ?? AuthenticatedLiveTrailsSource(widget.client);
@@ -265,8 +267,9 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     if (_pollStatusError) return false;
     if (isLoopbackOrEmulatorHost(embedUri.host)) return true;
     try {
-      final resolved = await InternetAddress.lookup(embedUri.host)
-          .timeout(const Duration(seconds: 2));
+      final resolved = await InternetAddress.lookup(
+        embedUri.host,
+      ).timeout(const Duration(seconds: 2));
       return resolved.isNotEmpty;
     } catch (_) {
       return false;
@@ -319,11 +322,12 @@ class _TrackingMapCardState extends State<TrackingMapCard>
   void _handleGlobeFallback(GlobeFallbackReason reason) {
     if (!mounted) return;
     final l10n = context.pilotL10n;
-    final message = widget.inflightFallbackMessages
-        ? l10n.map3dInflightFallback
-        : (reason == GlobeFallbackReason.offline
-            ? l10n.map3dOffline
-            : l10n.map3dLoadFailed);
+    final message =
+        widget.inflightFallbackMessages
+            ? l10n.map3dInflightFallback
+            : (reason == GlobeFallbackReason.offline
+                ? l10n.map3dOffline
+                : l10n.map3dLoadFailed);
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() {
       _is3d = false;
@@ -354,7 +358,8 @@ class _TrackingMapCardState extends State<TrackingMapCard>
       }
     }
     if (oldWidget.deviceLocationProvider != widget.deviceLocationProvider) {
-      _deviceLocationProvider = widget.deviceLocationProvider ??
+      _deviceLocationProvider =
+          widget.deviceLocationProvider ??
           const PlatformDeviceLocationProvider();
     }
   }
@@ -442,7 +447,8 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     if (_ownBuffer.latestFix != null) return;
     _deviceLocationTimer = Timer.periodic(
       widget.deviceLocationPollInterval,
-      (_) => unawaited(_refreshDeviceLocation(triggerPublicPollOnFirstPos: true)),
+      (_) =>
+          unawaited(_refreshDeviceLocation(triggerPublicPollOnFirstPos: true)),
     );
   }
 
@@ -458,7 +464,8 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     }
     if (_ownBuffer.latestFix != null) return;
     final prev = _deviceLocation;
-    final changed = prev == null ||
+    final changed =
+        prev == null ||
         prev.latitude != loc.latitude ||
         prev.longitude != loc.longitude ||
         prev.timeMs != loc.timeMs;
@@ -480,16 +487,17 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     final fixSource = widget.fixSource;
     if (fixSource == null) return;
     final rawRecent = await fixSource.getRecentFixes();
-    final recent = widget.minOwnFixTimeMs == null
-        ? rawRecent
-        : rawRecent
-            .where(
-              (f) => isFixAtOrAfterFlightStart(
-                tMs: f.timeMs,
-                startedAtMs: widget.minOwnFixTimeMs,
-              ),
-            )
-            .toList(growable: false);
+    final recent =
+        widget.minOwnFixTimeMs == null
+            ? rawRecent
+            : rawRecent
+                .where(
+                  (f) => isFixAtOrAfterFlightStart(
+                    tMs: f.timeMs,
+                    startedAtMs: widget.minOwnFixTimeMs,
+                  ),
+                )
+                .toList(growable: false);
     if (!mounted || recent.isEmpty) return;
     final hadPos = _effectivePosition != null;
     final changed = _ownBuffer.addAll(recent);
@@ -583,7 +591,10 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     final seq = _pollConfigSeq;
     _rateLimitBackoffTimer = Timer(Duration(seconds: seconds), () {
       _rateLimitBackoffTimer = null;
-      if (!mounted || !_isForeground || !_pollingEnabled || seq != _pollConfigSeq) {
+      if (!mounted ||
+          !_isForeground ||
+          !_pollingEnabled ||
+          seq != _pollConfigSeq) {
         return;
       }
       _reconfigureRemotePolling(triggerImmediate: true);
@@ -716,9 +727,10 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     setState(() {
       _showClub = selected;
       _invalidateEtag();
-      _remoteFlights = (!_effectiveShowClub && !_effectiveShowPublic)
-          ? const []
-          : _filterRemoteFlights(_remoteFlights);
+      _remoteFlights =
+          (!_effectiveShowClub && !_effectiveShowPublic)
+              ? const []
+              : _filterRemoteFlights(_remoteFlights);
     });
     unawaited(widget.prefs.setMapLayerClub(selected));
     _reconfigureRemotePolling(triggerImmediate: true);
@@ -730,9 +742,10 @@ class _TrackingMapCardState extends State<TrackingMapCard>
     setState(() {
       _showPublic = selected;
       _invalidateEtag();
-      _remoteFlights = (!_effectiveShowClub && !_effectiveShowPublic)
-          ? const []
-          : _filterRemoteFlights(_remoteFlights);
+      _remoteFlights =
+          (!_effectiveShowClub && !_effectiveShowPublic)
+              ? const []
+              : _filterRemoteFlights(_remoteFlights);
     });
     if (_trailsSource.supportsClubLayer) {
       unawaited(widget.prefs.setMapLayerPublic(selected));
@@ -800,15 +813,43 @@ class _TrackingMapCardState extends State<TrackingMapCard>
   bool _isRemoteFlightVisible(LiveTrailFlight flight) =>
       flight.isPublic ? _effectiveShowPublic : _effectiveShowClub;
 
+  /// Live instruments from the own trail.
+  ///
+  /// The map never had a HUD: time, altitude, and speed existed on the fix
+  /// (and speed is often missing from GPX) but no widget read them. Vertical
+  /// speed is derived here over a few seconds of points, same code as replay.
+  FlightInstrumentSnapshot? _liveInstruments() {
+    final inflight = widget.inflightOwnTrail?.allFixes;
+    final fixes =
+        (inflight != null && inflight.isNotEmpty)
+            ? inflight
+            : _ownBuffer.allFixes;
+    if (fixes.isEmpty) return null;
+    final track = FlightReplayTrack.fromSamples(
+      id: widget.ownFlightId ?? 'own',
+      tail: widget.ownTail,
+      clockIsReal: true,
+      raw: [for (final fix in fixes) FlightTrackSample.fromLocalFix(fix)],
+    );
+    if (track == null) return null;
+    return deriveFlightInstruments(
+      samples: track.samples,
+      playhead: track.sampleAt(track.duration),
+      originTimeMs: widget.minOwnFixTimeMs ?? track.originTimeMs,
+      clockIsReal: track.clockIsReal,
+    );
+  }
+
   List<GlobeBridgeFlight> _buildGlobeFlights() {
-    final ownWindowed = _showOwn
-        ? (widget.inflightOwnTrail != null
-            ? widget.inflightOwnTrail!.fixesForGlobeBridge()
-            : _ownBuffer.windowedTrail(
-                overrideMinutes: widget.trailMinutesOverride,
-                clubDefaultMinutes: widget.clubDefaultMinutes,
-              ))
-        : const <LocalFix>[];
+    final ownWindowed =
+        _showOwn
+            ? (widget.inflightOwnTrail != null
+                ? widget.inflightOwnTrail!.fixesForGlobeBridge()
+                : _ownBuffer.windowedTrail(
+                  overrideMinutes: widget.trailMinutesOverride,
+                  clubDefaultMinutes: widget.clubDefaultMinutes,
+                ))
+            : const <LocalFix>[];
     return buildGlobeBridgeFlights(
       showOwn: _showOwn,
       ownFlightId: widget.ownFlightId,
@@ -905,10 +946,7 @@ class _TrackingMapCardState extends State<TrackingMapCard>
           width: 96,
           height: 44,
           alignment: Alignment.center,
-          child: _AircraftMarker(
-            tail: flight.tail,
-            kind: MapTrailKind.public,
-          ),
+          child: _AircraftMarker(tail: flight.tail, kind: MapTrailKind.public),
         ),
       );
     }
@@ -925,10 +963,7 @@ class _TrackingMapCardState extends State<TrackingMapCard>
             width: 96,
             height: 44,
             alignment: Alignment.center,
-            child: _AircraftMarker(
-              tail: flight.tail,
-              kind: MapTrailKind.club,
-            ),
+            child: _AircraftMarker(tail: flight.tail, kind: MapTrailKind.club),
           ),
         );
       }
@@ -997,8 +1032,9 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                 _LayerChip(
                   key: FlightVisTestKeys.mapLayerMine,
                   label: l10n.pilotMapLayerMine,
-                  semanticLabel:
-                      l10n.pilotMapLayerSemantic(l10n.pilotMapLayerMine),
+                  semanticLabel: l10n.pilotMapLayerSemantic(
+                    l10n.pilotMapLayerMine,
+                  ),
                   dotColor: TrailPalette.ownColor,
                   selected: _showOwn,
                   onSelected: _toggleOwn,
@@ -1007,8 +1043,9 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                   _LayerChip(
                     key: FlightVisTestKeys.mapLayerClub,
                     label: l10n.pilotMapLayerClub,
-                    semanticLabel:
-                        l10n.pilotMapLayerSemantic(l10n.pilotMapLayerClub),
+                    semanticLabel: l10n.pilotMapLayerSemantic(
+                      l10n.pilotMapLayerClub,
+                    ),
                     dotColor: TrailPalette.clubColor,
                     selected: _effectiveShowClub,
                     onSelected:
@@ -1018,8 +1055,9 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                   _LayerChip(
                     key: FlightVisTestKeys.mapLayerPublic,
                     label: l10n.pilotMapLayerPublic,
-                    semanticLabel:
-                        l10n.pilotMapLayerSemantic(l10n.pilotMapLayerPublic),
+                    semanticLabel: l10n.pilotMapLayerSemantic(
+                      l10n.pilotMapLayerPublic,
+                    ),
                     dotColor: TrailPalette.publicColor,
                     selected: _effectiveShowPublic,
                     onSelected: _togglePublic,
@@ -1030,8 +1068,9 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                     radiusKm: _publicRadiusKm,
                     label: l10n.pilotMapPublicRadius(_publicRadiusKm),
                     tooltip: l10n.pilotMapPublicRadiusTooltip,
-                    semanticLabel:
-                        l10n.pilotMapPublicRadiusSemantic(_publicRadiusKm),
+                    semanticLabel: l10n.pilotMapPublicRadiusSemantic(
+                      _publicRadiusKm,
+                    ),
                     optionLabel: l10n.pilotMapPublicRadiusKm,
                     onSelected: _changePublicRadius,
                   ),
@@ -1152,6 +1191,10 @@ class _TrackingMapCardState extends State<TrackingMapCard>
           ),
         ],
         const SizedBox(height: 8),
+        if (_liveInstruments() case final instruments?) ...[
+          FlightReadoutBar(snapshot: instruments),
+          const SizedBox(height: 8),
+        ],
         SizedBox(
           key: FlightVisTestKeys.trackingMap,
           height: widget.mapHeight,
@@ -1164,175 +1207,185 @@ class _TrackingMapCardState extends State<TrackingMapCard>
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Listener(
-                onPointerDown: (_) =>
-                    widget.onMapPointerActiveChanged?.call(true),
-                onPointerUp: (_) =>
-                    widget.onMapPointerActiveChanged?.call(false),
-                onPointerCancel: (_) =>
-                    widget.onMapPointerActiveChanged?.call(false),
+                onPointerDown:
+                    (_) => widget.onMapPointerActiveChanged?.call(true),
+                onPointerUp:
+                    (_) => widget.onMapPointerActiveChanged?.call(false),
+                onPointerCancel:
+                    (_) => widget.onMapPointerActiveChanged?.call(false),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     _is3d && globeEmbedUri != null
                         ? GlobeView(
-                            embedUri: globeEmbedUri,
-                            lang: globeLang,
-                            ownFlightId: widget.ownFlightId,
-                            flights: _buildGlobeFlights(),
-                            hasOwnAircraft: _hasOwnAircraft,
-                            paused: !_isForeground,
-                            followOwnInitially: widget.followOwnIn3dInitially,
-                            onFallback: _handleGlobeFallback,
-                            controllerFactory: widget.globeControllerFactory,
-                            externalUrlLauncher: widget.externalUrlLauncher,
-                            readyTimeout: widget.globeReadyTimeout,
-                            throttleInterval: widget.globeThrottleInterval,
-                            clock: widget.clock,
-                          )
+                          embedUri: globeEmbedUri,
+                          lang: globeLang,
+                          ownFlightId: widget.ownFlightId,
+                          flights: _buildGlobeFlights(),
+                          hasOwnAircraft: _hasOwnAircraft,
+                          paused: !_isForeground,
+                          followOwnInitially: widget.followOwnIn3dInitially,
+                          onFallback: _handleGlobeFallback,
+                          controllerFactory: widget.globeControllerFactory,
+                          externalUrlLauncher: widget.externalUrlLauncher,
+                          readyTimeout: widget.globeReadyTimeout,
+                          throttleInterval: widget.globeThrottleInterval,
+                          clock: widget.clock,
+                        )
                         : Stack(
-                        children: [
-                          FlutterMap(
-                      mapController: _mapController,
-                      options: MapOptions(
-                        initialCenter: _initialCenter(),
-                        initialZoom: _initialZoom(),
-                        minZoom: kOsmTileConfig.minZoom,
-                        maxZoom: kOsmTileConfig.maxZoom,
-                        backgroundColor: TrailPalette.mapCanvasBackground,
-                        onMapReady: () => _mapReady = true,
-                        onPositionChanged: (_, hasGesture) {
-                          if (hasGesture && _followOwn) {
-                            setState(() => _followOwn = false);
-                          }
-                        },
-                      ),
-                      children: [
-                        TileLayer(
-                          urlTemplate: kOsmTileConfig.urlTemplate,
-                          subdomains: const [],
-                          userAgentPackageName:
-                              kOsmTileConfig.userAgentPackageName,
-                          maxZoom: kOsmTileConfig.maxZoom,
-                          maxNativeZoom: kOsmTileConfig.maxNativeZoom,
-                          panBuffer: 0,
-                          keepBuffer: 1,
-                          tileProvider: resolvedTileProvider,
-                          tileDisplay: resolvedTileProvider != null
-                              ? const TileDisplay.instantaneous()
-                              : const TileDisplay.fadeIn(),
-                        ),
-                        if (polylines.isNotEmpty)
-                          PolylineLayer(polylines: polylines),
-                        if (markers.isNotEmpty) MarkerLayer(markers: markers),
-                        MediaQuery.removePadding(
-                          context: context,
-                          removeTop: true,
-                          removeBottom: true,
-                          removeLeft: true,
-                          removeRight: true,
-                          child: Align(
-                            alignment: Alignment.bottomRight,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.bottomRight,
-                              child: DefaultTextStyle(
-                                style: (theme.textTheme.labelSmall ??
-                                        const TextStyle(fontSize: 10))
-                                    .copyWith(
-                                  fontSize: 10,
-                                  color: theme.colorScheme.onSurface,
-                                ),
-                                child: SimpleAttributionWidget(
-                                  key: FlightVisTestKeys.mapAttribution,
-                                  backgroundColor: theme.colorScheme.surface
-                                      .withValues(alpha: 0.85),
-                                  source: Text(kOsmTileConfig.attributionSource),
-                                  onTap: _openOsmAttribution,
-                                ),
+                          children: [
+                            FlutterMap(
+                              mapController: _mapController,
+                              options: MapOptions(
+                                initialCenter: _initialCenter(),
+                                initialZoom: _initialZoom(),
+                                minZoom: kOsmTileConfig.minZoom,
+                                maxZoom: kOsmTileConfig.maxZoom,
+                                backgroundColor:
+                                    TrailPalette.mapCanvasBackground,
+                                onMapReady: () => _mapReady = true,
+                                onPositionChanged: (_, hasGesture) {
+                                  if (hasGesture && _followOwn) {
+                                    setState(() => _followOwn = false);
+                                  }
+                                },
                               ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_effectivePosition == null)
-                      Positioned(
-                        top: 8,
-                        left: 8,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.surface
-                                .withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: theme.colorScheme.outlineVariant,
-                            ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  Icons.gps_not_fixed,
-                                  size: 14,
-                                  color: theme.colorScheme.onSurfaceVariant,
+                                TileLayer(
+                                  urlTemplate: kOsmTileConfig.urlTemplate,
+                                  subdomains: const [],
+                                  userAgentPackageName:
+                                      kOsmTileConfig.userAgentPackageName,
+                                  maxZoom: kOsmTileConfig.maxZoom,
+                                  maxNativeZoom: kOsmTileConfig.maxNativeZoom,
+                                  panBuffer: 0,
+                                  keepBuffer: 1,
+                                  tileProvider: resolvedTileProvider,
+                                  tileDisplay:
+                                      resolvedTileProvider != null
+                                          ? const TileDisplay.instantaneous()
+                                          : const TileDisplay.fadeIn(),
                                 ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  l10n.pilotMapWaitingGps,
-                                  style: theme.textTheme.labelSmall,
+                                if (polylines.isNotEmpty)
+                                  PolylineLayer(polylines: polylines),
+                                if (markers.isNotEmpty)
+                                  MarkerLayer(markers: markers),
+                                MediaQuery.removePadding(
+                                  context: context,
+                                  removeTop: true,
+                                  removeBottom: true,
+                                  removeLeft: true,
+                                  removeRight: true,
+                                  child: Align(
+                                    alignment: Alignment.bottomRight,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.bottomRight,
+                                      child: DefaultTextStyle(
+                                        style: (theme.textTheme.labelSmall ??
+                                                const TextStyle(fontSize: 10))
+                                            .copyWith(
+                                              fontSize: 10,
+                                              color:
+                                                  theme.colorScheme.onSurface,
+                                            ),
+                                        child: SimpleAttributionWidget(
+                                          key: FlightVisTestKeys.mapAttribution,
+                                          backgroundColor: theme
+                                              .colorScheme
+                                              .surface
+                                              .withValues(alpha: 0.85),
+                                          source: Text(
+                                            kOsmTileConfig.attributionSource,
+                                          ),
+                                          onTap: _openOsmAttribution,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                          ),
+                            if (_effectivePosition == null)
+                              Positioned(
+                                top: 8,
+                                left: 8,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.surface.withValues(
+                                      alpha: 0.9,
+                                    ),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: theme.colorScheme.outlineVariant,
+                                    ),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.gps_not_fixed,
+                                          size: 14,
+                                          color:
+                                              theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          l10n.pilotMapWaitingGps,
+                                          style: theme.textTheme.labelSmall,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              top: 8,
+                              right: 8,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _MapControlButton(
+                                    key: FlightVisTestKeys.mapFollowToggle,
+                                    icon:
+                                        _followOwn
+                                            ? Icons.my_location
+                                            : Icons.location_searching,
+                                    tooltip:
+                                        _followOwn
+                                            ? l10n.pilotMapFollowOn
+                                            : l10n.pilotMapRecenter,
+                                    active: _followOwn,
+                                    onPressed: _onRecenterTap,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  _MapControlButton(
+                                    key: FlightVisTestKeys.mapZoomIn,
+                                    icon: Icons.add,
+                                    tooltip: l10n.pilotMapZoomIn,
+                                    onPressed: () => _zoomBy(1.0),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  _MapControlButton(
+                                    key: FlightVisTestKeys.mapZoomOut,
+                                    icon: Icons.remove,
+                                    tooltip: l10n.pilotMapZoomOut,
+                                    onPressed: () => _zoomBy(-1.0),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _MapControlButton(
-                            key: FlightVisTestKeys.mapFollowToggle,
-                            icon: _followOwn
-                                ? Icons.my_location
-                                : Icons.location_searching,
-                            tooltip: _followOwn
-                                ? l10n.pilotMapFollowOn
-                                : l10n.pilotMapRecenter,
-                            active: _followOwn,
-                            onPressed: _onRecenterTap,
-                          ),
-                          const SizedBox(height: 6),
-                          _MapControlButton(
-                            key: FlightVisTestKeys.mapZoomIn,
-                            icon: Icons.add,
-                            tooltip: l10n.pilotMapZoomIn,
-                            onPressed: () => _zoomBy(1.0),
-                          ),
-                          const SizedBox(height: 4),
-                          _MapControlButton(
-                            key: FlightVisTestKeys.mapZoomOut,
-                            icon: Icons.remove,
-                            tooltip: l10n.pilotMapZoomOut,
-                            onPressed: () => _zoomBy(-1.0),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
                     if (widget.mapOverlay != null)
-                      Positioned(
-                        left: 8,
-                        bottom: 8,
-                        child: widget.mapOverlay!,
-                      ),
+                      Positioned(left: 8, bottom: 8, child: widget.mapOverlay!),
                   ],
                 ),
               ),
@@ -1345,10 +1398,7 @@ class _TrackingMapCardState extends State<TrackingMapCard>
 }
 
 class _MapViewModeToggle extends StatelessWidget {
-  const _MapViewModeToggle({
-    required this.is3d,
-    required this.onChanged,
-  });
+  const _MapViewModeToggle({required this.is3d, required this.onChanged});
 
   final bool is3d;
   final ValueChanged<bool> onChanged;
@@ -1429,9 +1479,8 @@ class _LayerChip extends StatelessWidget {
       showCheckmark: false,
       selectedColor: dotColor.withValues(alpha: 0.16),
       side: BorderSide(
-        color: selected
-            ? dotColor
-            : Theme.of(context).colorScheme.outlineVariant,
+        color:
+            selected ? dotColor : Theme.of(context).colorScheme.outlineVariant,
       ),
       label: Semantics(
         label: semanticLabel,
@@ -1443,9 +1492,12 @@ class _LayerChip extends StatelessWidget {
               width: 9,
               height: 9,
               decoration: BoxDecoration(
-                color: !enabled
-                    ? Theme.of(context).disabledColor
-                    : (selected ? dotColor : dotColor.withValues(alpha: 0.4)),
+                color:
+                    !enabled
+                        ? Theme.of(context).disabledColor
+                        : (selected
+                            ? dotColor
+                            : dotColor.withValues(alpha: 0.4)),
                 shape: BoxShape.circle,
               ),
             ),
@@ -1486,15 +1538,16 @@ class _PublicRadiusMenu extends StatelessWidget {
       tooltip: tooltip,
       onSelected: onSelected,
       position: PopupMenuPosition.under,
-      itemBuilder: (context) => [
-        for (final km in PreferencesStore.publicRadiusKmOptions)
-          CheckedPopupMenuItem<int>(
-            key: FlightVisTestKeys.mapPublicRadiusOption(km),
-            value: km,
-            checked: km == radiusKm,
-            child: Text(optionLabel(km)),
-          ),
-      ],
+      itemBuilder:
+          (context) => [
+            for (final km in PreferencesStore.publicRadiusKmOptions)
+              CheckedPopupMenuItem<int>(
+                key: FlightVisTestKeys.mapPublicRadiusOption(km),
+                value: km,
+                checked: km == radiusKm,
+                child: Text(optionLabel(km)),
+              ),
+          ],
       child: Semantics(
         button: true,
         label: semanticLabel,
@@ -1610,10 +1663,7 @@ class _AircraftMarker extends StatelessWidget {
       decoration: BoxDecoration(
         color: dotColor,
         shape: BoxShape.circle,
-        border: Border.all(
-          color: Colors.white,
-          width: isOwn ? 2.5 : 2.0,
-        ),
+        border: Border.all(color: Colors.white, width: isOwn ? 2.5 : 2.0),
         boxShadow: const [
           BoxShadow(
             color: Color(0x66000000),
@@ -1622,16 +1672,17 @@ class _AircraftMarker extends StatelessWidget {
           ),
         ],
       ),
-      child: isOwn && bearingDegrees != null
-          ? Transform.rotate(
-              angle: bearingDegrees! * math.pi / 180.0,
-              child: const Icon(
-                Icons.navigation,
-                size: 11,
-                color: Colors.white,
-              ),
-            )
-          : null,
+      child:
+          isOwn && bearingDegrees != null
+              ? Transform.rotate(
+                angle: bearingDegrees! * math.pi / 180.0,
+                child: const Icon(
+                  Icons.navigation,
+                  size: 11,
+                  color: Colors.white,
+                ),
+              )
+              : null,
     );
 
     return Column(
