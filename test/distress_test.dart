@@ -103,6 +103,22 @@ Future<void> _drainWorker(DistressController controller) async {
   }
 }
 
+/// Kicks the worker until [done] or the try budget is spent.
+///
+/// A short fixed delay is not enough when the suite runs under CI load:
+/// each attempt is async, so the H-12 loops were exiting before the
+/// permanent failure or the 15th retry had landed.
+Future<void> _kickUntil(
+  DistressController controller,
+  bool Function() done, {
+  int maxTries = 400,
+}) async {
+  for (var i = 0; i < maxTries && !done(); i++) {
+    controller.worker.kick();
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+  }
+}
+
 void main() {
   test('applyCheckinClub persists clubId from check-in', () async {
     SharedPreferences.setMockInitialValues({});
@@ -529,11 +545,7 @@ void main() {
       LocalFix(timeMs: t0, latitude: -33, longitude: -70),
     );
     await controller.raiseAlert(deviceTokenProvider: () async => '9' * 32);
-    for (var i = 0; i < 20; i++) {
-      controller.worker.kick();
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-      if (controller.showFailureBanner) break;
-    }
+    await _kickUntil(controller, () => controller.showFailureBanner);
     expect(calls, 1);
     expect(controller.isActive, isFalse);
     expect(controller.showFailureBanner, isTrue);
@@ -583,11 +595,7 @@ void main() {
       LocalFix(timeMs: t0, latitude: -33, longitude: -70),
     );
     await controller.raiseAlert(deviceTokenProvider: () async => 'a' * 32);
-    for (var i = 0; i < 40; i++) {
-      controller.worker.kick();
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-      if (calls >= 15) break;
-    }
+    await _kickUntil(controller, () => calls >= 15);
     expect(calls, greaterThanOrEqualTo(15));
     expect(controller.isActive, isTrue);
     controller.dispose();
