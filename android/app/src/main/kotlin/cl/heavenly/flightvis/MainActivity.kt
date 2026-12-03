@@ -23,16 +23,55 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var launchUri: String? = null
-    private var pendingGpxResult: MethodChannel.Result? = null
-    private var pendingGpxBytes: ByteArray? = null
+
+    /**
+     * True only after a configuration-preserving recreation while a SAF save
+     * is outstanding. Cleared in [onActivityResult] before [onResume], so a
+     * resume that still sees it means the picker result was lost.
+     */
+    private var awaitingRestoredSafResult = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val restoreSaf = savedInstanceState?.getBoolean(STATE_GPX_PENDING) == true
+        // Set before super so a result delivered inside onCreate clears it
+        // instead of looking like a lost picker on the following resume.
+        if (restoreSaf) awaitingRestoredSafResult = true
         captureLaunchIntent(intent)
         LocalPositionRecorder.init(applicationContext)
         super.onCreate(savedInstanceState)
+        if (awaitingRestoredSafResult) {
+            if (pendingGpxBytes == null) {
+                pendingGpxBytes = readPendingBytes()
+                pendingGpxName = readPendingName()
+            }
+        } else if (!restoreSaf && pendingGpxResult == null && pendingGpxFile().exists()) {
+            // Process started clean. A leftover file cannot be written: the
+            // document picker result does not come back to a new task.
+            clearPendingFiles()
+            pendingGpxBytes = null
+            pendingGpxName = null
+            queueGpxOutcome(mapOf("location" to "lost"))
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (safSavePending()) {
+            outState.putBoolean(STATE_GPX_PENDING, true)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!awaitingRestoredSafResult) return
+        awaitingRestoredSafResult = false
+        Log.w(TAG, "SAF save result was not delivered after recreation")
+        clearSafPayload()
+        deliverGpxOutcome(mapOf("location" to "lost"), errorCode = null)
     }
 
     override fun onStart() {
@@ -46,13 +85,17 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        val pending = pendingGpxResult
-        pendingGpxResult = null
-        pendingGpxBytes = null
-        if (pending != null) {
-            try {
-                pending.error("cancelled", "Activity destroyed", null)
-            } catch (_: Exception) {
+        // A recreation delivers the document-picker result to the new
+        // instance. Failing the channel here drops the bytes and the file.
+        if (isFinishing && !isChangingConfigurations) {
+            val pending = pendingGpxResult
+            pendingGpxResult = null
+            clearSafPayload()
+            if (pending != null) {
+                try {
+                    pending.success(mapOf("location" to "cancelled"))
+                } catch (_: Exception) {
+                }
             }
         }
         super.onDestroy()
@@ -188,6 +231,11 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         saveGpxToDownloads(fileName, gpxXml, result)
+                    }
+                    "consumePendingGpxSave" -> {
+                        val outcome = queuedGpxOutcome
+                        queuedGpxOutcome = null
+                        result.success(outcome)
                     }
                     else -> result.notImplemented()
                 }
@@ -448,7 +496,12 @@ class MainActivity : FlutterActivity() {
             try {
                 val unique = uniqueDownloadName(requested, listDownloadFileNames())
                 val saved = insertIntoDownloads(unique, gpxXml)
-                result.success(saved)
+                result.success(
+                    mapOf(
+                        "location" to "downloads",
+                        "fileName" to saved,
+                    ),
+                )
                 return
             } catch (e: Exception) {
                 Log.w(TAG, "MediaStore save failed; using document picker", e)
@@ -543,11 +596,13 @@ class MainActivity : FlutterActivity() {
             }
         pendingGpxResult = result
         pendingGpxBytes = bytes
+        pendingGpxName = fileName
         try {
+            writePendingPayload(fileName, bytes)
             startActivityForResult(intent, REQUEST_SAVE_GPX)
         } catch (e: Exception) {
             pendingGpxResult = null
-            pendingGpxBytes = null
+            clearSafPayload()
             Log.w(TAG, "SAF save could not start", e)
             result.error("save_failed", e.message, null)
         }
@@ -560,23 +615,118 @@ class MainActivity : FlutterActivity() {
             super.onActivityResult(requestCode, resultCode, data)
             return
         }
-        val pending = pendingGpxResult
-        val bytes = pendingGpxBytes
-        pendingGpxResult = null
-        pendingGpxBytes = null
-        if (pending == null) return
+        awaitingRestoredSafResult = false
+        val bytes = pendingGpxBytes ?: readPendingBytes()
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null || bytes == null) {
-            pending.error("cancelled", "Save cancelled", null)
+            clearSafPayload()
+            deliverGpxOutcome(mapOf("location" to "cancelled"), errorCode = null)
             return
         }
         try {
             contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                 ?: throw IllegalStateException("openOutputStream failed")
-            pending.success(queryDisplayName(uri) ?: fileNameFromUri(uri))
+            val name = queryDisplayName(uri) ?: pendingGpxName ?: fileNameFromUri(uri)
+            clearSafPayload()
+            deliverGpxOutcome(
+                mapOf(
+                    "location" to "picked",
+                    "fileName" to name,
+                ),
+                errorCode = null,
+            )
         } catch (e: Exception) {
             Log.w(TAG, "SAF save failed", e)
-            pending.error("save_failed", e.message, null)
+            clearSafPayload()
+            deliverGpxOutcome(null, errorCode = "save_failed", errorMessage = e.message)
+        }
+    }
+
+    private fun safSavePending(): Boolean {
+        return pendingGpxResult != null || pendingGpxBytes != null || pendingGpxFile().exists()
+    }
+
+    private fun deliverGpxOutcome(
+        payload: Map<String, Any?>?,
+        errorCode: String?,
+        errorMessage: String? = null,
+    ) {
+        val pending = pendingGpxResult
+        pendingGpxResult = null
+        if (pending != null) {
+            try {
+                if (errorCode != null) {
+                    pending.error(errorCode, errorMessage, null)
+                } else if (payload != null) {
+                    pending.success(payload)
+                } else {
+                    pending.success(mapOf("location" to "lost"))
+                }
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "GPX save channel was already closed; keeping the outcome", e)
+            }
+        }
+        if (errorCode != null) {
+            queueGpxOutcome(
+                mapOf(
+                    "location" to "lost",
+                    "error" to errorCode,
+                ),
+            )
+        } else if (payload != null) {
+            queueGpxOutcome(payload)
+        }
+    }
+
+    private fun clearSafPayload() {
+        pendingGpxBytes = null
+        pendingGpxName = null
+        clearPendingFiles()
+    }
+
+    private fun pendingDir(): File {
+        return File(applicationContext.filesDir, "flightvis-gpx-saf").apply { mkdirs() }
+    }
+
+    private fun pendingGpxFile(): File = File(pendingDir(), "pending.gpx")
+
+    private fun pendingNameFile(): File = File(pendingDir(), "name.txt")
+
+    private fun writePendingPayload(fileName: String, bytes: ByteArray) {
+        pendingGpxFile().writeBytes(bytes)
+        pendingNameFile().writeText(fileName, Charsets.UTF_8)
+    }
+
+    private fun readPendingBytes(): ByteArray? {
+        val file = pendingGpxFile()
+        if (!file.exists() || file.length() <= 0L) return null
+        return try {
+            file.readBytes()
+        } catch (e: Exception) {
+            Log.w(TAG, "pending GPX could not be read", e)
+            null
+        }
+    }
+
+    private fun readPendingName(): String? {
+        val file = pendingNameFile()
+        if (!file.exists()) return null
+        return try {
+            file.readText(Charsets.UTF_8).trim().ifEmpty { null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun clearPendingFiles() {
+        try {
+            pendingGpxFile().delete()
+        } catch (_: Exception) {
+        }
+        try {
+            pendingNameFile().delete()
+        } catch (_: Exception) {
         }
     }
 
@@ -640,6 +790,18 @@ class MainActivity : FlutterActivity() {
         private const val PRODUCTION_HOST = "flight.heavenly.cl"
         private const val CHECKIN_EXPIRY_ALARM_REQUEST = 41001
         private const val REQUEST_SAVE_GPX = 41022
+        private const val STATE_GPX_PENDING = "flightvis.gpxSavePending"
         private const val TAG = "FlightVisMainActivity"
+
+        // Survives activity recreation in the same process. The bytes are also
+        // on disk so a new instance can still write the file the pilot picked.
+        private var pendingGpxResult: MethodChannel.Result? = null
+        private var pendingGpxBytes: ByteArray? = null
+        private var pendingGpxName: String? = null
+        private var queuedGpxOutcome: Map<String, Any?>? = null
+
+        private fun queueGpxOutcome(payload: Map<String, Any?>) {
+            queuedGpxOutcome = payload
+        }
     }
 }

@@ -4,6 +4,11 @@ import '../map/own_trail_buffer.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
 
+/// [GpxEncodeMode.storage] is the library document. [GpxEncodeMode.export]
+/// omits the account bucket, club id, server ids, flight uuid, local id,
+/// sync flags, and upload reject reason.
+enum GpxEncodeMode { storage, export }
+
 /// GPX 1.1 XML namespace and FlightVis extension namespace.
 abstract final class GpxFlightCodec {
   static const gpxNs = 'http://www.topografix.com/GPX/1/1';
@@ -25,10 +30,13 @@ abstract final class GpxFlightCodec {
   /// Pass [maxTrackPoints] only for cloud import payloads (see
   /// [LocalFlight.maxCloudImportTrackPoints]); on-device `.gpx` files must omit
   /// it so every fix is retained.
+  ///
+  /// [accountBucket] is ignored in [GpxEncodeMode.export].
   static String encode(
     LocalFlight flight, {
     String? accountBucket,
     int? maxTrackPoints,
+    GpxEncodeMode mode = GpxEncodeMode.storage,
   }) {
     final fixes = maxTrackPoints == null
         ? flight.fixes
@@ -51,40 +59,56 @@ abstract final class GpxFlightCodec {
       )
       ..writeln('  <metadata>')
       ..writeln('    <time>$started</time>')
-      ..writeln('    <extensions>')
-      ..writeln('      <fv:flight')
-      ..write(' id="${_xmlAttr(payload.id)}"')
-      ..write(' flightUuid="${_xmlAttr(payload.flightUuid)}"')
-      ..write(' startedAtMs="${payload.startedAtMs}"')
-      ..write(' endedAtMs="${payload.endedAtMs}"')
-      ..write(' syncState="${_xmlAttr(cloudSyncStateToStorage(payload.cloudSyncState))}"');
-    if (payload.tail != null) {
-      buf.write(' tail="${_xmlAttr(payload.tail!)}"');
-    }
-    if (payload.remoteFlightId != null) {
-      buf.write(' remoteFlightId="${_xmlAttr(payload.remoteFlightId!)}"');
-    }
-    if (payload.serverFlightId != null) {
-      buf.write(' serverFlightId="${_xmlAttr(payload.serverFlightId!)}"');
-    }
-    if (payload.boundAccountBucket != null) {
-      buf.write(' boundAccountBucket="${_xmlAttr(payload.boundAccountBucket!)}"');
-    }
-    if (accountBucket != null) {
-      buf.write(' storageBucket="${_xmlAttr(accountBucket)}"');
-    }
-    if (payload.clubId != null) {
-      buf.write(' clubId="${_xmlAttr(payload.clubId!)}"');
-    }
-    if (payload.cloudUploadPermanentFailure) {
-      buf.write(' uploadPermanentFailure="true"');
-    }
-    if (payload.lastUploadRejectReason != null) {
+      ..writeln('    <extensions>');
+    if (mode == GpxEncodeMode.export) {
       buf.write(
-        ' uploadRejectReason="${_xmlAttr(payload.lastUploadRejectReason!)}"',
+        '      <fv:flight startedAtMs="${payload.startedAtMs}"'
+        ' endedAtMs="${payload.endedAtMs}"',
       );
+      if (payload.tail != null) {
+        buf.write(' tail="${_xmlAttr(payload.tail!)}"');
+      }
+      buf.writeln('/>');
+    } else {
+      buf
+        ..writeln('      <fv:flight')
+        ..write(' id="${_xmlAttr(payload.id)}"')
+        ..write(' flightUuid="${_xmlAttr(payload.flightUuid)}"')
+        ..write(' startedAtMs="${payload.startedAtMs}"')
+        ..write(' endedAtMs="${payload.endedAtMs}"')
+        ..write(
+          ' syncState="${_xmlAttr(cloudSyncStateToStorage(payload.cloudSyncState))}"',
+        );
+      if (payload.tail != null) {
+        buf.write(' tail="${_xmlAttr(payload.tail!)}"');
+      }
+      if (payload.remoteFlightId != null) {
+        buf.write(' remoteFlightId="${_xmlAttr(payload.remoteFlightId!)}"');
+      }
+      if (payload.serverFlightId != null) {
+        buf.write(' serverFlightId="${_xmlAttr(payload.serverFlightId!)}"');
+      }
+      if (payload.boundAccountBucket != null) {
+        buf.write(
+          ' boundAccountBucket="${_xmlAttr(payload.boundAccountBucket!)}"',
+        );
+      }
+      if (accountBucket != null) {
+        buf.write(' storageBucket="${_xmlAttr(accountBucket)}"');
+      }
+      if (payload.clubId != null) {
+        buf.write(' clubId="${_xmlAttr(payload.clubId!)}"');
+      }
+      if (payload.cloudUploadPermanentFailure) {
+        buf.write(' uploadPermanentFailure="true"');
+      }
+      if (payload.lastUploadRejectReason != null) {
+        buf.write(
+          ' uploadRejectReason="${_xmlAttr(payload.lastUploadRejectReason!)}"',
+        );
+      }
+      buf.writeln(' uploaded="${payload.uploaded ? 'true' : 'false'}"/>');
     }
-    buf.writeln(' uploaded="${payload.uploaded ? 'true' : 'false'}"/>');
     if (payload.tail != null) {
       buf.writeln(
         '      <fv:aircraftId>${_xmlText(payload.tail!)}</fv:aircraftId>',
@@ -295,6 +319,32 @@ abstract final class GpxFlightCodec {
       Platform.isAndroid || Platform.isIOS || Platform.isLinux;
 
   static bool _looksComplete(String raw) => raw.trimRight().endsWith('</gpx>');
+
+  static final RegExp _flightTag = RegExp(r'<fv:flight\b([^>]*)/?>');
+
+  /// Attribute names that identify the account, the club, the server row, or
+  /// why an upload was rejected. They stay in [GpxEncodeMode.storage] files
+  /// and are removed from anything a pilot exports.
+  static final RegExp _sensitiveExportAttr = RegExp(
+    r'''[\s\n]+(?:flightUuid|remoteFlightId|serverFlightId|boundAccountBucket|storageBucket|uploadPermanentFailure|uploadRejectReason|syncState|uploaded|clubId|id)="[^"]*"''',
+  );
+
+  /// Returns [xml] with internal `fv:flight` fields removed.
+  ///
+  /// Track points, timestamps, elevation, speed, course, and the
+  /// callsign/registration (`tail`, `fv:aircraftId`) stay byte for byte.
+  /// A document with no `fv:flight` element is returned unchanged.
+  static String redactForExport(String xml) {
+    if (!xml.contains('<fv:flight')) return xml;
+    return xml.replaceAllMapped(_flightTag, (match) {
+      final attrs = (match.group(1) ?? '').replaceAll(_sensitiveExportAttr, '');
+      final raw = match.group(0)!;
+      final selfClosing = raw.trimRight().endsWith('/>');
+      if (attrs.trim().isEmpty) return '';
+      final spaced = attrs.startsWith(RegExp(r'\s')) ? attrs : ' $attrs';
+      return selfClosing ? '<fv:flight$spaced/>' : '<fv:flight$spaced>';
+    });
+  }
 
   static String? _attr(String attrs, String name) {
     final m = RegExp('$name="([^"]*)"').firstMatch(attrs);

@@ -380,12 +380,17 @@ class _RecordingExporter implements GpxExporter {
   }
 
   @override
-  Future<void> share(StoredTrack track) async {
+  Future<void> share(StoredTrack track, {Rect? sharePositionOrigin}) async {
     shared = track;
   }
 
   @override
-  Future<String?> saveToDownloads(StoredTrack track) async => null;
+  Future<GpxSaveOutcome> saveToDownloads(
+    StoredTrack track, {
+    Rect? sharePositionOrigin,
+  }) async {
+    return const GpxSaveOutcome(GpxSaveKind.cancelled);
+  }
 }
 
 class _FakeSecure extends SecureStore {

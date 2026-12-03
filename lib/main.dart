@@ -29,7 +29,9 @@ import 'services/local_flight_recorder.dart';
 import 'services/tracking_lifecycle.dart';
 import 'services/tracking_service.dart';
 import 'services/gpx_flight_upload_worker.dart';
+import 'services/local_gpx_export.dart';
 import 'services/imported_gpx_library.dart';
+import 'widgets/gpx_export_sheet.dart';
 import 'storage/fix_upload_queue.dart';
 import 'storage/gpx_flight_upload_queue.dart';
 import 'storage/local_flight_migration.dart';
@@ -47,6 +49,7 @@ Future<void> Function()? flightVisAppOnLoggedInTestHook;
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   CheckinExpiryFormat.ensureInitialized();
+  unawaited(LocalGpxExport.sweepStaleExportFiles());
   final repo = await createAppRepository();
   runApp(FlightVisApp(repo: repo));
 }
@@ -220,6 +223,9 @@ class _FlightVisAppState extends State<FlightVisApp>
     }
     _restore();
     flightVisAppOnLoggedInTestHook = _onLoggedIn;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showRecoveredGpxSave());
+    });
   }
 
   @override
@@ -240,11 +246,21 @@ class _FlightVisAppState extends State<FlightVisApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_showRecoveredGpxSave());
       unawaited(_gpxUploadWorker?.onAppResume());
       if (_profileRetryPending) {
         unawaited(_retryProfileRefresh());
       }
     }
+  }
+
+  Future<void> _showRecoveredGpxSave() async {
+    final outcome = await LocalGpxExport.consumePendingSave();
+    if (outcome == null || !mounted) return;
+    final ctx = _navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    final message = localFlightGpxSaveMessage(ctx.pilotL10n, outcome);
+    ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _onLocalFlightSaved(
