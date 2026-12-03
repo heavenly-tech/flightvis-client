@@ -165,7 +165,9 @@ class FlightReplayTrack {
       latitude: start.latitude + (end.latitude - start.latitude) * u,
       longitude: start.longitude + (end.longitude - start.longitude) * u,
       altitudeMeters: alt,
-      bearingDeg: _initialBearing(start, end),
+      bearingDeg:
+          _lerpHeading(start.bearingDeg, end.bearingDeg, u) ??
+          _initialBearing(start, end),
     );
   }
 
@@ -358,6 +360,19 @@ class ReplayTrailBuffer {
     }
     return added ?? List<FlightTrackSample>.of(points);
   }
+}
+
+/// Shortest-arc heading from [startDeg] toward [endDeg]. Wraps at 0/360,
+/// so 350° to 10° passes through 0°, not 180°.
+double? _lerpHeading(double? startDeg, double? endDeg, double u) {
+  if (startDeg == null || endDeg == null) return null;
+  if (!startDeg.isFinite || !endDeg.isFinite) return null;
+  var delta = (endDeg - startDeg) % 360.0;
+  if (delta < 0) delta += 360.0;
+  if (delta > 180.0) delta -= 360.0;
+  var value = (startDeg + delta * u) % 360.0;
+  if (value < 0) value += 360.0;
+  return value;
 }
 
 double? _initialBearing(FlightTrackSample start, FlightTrackSample end) {
