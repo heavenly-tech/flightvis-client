@@ -45,6 +45,7 @@ class LocalFlightsListScreen extends StatefulWidget {
     this.onRequestLogin,
     this.gpxPicker,
     this.gpxIdempotencyStore,
+    this.activeAccountBucket,
     this.openImportedLibrary,
     this.replayGlobeControllerFactory,
     this.replayIsOnline,
@@ -63,6 +64,9 @@ class LocalFlightsListScreen extends StatefulWidget {
   final VoidCallback? onRequestLogin;
   final GpxDocumentPicker? gpxPicker;
   final GpxImportIdempotencyStore? gpxIdempotencyStore;
+
+  /// Live signed-in bucket. Guest adoption reads this before every upload.
+  final String? Function()? activeAccountBucket;
   final Future<void> Function(Uri uri)? openImportedLibrary;
 
   /// Test hook: 3D replay uses this WebView instead of a platform view.
@@ -313,6 +317,14 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     }
   }
 
+  GpxImportIdempotencyStore _guestIdempotency() {
+    return widget.gpxIdempotencyStore ??
+        GpxImportIdempotencyStore(
+          readJson: () async => widget.repo.prefs.gpxImportIdempotencyJson(),
+          writeJson: widget.repo.prefs.setGpxImportIdempotencyJson,
+        );
+  }
+
   Future<void> _moveGuestFlightsToAccount() async {
     if (_busy || !_isSignedInBucket || _unacknowledgedGuestIds.isEmpty) return;
     setState(() => _busy = true);
@@ -321,6 +333,9 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
         store: widget.store,
         accountBucket: widget.accountBucket,
         flightIds: _unacknowledgedGuestIds,
+        activeAccountBucket:
+            widget.activeAccountBucket ?? () => widget.accountBucket,
+        guestIdempotency: _guestIdempotency(),
         uploadBytes: ({
           required List<int> gpxBytes,
           required String flightUuid,
@@ -554,14 +569,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                 accountId: idempotencyAccount,
                 client: widget.repo.client,
                 baseUrl: widget.repo.client.baseUrl,
-                store:
-                    widget.gpxIdempotencyStore ??
-                    GpxImportIdempotencyStore(
-                      readJson:
-                          () async =>
-                              widget.repo.prefs.gpxImportIdempotencyJson(),
-                      writeJson: widget.repo.prefs.setGpxImportIdempotencyJson,
-                    ),
+                store: _guestIdempotency(),
                 picker: widget.gpxPicker ?? const SystemGpxDocumentPicker(),
                 onRequestLogin: widget.onRequestLogin,
                 openLibrary: widget.openImportedLibrary,

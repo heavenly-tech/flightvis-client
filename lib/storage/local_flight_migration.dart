@@ -6,6 +6,7 @@ import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
 import '../services/imported_gpx_library.dart';
 import '../util/flight_uuid.dart';
+import 'gpx_import_idempotency_store.dart';
 import 'local_flight_store.dart';
 import 'preferences_store.dart';
 
@@ -144,6 +145,10 @@ abstract final class LocalFlightMigration {
   /// not land in [accountBucket]. A flight that already reached this account
   /// and is not cloud-saved is uploaded again with the same UUID and the same
   /// bytes. Declining is not this method: the caller only records the choice.
+  ///
+  /// [activeAccountBucket] is read again before every upload. A different
+  /// signed-in account stops the loop. [guestIdempotency], when set, drops the
+  /// signed-out UUID row for each flight that actually left the guest bucket.
   static Future<int> moveGuestFlightsToAccount({
     required LocalFlightStore store,
     required String accountBucket,
@@ -154,28 +159,53 @@ abstract final class LocalFlightMigration {
       String? tail,
     })
     uploadBytes,
+    String? Function()? activeAccountBucket,
+    GpxImportIdempotencyStore? guestIdempotency,
   }) async {
     if (!_isSignedInAccountBucket(accountBucket) || flightIds.isEmpty) {
       return 0;
     }
     final target = LocalFlightStore.sanitizeBucket(accountBucket);
+    if (!_adoptionStillBound(target, activeAccountBucket)) return 0;
     final guestIds = <String>{};
+    final guestBytes = <String, List<int>>{};
     for (final id in flightIds) {
       final guest = await store.getFlight(
         id,
         bucket: LocalFlightStore.guestBucket,
       );
-      if (guest != null) guestIds.add(id);
+      if (guest == null) continue;
+      guestIds.add(id);
+      final xml = await store.readGpxXml(
+        id,
+        bucket: LocalFlightStore.guestBucket,
+      );
+      if (xml != null) guestBytes[id] = utf8.encode(xml);
     }
     if (guestIds.isNotEmpty) {
+      if (!_adoptionStillBound(target, activeAccountBucket)) return 0;
       await store.moveFlights(
         fromBucket: LocalFlightStore.guestBucket,
         toBucket: target,
         flightIds: guestIds,
       );
     }
+    for (final id in guestIds) {
+      final stillGuest = await store.getFlight(
+        id,
+        bucket: LocalFlightStore.guestBucket,
+      );
+      if (stillGuest != null) continue;
+      final bytes = guestBytes[id];
+      if (bytes == null || guestIdempotency == null) continue;
+      await guestIdempotency.drop(
+        accountId: GpxImportIdempotencyStore.guestAccountScope,
+        bytes: bytes,
+      );
+    }
     var moved = 0;
     for (final id in flightIds) {
+      if (!_adoptionStillBound(target, activeAccountBucket)) return moved;
       final stillGuest = await store.getFlight(
         id,
         bucket: LocalFlightStore.guestBucket,
@@ -191,17 +221,38 @@ abstract final class LocalFlightMigration {
         continue;
       }
       if (flight.cloudUploadPermanentFailure) continue;
-      await _uploadMovedGuestFlight(
+      final stop = await _uploadMovedGuestFlight(
         store: store,
         accountBucket: target,
         flight: flight,
         uploadBytes: uploadBytes,
+        activeAccountBucket: activeAccountBucket,
       );
+      if (stop) return moved;
     }
     return moved;
   }
 
-  static Future<void> _uploadMovedGuestFlight({
+  /// False when the signed-in bucket is no longer the adoption target.
+  ///
+  /// A null reader means the caller has no live session to check (tests).
+  /// A throw or a signed-out bucket stops the upload.
+  static bool _adoptionStillBound(
+    String target,
+    String? Function()? readActive,
+  ) {
+    if (readActive == null) return true;
+    try {
+      final active = readActive()?.trim();
+      if (active == null || active.isEmpty) return false;
+      return LocalFlightStore.sanitizeBucket(active) == target;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Returns true when the signed-in account changed and the loop must stop.
+  static Future<bool> _uploadMovedGuestFlight({
     required LocalFlightStore store,
     required String accountBucket,
     required LocalFlight flight,
@@ -211,7 +262,9 @@ abstract final class LocalFlightMigration {
       String? tail,
     })
     uploadBytes,
+    String? Function()? activeAccountBucket,
   }) async {
+    if (!_adoptionStillBound(accountBucket, activeAccountBucket)) return true;
     final pending = flight.copyWith(
       cloudSyncState: LocalFlightCloudSyncState.pending,
       uploaded: false,
@@ -230,7 +283,7 @@ abstract final class LocalFlightMigration {
         permanent: true,
         reason: 'invalid_gpx',
       );
-      return;
+      return false;
     }
     final xml = await gpxXmlForAccountUpload(
       store: store,
@@ -245,8 +298,15 @@ abstract final class LocalFlightMigration {
         permanent: true,
         reason: 'invalid_gpx',
       );
-      return;
+      return false;
     }
+    final fresh = await store.getFlight(flight.id, bucket: accountBucket);
+    final rebound = fresh?.boundAccountBucket?.trim();
+    if (fresh == null) return false;
+    if (rebound != null && rebound.isNotEmpty && rebound != accountBucket) {
+      return false;
+    }
+    if (!_adoptionStillBound(accountBucket, activeAccountBucket)) return true;
     try {
       final result = await uploadBytes(
         gpxBytes: utf8.encode(xml),
@@ -284,6 +344,7 @@ abstract final class LocalFlightMigration {
         reason: null,
       );
     }
+    return false;
   }
 
   static Future<void> _markMovedUpload(

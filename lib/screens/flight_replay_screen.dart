@@ -117,6 +117,7 @@ class FlightReplayScreenState extends State<FlightReplayScreen>
   bool _disposed = false;
   bool _wakeHeld = false;
   int _wakeEpoch = 0;
+  Future<void> _wakeSerial = Future<void>.value();
 
   @override
   void initState() {
@@ -202,11 +203,25 @@ class FlightReplayScreenState extends State<FlightReplayScreen>
     unawaited(_applyWake(should));
   }
 
-  Future<void> _applyWake(bool on) async {
+  Future<void> _applyWake(bool on) {
     final epoch = ++_wakeEpoch;
+    final done = _wakeSerial.then((_) => _applyWakeNow(on, epoch));
+    // Keep the chain alive if a plugin call fails, so a later pause still runs.
+    _wakeSerial = done.catchError((Object _) {});
+    return done;
+  }
+
+  Future<void> _applyWakeNow(bool on, int epoch) async {
     try {
       if (on && !_disposed) {
         await widget.wakelock.enable();
+        // enable() can resolve after pause or dispose already bumped the
+        // epoch. Drop the lock those calls asked for, or the screen stays on.
+        if (epoch != _wakeEpoch) {
+          try {
+            await widget.wakelock.disable();
+          } catch (_) {}
+        }
       } else {
         await widget.wakelock.disable();
       }
@@ -220,13 +235,17 @@ class FlightReplayScreenState extends State<FlightReplayScreen>
     }
   }
 
-  Future<void> _releaseWake() async {
+  Future<void> _releaseWake() {
     _wakeHeld = false;
     final epoch = ++_wakeEpoch;
-    try {
-      await widget.wakelock.disable();
-    } catch (_) {}
-    if (epoch != _wakeEpoch) return;
+    final done = _wakeSerial.then((_) async {
+      try {
+        await widget.wakelock.disable();
+      } catch (_) {}
+      if (epoch != _wakeEpoch) return;
+    });
+    _wakeSerial = done.catchError((Object _) {});
+    return done;
   }
 
   void _armFollow() {
