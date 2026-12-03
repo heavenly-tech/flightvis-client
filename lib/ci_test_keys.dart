@@ -263,6 +263,18 @@ abstract final class FlightVisTestKeys {
   static ValueKey<String> localFlightDelete(String id) =>
       ValueKey<String>('flightvis_local_flight_delete_$id');
 
+  static ValueKey<String> localFlightItemMenu(String id) =>
+      ValueKey<String>('flightvis_local_flight_item_menu_$id');
+
+  static const localFlightExportGpx =
+      ValueKey<String>('flightvis_local_flight_export_gpx');
+
+  static const localFlightExportShare =
+      ValueKey<String>('flightvis_local_flight_export_share');
+
+  static const localFlightExportSave =
+      ValueKey<String>('flightvis_local_flight_export_save');
+
   static ValueKey<String> mapPublicRadiusOption(int km) =>
       ValueKey<String>('flightvis_map_public_radius_$km');
 

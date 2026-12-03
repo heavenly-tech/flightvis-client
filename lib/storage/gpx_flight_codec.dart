@@ -7,6 +7,8 @@ import '../models/local_flight_cloud_sync.dart';
 /// GPX 1.1 XML namespace and FlightVis extension namespace.
 abstract final class GpxFlightCodec {
   static const gpxNs = 'http://www.topografix.com/GPX/1/1';
+  static const gpxSchema = 'http://www.topografix.com/GPX/1/1/gpx.xsd';
+  static const xsiNs = 'http://www.w3.org/2001/XMLSchema-instance';
   static const fvNs = 'https://flight.heavenly.cl/xmlns/gpx/1';
   static const creator = 'FlightVis 1.5.0+7';
 
@@ -42,7 +44,10 @@ abstract final class GpxFlightCodec {
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
       ..writeln(
         '<gpx version="1.1" creator="${_xmlAttr(creator)}" '
-        'xmlns="$gpxNs" xmlns:fv="$fvNs">',
+        'xmlns="$gpxNs" '
+        'xmlns:xsi="$xsiNs" '
+        'xmlns:fv="$fvNs" '
+        'xsi:schemaLocation="$gpxNs $gpxSchema">',
       )
       ..writeln('  <metadata>')
       ..writeln('    <time>$started</time>')
@@ -347,16 +352,76 @@ abstract final class GpxFlightCodec {
     }
   }
 
-  /// Safe export file name: `FlightVis_yyyy-mm-dd_HHmm_<tailOrLabel>.gpx`
-  static String exportFileName(LocalFlight flight) {
-    final dt = DateTime.fromMillisecondsSinceEpoch(flight.startedAtMs).toUtc();
+  /// `YYYY-MM-DD_HHMM_<callsign or registration>.gpx` from the flight start.
+  ///
+  /// Clock fields come from the device local zone (or [localTime] in tests).
+  /// The label is [LocalFlight.tail] — the only aircraft id this app stores
+  /// (matrícula / registration, also used as the callsign when the pilot
+  /// typed one). Missing or unsafe labels become `vuelo`.
+  static String exportFileName(
+    LocalFlight flight, {
+    DateTime Function(int epochMs)? localTime,
+  }) {
+    return exportFileNameFor(
+      startedAtMs: flight.startedAtMs,
+      callsignOrRegistration: flight.tail,
+      localTime: localTime,
+    );
+  }
+
+  /// Same as [exportFileName] for a stored track that is not only a [LocalFlight].
+  ///
+  /// [localTime] must return the civil time whose year, month, day, hour, and
+  /// minute are written into the name. The default is the device local zone.
+  static String exportFileNameFor({
+    required int startedAtMs,
+    String? callsignOrRegistration,
+    DateTime Function(int epochMs)? localTime,
+  }) {
+    final clock = localTime ?? DateTime.fromMillisecondsSinceEpoch;
+    final dt = clock(startedAtMs);
     String two(int v) => v.toString().padLeft(2, '0');
-    final slug = (flight.tail ?? 'vuelo')
+    final label = sanitizeExportLabel(callsignOrRegistration);
+    final year = dt.year.abs().toString().padLeft(4, '0');
+    return '$year-${two(dt.month)}-${two(dt.day)}_'
+        '${two(dt.hour)}${two(dt.minute)}_$label.gpx';
+  }
+
+  /// Filesystem-safe label. Empty results become `vuelo`.
+  static String sanitizeExportLabel(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return 'vuelo';
+    var cleaned = trimmed
         .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')
-        .replaceAll(RegExp(r'_+'), '_');
-    final trimmed = slug.length > 48 ? slug.substring(0, 48) : slug;
-    return 'FlightVis_${dt.year}-${two(dt.month)}-${two(dt.day)}_'
-        '${two(dt.hour)}${two(dt.minute)}_$trimmed.gpx';
+        .replaceAll(RegExp(r'_+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    if (cleaned.isEmpty) return 'vuelo';
+    if (cleaned.length > 48) {
+      cleaned = cleaned.substring(0, 48).replaceAll(RegExp(r'_+$'), '');
+    }
+    if (cleaned.isEmpty) return 'vuelo';
+    return cleaned;
+  }
+
+  /// `name.gpx`, then `name (1).gpx`, `name (2).gpx`, … matching [existing]
+  /// without regard to case.
+  static String uniqueExportFileName(String desired, Iterable<String> existing) {
+    final taken = <String>{
+      for (final name in existing) name.trim().toLowerCase(),
+    };
+    bool used(String name) => taken.contains(name.toLowerCase());
+    if (!used(desired)) return desired;
+    final lower = desired.toLowerCase();
+    final dot = lower.endsWith('.gpx')
+        ? desired.length - 4
+        : desired.lastIndexOf('.');
+    final stem = dot > 0 ? desired.substring(0, dot) : desired;
+    final ext = dot > 0 ? desired.substring(dot) : '';
+    for (var n = 1; n < 10000; n++) {
+      final candidate = '$stem ($n)$ext';
+      if (!used(candidate)) return candidate;
+    }
+    throw StateError('No free GPX file name for $desired');
   }
 }
 

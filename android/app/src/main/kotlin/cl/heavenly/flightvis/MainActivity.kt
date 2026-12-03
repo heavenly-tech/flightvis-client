@@ -15,8 +15,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
+import androidx.annotation.RequiresApi
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -24,6 +26,8 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var launchUri: String? = null
+    private var pendingGpxResult: MethodChannel.Result? = null
+    private var pendingGpxBytes: ByteArray? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         captureLaunchIntent(intent)
@@ -39,6 +43,19 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         LocalPositionRecorder.setAppForeground(false)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        val pending = pendingGpxResult
+        pendingGpxResult = null
+        pendingGpxBytes = null
+        if (pending != null) {
+            try {
+                pending.error("cancelled", "Activity destroyed", null)
+            } catch (_: Exception) {
+            }
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -154,6 +171,14 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cl.heavenly.flightvis/gpx_export")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "listDownloadFileNames" -> {
+                        try {
+                            result.success(listDownloadFileNames())
+                        } catch (e: Exception) {
+                            Log.w(TAG, "listDownloadFileNames failed", e)
+                            result.success(emptyList<String>())
+                        }
+                    }
                     "saveGpxToDownloads" -> {
                         val args = call.arguments as? Map<*, *>
                         val fileName = args?.get("fileName") as? String
@@ -162,13 +187,7 @@ class MainActivity : FlutterActivity() {
                             result.error("invalid_args", "Missing fileName or gpxXml", null)
                             return@setMethodCallHandler
                         }
-                        try {
-                            val name = saveGpxToDownloads(fileName, gpxXml)
-                            result.success(name)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "saveGpxToDownloads failed", e)
-                            result.error("save_failed", e.message, null)
-                        }
+                        saveGpxToDownloads(fileName, gpxXml, result)
                     }
                     else -> result.notImplemented()
                 }
@@ -411,33 +430,199 @@ class MainActivity : FlutterActivity() {
         alarmManager.cancel(pending)
     }
 
-    private fun saveGpxToDownloads(fileName: String, gpxXml: String): String {
-        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val values =
-            ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                put(MediaStore.Downloads.MIME_TYPE, "application/gpx+xml")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/FlightVis")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
+    /**
+     * Writes a GPX into Download/FlightVis.
+     *
+     * API 29+ uses MediaStore, which does not need a storage permission for an
+     * app's own insert. If that insert fails, or the device is older than API
+     * 29, the system document picker (SAF, ACTION_CREATE_DOCUMENT) is used.
+     * Display names that already exist get ` (1)`, ` (2)`, and so on.
+     */
+    private fun saveGpxToDownloads(
+        fileName: String,
+        gpxXml: String,
+        result: MethodChannel.Result,
+    ) {
+        val requested = sanitizeDownloadName(fileName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val unique = uniqueDownloadName(requested, listDownloadFileNames())
+                val saved = insertIntoDownloads(unique, gpxXml)
+                result.success(saved)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "MediaStore save failed; using document picker", e)
+            }
+        }
+        launchSafSave(requested, gpxXml.toByteArray(Charsets.UTF_8), result)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun listDownloadFileNames(): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val names = mutableListOf<String>()
+        val projection = arrayOf(MediaStore.Downloads.DISPLAY_NAME)
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        val args = arrayOf("Download/FlightVis%")
+        applicationContext.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            args,
+            null,
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (index >= 0) {
+                    val name = cursor.getString(index)
+                    if (!name.isNullOrBlank()) names.add(name)
                 }
             }
-        val resolver = applicationContext.contentResolver
-        val uri =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            } else {
-                resolver.insert(MediaStore.Files.getContentUri("external"), values)
-            }
-                ?: throw IllegalStateException("MediaStore insert failed")
-        resolver.openOutputStream(uri)?.use { it.write(gpxXml.toByteArray(Charsets.UTF_8)) }
-            ?: throw IllegalStateException("MediaStore openOutputStream failed")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
         }
-        return safeName
+        return names
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun insertIntoDownloads(displayName: String, gpxXml: String): String {
+        val mimeTypes = listOf("application/gpx+xml", "application/octet-stream")
+        var last: Exception? = null
+        for (mime in mimeTypes) {
+            try {
+                return insertWithMime(displayName, gpxXml, mime)
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: IllegalStateException("MediaStore insert failed")
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun insertWithMime(displayName: String, gpxXml: String, mime: String): String {
+        val resolver = applicationContext.contentResolver
+        val values =
+            ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/FlightVis")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+        val uri =
+            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert failed")
+        try {
+            resolver.openOutputStream(uri)?.use { stream ->
+                stream.write(gpxXml.toByteArray(Charsets.UTF_8))
+            } ?: throw IllegalStateException("MediaStore openOutputStream failed")
+            val published =
+                ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+            resolver.update(uri, published, null, null)
+            return displayName
+        } catch (e: Exception) {
+            try {
+                resolver.delete(uri, null, null)
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchSafSave(fileName: String, bytes: ByteArray, result: MethodChannel.Result) {
+        if (pendingGpxResult != null) {
+            result.error("busy", "Another save is in progress", null)
+            return
+        }
+        val intent =
+            Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/gpx+xml"
+                putExtra(Intent.EXTRA_TITLE, fileName)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+        pendingGpxResult = result
+        pendingGpxBytes = bytes
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_GPX)
+        } catch (e: Exception) {
+            pendingGpxResult = null
+            pendingGpxBytes = null
+            Log.w(TAG, "SAF save could not start", e)
+            result.error("save_failed", e.message, null)
+        }
+    }
+
+    @Deprecated("Activity result API")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != REQUEST_SAVE_GPX) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val pending = pendingGpxResult
+        val bytes = pendingGpxBytes
+        pendingGpxResult = null
+        pendingGpxBytes = null
+        if (pending == null) return
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null || bytes == null) {
+            pending.error("cancelled", "Save cancelled", null)
+            return
+        }
+        try {
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("openOutputStream failed")
+            pending.success(queryDisplayName(uri) ?: fileNameFromUri(uri))
+        } catch (e: Exception) {
+            Log.w(TAG, "SAF save failed", e)
+            pending.error("save_failed", e.message, null)
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) return cursor.getString(index)
+                }
+            }
+        return null
+    }
+
+    private fun fileNameFromUri(uri: Uri): String {
+        val last = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+        return if (last.isEmpty()) "vuelo.gpx" else last
+    }
+
+    private fun sanitizeDownloadName(fileName: String): String {
+        val base = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
+        var cleaned =
+            base.replace(Regex("[^A-Za-z0-9._() -]"), "_").replace(Regex("_+"), "_")
+        cleaned = cleaned.trim { it == '_' || it == ' ' || it == '.' }.toString()
+        if (cleaned.isEmpty()) return "vuelo.gpx"
+        val withExt =
+            if (cleaned.endsWith(".gpx", ignoreCase = true)) cleaned else "$cleaned.gpx"
+        return if (withExt.length > 120) withExt.take(120) else withExt
+    }
+
+    private fun uniqueDownloadName(desired: String, existing: List<String>): String {
+        val taken = existing.map { it.lowercase() }.toSet()
+        if (desired.lowercase() !in taken) return desired
+        val dot =
+            if (desired.lowercase().endsWith(".gpx")) {
+                desired.length - 4
+            } else {
+                desired.lastIndexOf('.')
+            }
+        val stem = if (dot > 0) desired.substring(0, dot) else desired
+        val ext = if (dot > 0) desired.substring(dot) else ""
+        for (n in 1 until 10000) {
+            val candidate = "$stem ($n)$ext"
+            if (candidate.lowercase() !in taken) return candidate
+        }
+        throw IllegalStateException("No free GPX file name")
     }
 
     private fun captureLaunchIntent(intent: Intent?) {
@@ -454,6 +639,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val PRODUCTION_HOST = "flight.heavenly.cl"
         private const val CHECKIN_EXPIRY_ALARM_REQUEST = 41001
+        private const val REQUEST_SAVE_GPX = 41022
         private const val TAG = "FlightVisMainActivity"
     }
 }
