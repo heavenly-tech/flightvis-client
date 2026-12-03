@@ -344,6 +344,11 @@
     }
   },
   "localFlightExportFailed": "Could not save the GPX file.",
+  "localFlightExportGpxAction": "Export GPX",
+  "localFlightExportSavedDownloads": "Saved to Downloads/FlightVis",
+  "localFlightExportNoTrack": "This flight has no track saved on your phone.",
+  "localFlightExportNoSyncedTrack": "This flight is in the cloud, but it has no track saved on your phone.",
+  "localFlightExportShareFailed": "Could not share the GPX file.",
   "pilotPublicRequiresVerifiedEmail": "Verify your email to broadcast publicly.",
   "clubUnavailableNotice": "Your club is unavailable right now. Contact your club.",
   "errorEmailNotVerified": "Verify your email to share flights publicly.",
@@ -607,5 +612,22 @@
     "placeholders": {
       "name": {"type": "String"}
     }
-  }
+  },
+  "importGpxButton": "Import GPX",
+  "importGpxGuestPrompt": "Sign in to import flights",
+  "importGpxInvalid": "The file is not a valid GPX",
+  "importGpxSessionExpired": "Your session expired, sign in again",
+  "importGpxAlreadyImported": "This flight was already imported",
+  "importGpxTooLarge": "The file is too large (max {maxMb} MB)",
+  "@importGpxTooLarge": {
+    "placeholders": {
+      "maxMb": {"type": "int"}
+    }
+  },
+  "importGpxNetwork": "The file could not be uploaded. Check your connection and try again.",
+  "importGpxUploading": "Uploading GPX…",
+  "importGpxSuccess": "Flight imported.",
+  "importGpxOpenLibrary": "Open in the library",
+  "importGpxFailed": "The flight could not be imported. Try again.",
+  "importGpxOpenFailed": "The library could not be opened."
 }

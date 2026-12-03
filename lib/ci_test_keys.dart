@@ -266,6 +266,21 @@ abstract final class FlightVisTestKeys {
   static ValueKey<String> localFlightReplay(String id) =>
       ValueKey<String>('flightvis_local_flight_replay_$id');
 
+  static ValueKey<String> localFlightItemMenu(String id) =>
+      ValueKey<String>('flightvis_local_flight_item_menu_$id');
+
+  static const localFlightExportGpx = ValueKey<String>(
+    'flightvis_local_flight_export_gpx',
+  );
+
+  static const localFlightExportShare = ValueKey<String>(
+    'flightvis_local_flight_export_share',
+  );
+
+  static const localFlightExportSave = ValueKey<String>(
+    'flightvis_local_flight_export_save',
+  );
+
   static ValueKey<String> mapPublicRadiusOption(int km) =>
       ValueKey<String>('flightvis_map_public_radius_$km');
 
@@ -335,6 +350,22 @@ abstract final class FlightVisTestKeys {
   );
   static const distressFailureDismiss = ValueKey<String>(
     'flightvis_distress_failure_dismiss',
+  );
+  static const importGpxButton = ValueKey<String>('flightvis_import_gpx');
+  static const importGpxGuestDialog = ValueKey<String>(
+    'flightvis_import_gpx_guest',
+  );
+  static const importGpxGuestSignIn = ValueKey<String>(
+    'flightvis_import_gpx_guest_sign_in',
+  );
+  static const importGpxProgress = ValueKey<String>(
+    'flightvis_import_gpx_progress',
+  );
+  static const importGpxResult = ValueKey<String>(
+    'flightvis_import_gpx_result',
+  );
+  static const importGpxOpenLibrary = ValueKey<String>(
+    'flightvis_import_gpx_open_library',
   );
 
   static const flightReadout = ValueKey<String>('flightvis_flight_readout');

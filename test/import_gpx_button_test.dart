@@ -1,0 +1,156 @@
+import 'dart:convert';
+
+import 'package:flight_vis/api/flight_vis_api_paths.dart';
+import 'package:flight_vis/api/flight_vis_client.dart';
+import 'package:flight_vis/app_shell.dart';
+import 'package:flight_vis/ci_test_keys.dart';
+import 'package:flight_vis/services/gpx_document_picker.dart';
+import 'package:flight_vis/storage/gpx_import_idempotency_store.dart';
+import 'package:flight_vis/widgets/import_gpx_button.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+const _token = 'device-token-not-in-url';
+
+const _gpx = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="flightvis-test">
+  <trk><trkseg>
+    <trkpt lat="-33.4500" lon="-70.6600"></trkpt>
+  </trkseg></trk>
+</gpx>
+''';
+
+class _ScriptedPicker extends GpxDocumentPicker {
+  _ScriptedPicker(this.outcome);
+  final GpxPickOutcome outcome;
+  int calls = 0;
+
+  @override
+  Future<GpxPickOutcome> pick() async {
+    calls++;
+    return outcome;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  GpxImportIdempotencyStore memoryStore() {
+    String? json;
+    return GpxImportIdempotencyStore(
+      readJson: () async => json,
+      writeJson: (value) async {
+        json = value;
+      },
+    );
+  }
+
+  testWidgets('guest tap explains sign-in and does not open the picker', (
+    tester,
+  ) async {
+    final picker = _ScriptedPicker(GpxPickReady(utf8.encode(_gpx)));
+    var signIn = 0;
+    await tester.pumpWidget(
+      PilotAppShell(
+        locale: const Locale('es', 'CL'),
+        home: Scaffold(
+          body: ImportGpxButton(
+            signedIn: false,
+            accountId: 'guest',
+            client: FlightVisClient(baseUrl: 'https://example.test'),
+            baseUrl: 'https://example.test',
+            store: memoryStore(),
+            picker: picker,
+            onRequestLogin: () => signIn++,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Inicia sesión para importar vuelos'), findsOneWidget);
+    expect(picker.calls, 0);
+    await tester.tap(find.byKey(FlightVisTestKeys.importGpxGuestSignIn));
+    await tester.pumpAndSettle();
+    expect(signIn, 1);
+  });
+
+  testWidgets('signed-in import sends Authorization and no token in the URL', (
+    tester,
+  ) async {
+    Uri? opened;
+    String? seenAuth;
+    String? seenUrl;
+    String? seenUuid;
+    final picker = _ScriptedPicker(GpxPickReady(utf8.encode(_gpx)));
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      deviceToken: _token,
+      httpClient: MockClient((request) async {
+        seenAuth =
+            request.headers['authorization'] ??
+            request.headers['Authorization'];
+        seenUrl = request.url.toString();
+        seenUuid =
+            request.headers['x-flight-uuid'] ??
+            request.headers['X-Flight-Uuid'];
+        expect(request.url.path, FlightVisApiPaths.meFlightsImport);
+        expect(request.url.query, isEmpty);
+        expect(request.url.toString(), isNot(contains(_token)));
+        expect(request.body, isNot(contains(_token)));
+        expect(seenAuth, 'Bearer $_token');
+        expect(
+          request.headers['content-type'] ?? request.headers['Content-Type'],
+          'application/gpx+xml',
+        );
+        expect(request.body, contains('<gpx'));
+        return http.Response(
+          jsonEncode({
+            'flightId': 'abc123',
+            'created': true,
+            'duplicatesDropped': 0,
+          }),
+          201,
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      PilotAppShell(
+        locale: const Locale('es', 'CL'),
+        home: Scaffold(
+          body: ImportGpxButton(
+            signedIn: true,
+            accountId: 'acct-1',
+            client: client,
+            baseUrl: 'https://example.test',
+            store: memoryStore(),
+            picker: picker,
+            openLibrary: (uri) async {
+              opened = uri;
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Vuelo importado.'), findsOneWidget);
+    expect(seenAuth, 'Bearer $_token');
+    expect(seenUrl, 'https://example.test/api/me/flights/import');
+    expect(seenUrl, isNot(contains(_token)));
+    expect(seenUuid, isNotNull);
+    expect(seenUuid![14], '4');
+
+    await tester.tap(find.byKey(FlightVisTestKeys.importGpxOpenLibrary));
+    await tester.pumpAndSettle();
+    expect(opened, Uri.parse('https://example.test/abc123'));
+    expect(opened.toString(), isNot(contains(_token)));
+    expect(picker.calls, 1);
+  });
+}

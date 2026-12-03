@@ -31,10 +31,10 @@ class PendingMagicLinkRequest {
   bool isFresh(int nowMs) => nonce.isNotEmpty && nowMs < expiresAtMs;
 
   Map<String, dynamic> toJson() => {
-        'nonce': nonce,
-        'email': email,
-        'expiresAtMs': expiresAtMs,
-      };
+    'nonce': nonce,
+    'email': email,
+    'expiresAtMs': expiresAtMs,
+  };
 
   static PendingMagicLinkRequest? fromJson(Map<String, dynamic> json) {
     final nonce = (json['nonce'] as String?)?.trim();
@@ -86,6 +86,9 @@ class PreferencesStore {
   static const mapViewModeKey = 'fv_map_view_mode';
   static const permissionsOnboardingKey = 'fv_permissions_onboarding_done';
 
+  /// Bounded map of SHA-256(GPX) + account id → UUID v4. Hashes only.
+  static const gpxImportIdempotencyKey = 'fv_gpx_import_idempotency';
+
   /// Discrete pilot-selectable radii (km) for the Público map layer, matching
   /// the server's `5..500` clamp and `20` km default.
   static const List<int> publicRadiusKmOptions = [5, 10, 20, 50, 100, 200, 500];
@@ -109,6 +112,7 @@ class PreferencesStore {
     }
     return best;
   }
+
   static const activeClubSlugKey = 'fv_active_club_slug';
   static const activeClubNameKey = 'fv_active_club_name';
   static const activeClubIdKey = 'fv_active_club_id';
@@ -139,7 +143,8 @@ class PreferencesStore {
   LocalePreferences get locale => LocalePreferences(_prefs);
 
   /// Legacy M-30 marker key before secure-storage migration (L-112).
-  static const legacyPendingMagicLinkRequestKey = 'fv_pending_magic_link_request';
+  static const legacyPendingMagicLinkRequestKey =
+      'fv_pending_magic_link_request';
 
   static Future<PreferencesStore> open() async {
     final prefs = await SharedPreferences.getInstance();
@@ -149,7 +154,10 @@ class PreferencesStore {
   }
 
   /// Effective API base URL (persisted override only in non-release builds).
-  static String effectiveBaseUrl({required String? saved, required bool releaseMode}) {
+  static String effectiveBaseUrl({
+    required String? saved,
+    required bool releaseMode,
+  }) {
     if (!releaseMode && saved != null && saved.trim().isNotEmpty) {
       return AppConfig.normalizeBaseUrl(saved);
     }
@@ -157,7 +165,10 @@ class PreferencesStore {
   }
 
   String baseUrl() {
-    return effectiveBaseUrl(saved: _prefs.getString(baseUrlKey), releaseMode: !hiddenServerSettingsEnabled);
+    return effectiveBaseUrl(
+      saved: _prefs.getString(baseUrlKey),
+      releaseMode: !hiddenServerSettingsEnabled,
+    );
   }
 
   Future<void> setBaseUrl(String url) async {
@@ -182,6 +193,12 @@ class PreferencesStore {
 
   Future<void> setPermissionsOnboardingComplete(bool value) =>
       _prefs.setBool(permissionsOnboardingKey, value);
+
+  String? gpxImportIdempotencyJson() =>
+      _prefs.getString(gpxImportIdempotencyKey);
+
+  Future<void> setGpxImportIdempotencyJson(String json) =>
+      _prefs.setString(gpxImportIdempotencyKey, json);
 
   Future<void> setActiveFlightId(String? id) async {
     if (id == null) {
@@ -285,10 +302,8 @@ class PreferencesStore {
   int mapPublicRadiusKm() =>
       normalizePublicRadiusKm(_prefs.getInt(mapPublicRadiusKmKey));
 
-  Future<void> setMapPublicRadiusKm(int radiusKm) => _prefs.setInt(
-        mapPublicRadiusKmKey,
-        normalizePublicRadiusKm(radiusKm),
-      );
+  Future<void> setMapPublicRadiusKm(int radiusKm) =>
+      _prefs.setInt(mapPublicRadiusKmKey, normalizePublicRadiusKm(radiusKm));
 
   /// Map view preference: `false` = 2D (default), `true` = 3D.
   bool mapViewIs3d() => _prefs.getString(mapViewModeKey) == '3d';
@@ -322,9 +337,14 @@ class PreferencesStore {
     }
   }
 
-  Future<void> clearPendingCheckin() => setPendingCheckin(slug: null, token: null);
+  Future<void> clearPendingCheckin() =>
+      setPendingCheckin(slug: null, token: null);
 
-  Future<void> setActiveClub({String? slug, String? name, String? clubId}) async {
+  Future<void> setActiveClub({
+    String? slug,
+    String? name,
+    String? clubId,
+  }) async {
     final previousSlug = activeClubSlug();
     if (slug != null &&
         slug.isNotEmpty &&
@@ -373,7 +393,10 @@ class PreferencesStore {
     if (profile == null) {
       await _prefs.remove(cachedPilotProfileKey);
     } else {
-      await _prefs.setString(cachedPilotProfileKey, jsonEncode(profile.toJson()));
+      await _prefs.setString(
+        cachedPilotProfileKey,
+        jsonEncode(profile.toJson()),
+      );
     }
   }
 
@@ -484,10 +507,8 @@ class PreferencesStore {
     if (LocalFlightStore.isReservedBucket(accountBucket)) return;
     final sanitized = LocalFlightStore.sanitizeBucket(accountBucket);
     if (sanitized == LocalFlightStore.guestBucket) return;
-    final cleanedIds = flightIds
-        .map((id) => id.trim())
-        .where((id) => id.isNotEmpty)
-        .toSet();
+    final cleanedIds =
+        flightIds.map((id) => id.trim()).where((id) => id.isNotEmpty).toSet();
     if (cleanedIds.isEmpty) return;
     final map = _readGuestFlightsKeptMap();
     final existing = map.putIfAbsent(sanitized, () => <String>{});
@@ -537,10 +558,7 @@ class PreferencesStore {
   }
 
   /// Persists the active alert uuid and owning account (M-46).
-  Future<void> setDistressActiveAlert({
-    String? uuid,
-    String? accountId,
-  }) async {
+  Future<void> setDistressActiveAlert({String? uuid, String? accountId}) async {
     final trimmed = uuid?.trim();
     if (trimmed == null || trimmed.isEmpty) {
       await _prefs.remove(distressActiveAlertUuidKey);
@@ -627,7 +645,11 @@ class PreferencesStore {
   bool distressAlertAcknowledgedFor(String? accountId, String alertUuid) {
     final acct = accountId?.trim();
     if (acct == null || acct.isEmpty) return false;
-    final stored = _readScopedString(distressAlertAckKey, acct, field: 'alertUuid');
+    final stored = _readScopedString(
+      distressAlertAckKey,
+      acct,
+      field: 'alertUuid',
+    );
     return stored == alertUuid;
   }
 
@@ -642,8 +664,7 @@ class PreferencesStore {
       if (raw != null) {
         try {
           final decoded = jsonDecode(raw);
-          if (decoded is Map &&
-              decoded['accountId']?.toString() == acct) {
+          if (decoded is Map && decoded['accountId']?.toString() == acct) {
             await _prefs.remove(distressCancellingKey);
           }
         } catch (_) {}
@@ -692,7 +713,8 @@ class PreferencesStore {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return false;
-      return decoded['accountId']?.toString() == acct && decoded['active'] == true;
+      return decoded['accountId']?.toString() == acct &&
+          decoded['active'] == true;
     } catch (_) {
       return false;
     }
