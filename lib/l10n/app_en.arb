@@ -292,7 +292,7 @@
   "pilotHubLiveMapTitle": "Live map",
   "pilotHubFlightBroadcastSignedOut": "Sign in to broadcast live",
   "pilotHubFlightBroadcastNoCheckIn": "Check in at your club to broadcast club flights",
-  "pilotHubLocalFlightsTitle": "My local flights",
+  "pilotHubLocalFlightsTitle": "My flights",
   "pilotHubLocalFlightsSubtitle": "Flights saved on your phone",
   "pilotHubLocalFlightsCount": "{count, plural, =0{No saved flights} =1{1 flight saved on your phone} other{{count} flights saved on your phone}}",
   "@pilotHubLocalFlightsCount": {

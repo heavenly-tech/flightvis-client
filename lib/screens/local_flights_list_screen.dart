@@ -15,13 +15,13 @@ import '../services/gpx_flight_upload_worker.dart';
 import '../services/local_gpx_export.dart';
 import '../services/system_gpx_document_picker.dart';
 import '../storage/gpx_import_idempotency_store.dart';
-import '../util/local_flight_sync_labels.dart';
-import '../widgets/gpx_export_sheet.dart';
 import '../widgets/import_gpx_button.dart';
+import '../util/local_flight_sync_labels.dart';
 import '../services/app_repository.dart';
 import '../storage/local_flight_migration.dart';
 import '../storage/local_flight_store.dart';
 import '../widgets/globe_view.dart';
+import '../widgets/gpx_export_sheet.dart';
 import '../widgets/tracking_map_card.dart';
 import 'flight_replay_screen.dart';
 
@@ -40,15 +40,15 @@ class LocalFlightsListScreen extends StatefulWidget {
     this.accountBucket = LocalFlightStore.guestBucket,
     this.tileProvider,
     this.gpxUploadWorker,
-    this.replayGlobeControllerFactory,
-    this.replayIsOnline,
-    this.globeThrottleInterval = globeBridgeThrottleInterval,
     this.gpxExporter,
     this.accountId,
     this.onRequestLogin,
     this.gpxPicker,
     this.gpxIdempotencyStore,
     this.openImportedLibrary,
+    this.replayGlobeControllerFactory,
+    this.replayIsOnline,
+    this.globeThrottleInterval = globeBridgeThrottleInterval,
   });
 
   final AppRepository repo;
@@ -56,6 +56,14 @@ class LocalFlightsListScreen extends StatefulWidget {
   final String accountBucket;
   final TileProvider? tileProvider;
   final GpxFlightUploadWorker? gpxUploadWorker;
+  final GpxExporter? gpxExporter;
+
+  /// Account id used as the idempotency scope. Falls back to [accountBucket].
+  final String? accountId;
+  final VoidCallback? onRequestLogin;
+  final GpxDocumentPicker? gpxPicker;
+  final GpxImportIdempotencyStore? gpxIdempotencyStore;
+  final Future<void> Function(Uri uri)? openImportedLibrary;
 
   /// Test hook: 3D replay uses this WebView instead of a platform view.
   final GlobeViewControllerFactory? replayGlobeControllerFactory;
@@ -66,15 +74,6 @@ class LocalFlightsListScreen extends StatefulWidget {
   /// Outbound 3D bridge interval. Production uses the 1 s bridge default.
   /// Tests inject [Duration.zero] here; the screen never hard-codes zero.
   final Duration globeThrottleInterval;
-
-  final GpxExporter? gpxExporter;
-
-  /// Account id used as the idempotency scope. Falls back to [accountBucket].
-  final String? accountId;
-  final VoidCallback? onRequestLogin;
-  final GpxDocumentPicker? gpxPicker;
-  final GpxImportIdempotencyStore? gpxIdempotencyStore;
-  final Future<void> Function(Uri uri)? openImportedLibrary;
 
   @override
   State<LocalFlightsListScreen> createState() => _LocalFlightsListScreenState();
@@ -481,11 +480,11 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     final showLegacyBanner = _isSignedInBucket && _legacyCount > 0;
     final showGuestBanner =
         _isSignedInBucket && _unacknowledgedGuestIds.isNotEmpty;
+
     final idempotencyAccount =
         widget.accountId?.trim().isNotEmpty == true
             ? widget.accountId!.trim()
             : widget.accountBucket;
-
     return Scaffold(
       key: FlightVisTestKeys.localFlightsListScreen,
       appBar: AppBar(title: Text(l10n.pilotHubLocalFlightsTitle)),
@@ -623,12 +622,22 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                               l10n.localFlightExportGpxAction,
                                           icon: const Icon(Icons.ios_share),
                                           onSelected: (value) {
-                                            if (value == 'export') {
+                                            if (value == 'replay') {
+                                              _openReplay(flight);
+                                            } else if (value == 'export') {
                                               unawaited(_exportFlight(flight));
                                             }
                                           },
                                           itemBuilder:
                                               (ctx) => [
+                                                PopupMenuItem<String>(
+                                                  value: 'replay',
+                                                  child: Text(
+                                                    ctx
+                                                        .pilotL10n
+                                                        .localFlightViewReplay,
+                                                  ),
+                                                ),
                                                 PopupMenuItem<String>(
                                                   value: 'export',
                                                   child: Text(
