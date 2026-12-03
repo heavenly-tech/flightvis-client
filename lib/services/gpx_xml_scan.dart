@@ -24,19 +24,27 @@ const int gpxXmlMaxDepth = 64;
 /// flight log, and well under the file cap.
 const int gpxXmlMaxAttributeChars = 512 * 1024;
 
-/// Longest single text, CDATA, or comment node, in characters.
+/// Longest single text, CDATA, comment, or processing-instruction value.
 ///
 /// Per-point extension text is a few dozen characters. 8 MiB is the parser
 /// stress document's comment: finite, under the 25 MiB file cap, and enough
 /// for that document.
 const int gpxXmlMaxTextChars = 8 * 1024 * 1024;
 
-/// Bytes fed to the chunked decoder at a time.
+/// Longest element or attribute name, in characters.
 ///
-/// A normal track point is a few hundred bytes, so the decoder's unfinished
-/// tail stays one point. A token larger than this is buffered until it ends,
-/// then dropped unless it is a kept field.
-const int _gpxParseChunkBytes = 256 * 1024;
+/// GPX names (`trkpt`, `xsi:schemaLocation`) are short. 256 is far above a
+/// real extension vocabulary and rejects a multi-megabyte name.
+const int gpxXmlMaxNameChars = 256;
+
+/// Longest processing-instruction target (`xml`, `xml-stylesheet`).
+const int gpxXmlMaxPiTargetChars = 256;
+
+/// Attributes allowed on one element, or on the XML declaration.
+///
+/// A normal `<gpx>` root has a handful of xmlns bindings. 64 is above that
+/// and still bounds a document made of empty attributes.
+const int gpxXmlMaxAttributes = 64;
 
 /// Elevation accepted from a GPX point, in meters.
 ///
@@ -120,43 +128,41 @@ bool gpxLonInRange(double value) => value >= -180 && value <= 180;
 bool gpxElevationInRange(double value) =>
     value >= gpxMinElevationMeters && value <= gpxMaxElevationMeters;
 
-/// Pull-parses [xml]. Stops at the first DOCTYPE event, at [gpxXmlMaxDepth],
-/// at [gpxXmlMaxPoints], at an attribute or text node past its cap, or at
+/// Pull-parses [xml]. Stops at the first DOCTYPE, at [gpxXmlMaxDepth], at
+/// [gpxXmlMaxPoints], at a name, attribute, or text node past its cap, or at
 /// [maxBytes] of UTF-8 input.
 ///
 /// The UTF-8 size is counted from code units. The string is not encoded into
 /// a second full buffer. Events are pulled one at a time; the document is
-/// not built as a tree.
+/// not built as a tree. A markup guard rejects a DOCTYPE, and any name or
+/// token past its cap, before [parseEvents] reads the rest of that token.
 ///
 /// [retainPoints] is false for the import check, which only needs the count.
 /// Comments and CDATA are not markup: a `<!DOCTYPE` hidden in either is not
-/// a [XmlDoctypeEvent]. The parser's own DOCTYPE event is, for any case the
-/// parser accepts. A DOCTYPE the parser rejects as malformed XML fails as
-/// [GpxScanFailure.notXml]. Entities are not resolved beyond the XML
-/// predefined set, and a DOCTYPE aborts the scan before the body is read.
+/// a DOCTYPE. A DOCTYPE the parser would reject as malformed XML fails as
+/// [GpxScanFailure.notXml] only when this pass does not already recognize it.
+/// Entities are not resolved beyond the XML predefined set.
 GpxScan scanGpxXml(String xml, {int? maxBytes, bool retainPoints = true}) {
   final limit = maxBytes ?? GpxImportLimits.maxBytes;
+  if (xml.length > limit) {
+    return const GpxScan(points: [], failure: GpxScanFailure.oversize);
+  }
+  final guarded = _guardMarkup(xml);
+  if (guarded != null) {
+    return GpxScan(points: const [], failure: guarded);
+  }
   if (_utf8LengthExceeds(xml, limit)) {
     return const GpxScan(points: [], failure: GpxScanFailure.oversize);
   }
-  final pull = _Pull(retainPoints: retainPoints);
-  try {
-    for (final event in parseEvents(xml, validateNesting: true)) {
-      pull.add(event);
-      if (pull.failure != null) return pull.finish();
-    }
-  } on XmlParserException {
-    return const GpxScan(points: [], failure: GpxScanFailure.notXml);
-  } on XmlTagException {
-    return const GpxScan(points: [], failure: GpxScanFailure.notXml);
-  }
-  return pull.finish();
+  return _parseEvents(xml, retainPoints: retainPoints);
 }
 
-/// Pull-parses [bytes] without decoding them into one [String].
+/// Decodes [bytes] once and pull-parses that string.
 ///
-/// Length is [bytes.length], so a 25 MiB file is not held as bytes plus a
-/// UTF-16 copy plus a re-encoded copy. The decoder sees 256 KiB slices.
+/// Same rules and caps as [scanGpxXml]. The chunked event decoder is not
+/// used: it re-scans an unfinished token on every slice, so a multi-megabyte
+/// name or DOCTYPE is quadratic. One UTF-8 decode plus the linear string
+/// parser stays proportional to the file. Length is [bytes.length].
 /// [retainPoints] follows [scanGpxXml].
 GpxScan scanGpxXmlBytes(
   List<int> bytes, {
@@ -167,24 +173,29 @@ GpxScan scanGpxXmlBytes(
   if (bytes.length > limit) {
     return const GpxScan(points: [], failure: GpxScanFailure.oversize);
   }
-  final pull = _Pull(retainPoints: retainPoints);
-  final xmlSink = XmlEventDecoder(validateNesting: true)
-      .startChunkedConversion(_EventSink(pull));
-  final byteSink = utf8.decoder.startChunkedConversion(xmlSink);
+  final String xml;
   try {
-    for (var start = 0; start < bytes.length; start += _gpxParseChunkBytes) {
-      final end = start + _gpxParseChunkBytes < bytes.length
-          ? start + _gpxParseChunkBytes
-          : bytes.length;
-      byteSink.addSlice(bytes, start, end, false);
+    xml = utf8.decode(bytes);
+  } on FormatException {
+    return const GpxScan(points: [], failure: GpxScanFailure.notXml);
+  }
+  final guarded = _guardMarkup(xml);
+  if (guarded != null) {
+    return GpxScan(points: const [], failure: guarded);
+  }
+  return _parseEvents(xml, retainPoints: retainPoints);
+}
+
+GpxScan _parseEvents(String xml, {required bool retainPoints}) {
+  final pull = _Pull(retainPoints: retainPoints);
+  try {
+    for (final event in parseEvents(xml, validateNesting: true)) {
+      pull.add(event);
       if (pull.failure != null) return pull.finish();
     }
-    byteSink.close();
-  } on _ParseStopped {
-    return pull.finish();
-  } on FormatException {
-    // UTF-8 errors, and XML parse or tag errors (those types implement
-    // FormatException). All of them are a rejected document.
+  } on XmlParserException {
+    return const GpxScan(points: [], failure: GpxScanFailure.notXml);
+  } on XmlTagException {
     return const GpxScan(points: [], failure: GpxScanFailure.notXml);
   }
   return pull.finish();
@@ -224,25 +235,239 @@ bool _utf8LengthExceeds(String input, int limit) {
   return false;
 }
 
-class _ParseStopped implements Exception {
-  const _ParseStopped();
+class _GuardInconclusive implements Exception {
+  const _GuardInconclusive();
 }
 
-class _EventSink implements Sink<List<XmlEvent>> {
-  _EventSink(this._pull);
+/// Stops at a DOCTYPE keyword or at the first token past a cap.
+///
+/// Returns null when [parseEvents] should read the document. A DOCTYPE is
+/// returned at the keyword, before its internal subset. A name, attribute,
+/// or processing-instruction target past its cap is returned at that length,
+/// before the rest of the token. Markup this pass does not understand throws
+/// [_GuardInconclusive] so the caller parses instead.
+GpxScanFailure? _guardMarkup(String xml) {
+  try {
+    return _MarkupGuard(xml).run();
+  } on _GuardInconclusive {
+    return null;
+  }
+}
 
-  final _Pull _pull;
+class _MarkupGuard {
+  _MarkupGuard(this.xml);
 
-  @override
-  void add(List<XmlEvent> events) {
-    for (final event in events) {
-      _pull.add(event);
-      if (_pull.failure != null) throw const _ParseStopped();
+  final String xml;
+  var i = 0;
+  GpxScanFailure? failure;
+
+  GpxScanFailure? run() {
+    final n = xml.length;
+    while (i < n) {
+      final lt = xml.indexOf('<', i);
+      if (lt < 0) {
+        if (n - i > gpxXmlMaxTextChars) return GpxScanFailure.notXml;
+        return null;
+      }
+      if (lt - i > gpxXmlMaxTextChars) return GpxScanFailure.notXml;
+      i = lt;
+      _markup();
+      if (failure != null) return failure;
+    }
+    return null;
+  }
+
+  void _markup() {
+    if (i + 1 >= xml.length) {
+      failure = GpxScanFailure.notXml;
+      return;
+    }
+    final next = xml.codeUnitAt(i + 1);
+    if (next == 0x21) {
+      _bang();
+      return;
+    }
+    if (next == 0x3F) {
+      _pi();
+      return;
+    }
+    _tag();
+  }
+
+  void _bang() {
+    if (xml.startsWith('<!--', i)) {
+      _boundedCloser('-->', i + 4);
+      return;
+    }
+    if (xml.startsWith('<![CDATA[', i)) {
+      _boundedCloser(']]>', i + 9);
+      return;
+    }
+    if (_atDoctype(i)) {
+      failure = GpxScanFailure.doctype;
+      return;
+    }
+    throw const _GuardInconclusive();
+  }
+
+  /// Finds [closer]. A body longer than the text cap is rejected.
+  void _boundedCloser(String closer, int start) {
+    final end = xml.indexOf(closer, start);
+    if (end < 0 || end - start > gpxXmlMaxTextChars) {
+      failure = GpxScanFailure.notXml;
+      return;
+    }
+    i = end + closer.length;
+  }
+
+  bool _atDoctype(int at) {
+    const word = 'doctype';
+    if (at + 2 + word.length > xml.length) return false;
+    if (xml.codeUnitAt(at) != 0x3C || xml.codeUnitAt(at + 1) != 0x21) {
+      return false;
+    }
+    for (var k = 0; k < word.length; k++) {
+      var unit = xml.codeUnitAt(at + 2 + k);
+      if (unit >= 0x41 && unit <= 0x5A) unit += 0x20;
+      if (unit != word.codeUnitAt(k)) return false;
+    }
+    final after = at + 2 + word.length;
+    if (after >= xml.length) return true;
+    final unit = xml.codeUnitAt(after);
+    return unit <= 0x20 || unit == 0x5B || unit == 0x3E;
+  }
+
+  void _pi() {
+    var p = i + 2;
+    final targetStart = p;
+    while (p < xml.length) {
+      final unit = xml.codeUnitAt(p);
+      if (unit <= 0x20 || unit == 0x3F) break;
+      p++;
+      if (p - targetStart > gpxXmlMaxPiTargetChars) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
+    }
+    if (p == targetStart) throw const _GuardInconclusive();
+    final valueStart = p;
+    final end = valueStart + gpxXmlMaxTextChars + 2;
+    final bound = end < xml.length ? end : xml.length;
+    for (var j = valueStart; j + 1 < bound; j++) {
+      if (xml.codeUnitAt(j) == 0x3F && xml.codeUnitAt(j + 1) == 0x3E) {
+        i = j + 2;
+        return;
+      }
+    }
+    failure = GpxScanFailure.notXml;
+  }
+
+  void _tag() {
+    var p = i + 1;
+    if (p >= xml.length) {
+      failure = GpxScanFailure.notXml;
+      return;
+    }
+    final first = xml.codeUnitAt(p);
+    if (first == 0x2F) p++;
+    final nameStart = p;
+    while (p < xml.length) {
+      final unit = xml.codeUnitAt(p);
+      if (unit <= 0x20 || unit == 0x2F || unit == 0x3E) break;
+      p++;
+      if (p - nameStart > gpxXmlMaxNameChars) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
+    }
+    if (p == nameStart) throw const _GuardInconclusive();
+    if (p >= xml.length) {
+      failure = GpxScanFailure.notXml;
+      return;
+    }
+    if (first == 0x2F) {
+      p = _skipWs(p);
+      if (p >= xml.length || xml.codeUnitAt(p) != 0x3E) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
+      i = p + 1;
+      return;
+    }
+    var attrs = 0;
+    while (true) {
+      p = _skipWs(p);
+      if (p >= xml.length) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
+      final unit = xml.codeUnitAt(p);
+      if (unit == 0x3E) {
+        i = p + 1;
+        return;
+      }
+      if (unit == 0x2F) {
+        if (p + 1 < xml.length && xml.codeUnitAt(p + 1) == 0x3E) {
+          i = p + 2;
+          return;
+        }
+        throw const _GuardInconclusive();
+      }
+      attrs++;
+      if (attrs > gpxXmlMaxAttributes) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
+      final attrStart = p;
+      while (p < xml.length) {
+        final attrUnit = xml.codeUnitAt(p);
+        if (attrUnit <= 0x20 ||
+            attrUnit == 0x3D ||
+            attrUnit == 0x2F ||
+            attrUnit == 0x3E) {
+          break;
+        }
+        p++;
+        if (p - attrStart > gpxXmlMaxNameChars) {
+          failure = GpxScanFailure.notXml;
+          return;
+        }
+      }
+      if (p == attrStart) throw const _GuardInconclusive();
+      p = _skipWs(p);
+      if (p >= xml.length || xml.codeUnitAt(p) != 0x3D) {
+        throw const _GuardInconclusive();
+      }
+      p = _skipWs(p + 1);
+      if (p >= xml.length) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
+      final quote = xml.codeUnitAt(p);
+      if (quote != 0x22 && quote != 0x27) throw const _GuardInconclusive();
+      p++;
+      final valueStart = p;
+      while (p < xml.length && xml.codeUnitAt(p) != quote) {
+        p++;
+        if (p - valueStart > gpxXmlMaxAttributeChars) {
+          failure = GpxScanFailure.notXml;
+          return;
+        }
+      }
+      if (p >= xml.length) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
+      p++;
     }
   }
 
-  @override
-  void close() {}
+  int _skipWs(int p) {
+    while (p < xml.length && xml.codeUnitAt(p) <= 0x20) {
+      p++;
+    }
+    return p;
+  }
 }
 
 class _Pull {
@@ -266,17 +491,21 @@ class _Pull {
       failure = GpxScanFailure.doctype;
       return;
     }
-    if (event is XmlCommentEvent || event is XmlProcessingEvent) {
-      final text = event is XmlCommentEvent
-          ? event.value
-          : (event as XmlProcessingEvent).value;
-      if (text.length > gpxXmlMaxTextChars) {
+    if (event is XmlCommentEvent) {
+      if (event.value.length > gpxXmlMaxTextChars) {
+        failure = GpxScanFailure.notXml;
+      }
+      return;
+    }
+    if (event is XmlProcessingEvent) {
+      if (event.target.length > gpxXmlMaxPiTargetChars ||
+          event.value.length > gpxXmlMaxTextChars) {
         failure = GpxScanFailure.notXml;
       }
       return;
     }
     if (event is XmlDeclarationEvent) {
-      if (_attributesTooLong(event.attributes)) {
+      if (_attributesHostile(event.attributes)) {
         failure = GpxScanFailure.notXml;
       }
       return;
@@ -294,7 +523,8 @@ class _Pull {
       return;
     }
     if (event is XmlStartElementEvent) {
-      if (_attributesTooLong(event.attributes)) {
+      if (event.name.length > gpxXmlMaxNameChars ||
+          _attributesHostile(event.attributes)) {
         failure = GpxScanFailure.notXml;
         return;
       }
@@ -342,6 +572,10 @@ class _Pull {
       return;
     }
     if (event is XmlEndElementEvent) {
+      if (event.name.length > gpxXmlMaxNameChars) {
+        failure = GpxScanFailure.notXml;
+        return;
+      }
       if (stack.isEmpty || stack.last.local != event.localName) {
         failure = GpxScanFailure.notXml;
         return;
@@ -419,8 +653,10 @@ class _Pull {
   }
 }
 
-bool _attributesTooLong(List<XmlEventAttribute> attributes) {
+bool _attributesHostile(List<XmlEventAttribute> attributes) {
+  if (attributes.length > gpxXmlMaxAttributes) return true;
   for (final attribute in attributes) {
+    if (attribute.name.length > gpxXmlMaxNameChars) return true;
     if (attribute.value.length > gpxXmlMaxAttributeChars) return true;
   }
   return false;

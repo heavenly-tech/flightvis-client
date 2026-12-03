@@ -21,8 +21,8 @@ abstract final class GpxDocumentCheck {
 
   static GpxCheckFailure? validate(List<int> bytes, {int? maxBytes}) {
     if (bytes.isEmpty) return GpxCheckFailure.notXml;
-    // Count points without keeping them. A 25 MiB track is not copied into
-    // a String, and the check does not allocate a point object per fix.
+    // Count points without keeping them. Bytes are decoded once, inside this
+    // call, and the check does not allocate a point object per fix.
     final scan = scanGpxXmlBytes(
       bytes,
       maxBytes: maxBytes,

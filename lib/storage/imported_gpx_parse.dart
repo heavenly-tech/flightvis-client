@@ -24,8 +24,8 @@ Future<ImportedGpxTrack?> parseImportedGpxXml(String xml) {
   return runOffUi(() => importedTrackFromGpxXml(xml));
 }
 
-/// Parses [bytes] off the UI isolate without a second full copy of the file
-/// as a [String]. Same result as [parseImportedGpxXml].
+/// Parses [bytes] off the UI isolate. Same caps and parser as
+/// [parseImportedGpxXml]. The isolate decodes the bytes once.
 Future<ImportedGpxTrack?> parseImportedGpxBytes(List<int> bytes) {
   return runOffUi(() => importedTrackFromGpxBytes(bytes));
 }
@@ -35,7 +35,7 @@ ImportedGpxTrack? importedTrackFromGpxXml(String xml) {
   return _trackFromScan(scanGpxXml(xml));
 }
 
-/// Top-level for [Isolate.run]. Reads [bytes] in chunks.
+/// Top-level for [Isolate.run]. Decodes [bytes] once, then uses the string parser.
 ImportedGpxTrack? importedTrackFromGpxBytes(List<int> bytes) {
   return _trackFromScan(scanGpxXmlBytes(bytes));
 }

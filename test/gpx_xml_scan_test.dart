@@ -130,6 +130,9 @@ void main() {
     expect(gpxXmlMaxDepth, 64);
     expect(gpxXmlMaxAttributeChars, 512 * 1024);
     expect(gpxXmlMaxTextChars, 8 * 1024 * 1024);
+    expect(gpxXmlMaxNameChars, 256);
+    expect(gpxXmlMaxPiTargetChars, 256);
+    expect(gpxXmlMaxAttributes, 64);
     final over = paddedPastCap(GpxImportLimits.maxBytes + 1);
     expect(scanGpxXml(over).failure, GpxScanFailure.oversize);
     expect(
@@ -195,22 +198,19 @@ void main() {
     expect(maxGapMs, lessThan(2000));
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  test(
-    'a UTF-8 character split across a parse chunk still yields the name',
-    () {
-      const chunk = 256 * 1024;
-      const prefix = '<gpx><name>';
-      final pad = chunk - prefix.length - 1;
-      final xml = '$prefix${'a' * pad}ñ</name><trkpt lat="1" lon="2"/></gpx>';
-      final bytes = utf8.encode(xml);
-      expect(bytes[chunk - 1], 0xC3);
-      expect(bytes[chunk], 0xB1);
-      final scan = scanGpxXmlBytes(bytes);
-      expect(scan.failure, isNull);
-      expect(scan.trackName, contains('ñ'));
-      expect(scan.points, hasLength(1));
-    },
-  );
+  test('a multibyte UTF-8 name decodes as one string', () {
+    const boundary = 256 * 1024;
+    const prefix = '<gpx><name>';
+    final pad = boundary - prefix.length - 1;
+    final xml = '$prefix${'a' * pad}ñ</name><trkpt lat="1" lon="2"/></gpx>';
+    final bytes = utf8.encode(xml);
+    expect(bytes[boundary - 1], 0xC3);
+    expect(bytes[boundary], 0xB1);
+    final scan = scanGpxXmlBytes(bytes);
+    expect(scan.failure, isNull);
+    expect(scan.trackName, contains('ñ'));
+    expect(scan.points, hasLength(1));
+  });
 
   test('a node past the attribute or text cap is rejected', () {
     final attribute = 'n' * (gpxXmlMaxAttributeChars + 1);
@@ -230,6 +230,86 @@ void main() {
       ).failure,
       isNull,
     );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('an 8 MiB text node is rejected at import and on open', () {
+    final text = 't' * (gpxXmlMaxTextChars + 1);
+    final bytes = utf8.encode(
+      '<gpx><name>$text</name><trkpt lat="0" lon="0"/></gpx>',
+    );
+    expect(bytes.length, lessThanOrEqualTo(GpxImportLimits.maxBytes));
+    final clock = Stopwatch()..start();
+    expect(GpxDocumentCheck.validate(bytes), GpxCheckFailure.notXml);
+    expect(importedTrackFromGpxBytes(bytes), isNull);
+    final elapsedMs = clock.elapsedMilliseconds;
+    // ignore: avoid_print
+    print('GPX_HOSTILE textNode ms=$elapsedMs');
+    expect(elapsedMs, lessThan(3000));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('hostile tokens are rejected within a few seconds', () {
+    const huge = 24 * 1024 * 1024;
+    final filler = 'a' * huge;
+    final cases = <String, String>{
+      'elementName': '<$filler>',
+      'attributeName': '<gpx $filler="1"/>',
+      'piTarget': '<?$filler?>',
+      'doctype': '<!DOCTYPE $filler>',
+      'unterminatedName': '<$filler',
+      'unterminatedValue': '<gpx note="$filler',
+    };
+    cases.forEach((label, xml) {
+      final bytes = utf8.encode(xml);
+      expect(bytes.length, lessThanOrEqualTo(GpxImportLimits.maxBytes));
+      final clock = Stopwatch()..start();
+      final failure = scanGpxXml(xml).failure;
+      final stringMs = clock.elapsedMilliseconds;
+      clock
+        ..reset()
+        ..start();
+      final bytesFailure = scanGpxXmlBytes(bytes).failure;
+      final bytesMs = clock.elapsedMilliseconds;
+      // ignore: avoid_print
+      print(
+        'GPX_HOSTILE $label stringMs=$stringMs bytesMs=$bytesMs '
+        'failure=$failure bytesFailure=$bytesFailure',
+      );
+      final expected = label == 'doctype'
+          ? GpxScanFailure.doctype
+          : GpxScanFailure.notXml;
+      expect(failure, expected);
+      expect(bytesFailure, expected);
+      expect(stringMs, lessThan(3000));
+      expect(bytesMs, lessThan(3000));
+    });
+
+    final many = StringBuffer('<gpx');
+    for (var i = 0; i < gpxXmlMaxAttributes + 1; i++) {
+      many.write(' a$i="1"');
+    }
+    many.write('><trkpt lat="0" lon="0"/></gpx>');
+    final manyClock = Stopwatch()..start();
+    expect(scanGpxXml(many.toString()).failure, GpxScanFailure.notXml);
+    final manyMs = manyClock.elapsedMilliseconds;
+    // ignore: avoid_print
+    print('GPX_HOSTILE manyAttributes ms=$manyMs');
+    expect(manyMs, lessThan(3000));
+
+    final exactName = '<${'n' * gpxXmlMaxNameChars}/>';
+    expect(scanGpxXml(exactName).failure, isNull);
+    expect(
+      scanGpxXml('<${'n' * (gpxXmlMaxNameChars + 1)}/>').failure,
+      GpxScanFailure.notXml,
+    );
+    final exactAttrs = StringBuffer('<gpx');
+    for (var i = 0; i < gpxXmlMaxAttributes; i++) {
+      exactAttrs.write(' a$i="1"');
+    }
+    exactAttrs.write('><trkpt lat="0" lon="0"/></gpx>');
+    expect(scanGpxXml(exactAttrs.toString()).failure, isNull);
+    final exactPi =
+        '<?${'p' * gpxXmlMaxPiTargetChars}?><gpx><trkpt lat="0" lon="0"/></gpx>';
+    expect(scanGpxXml(exactPi).failure, isNull);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('a synthetic 150k-point flight under 25 MiB parses', () {
