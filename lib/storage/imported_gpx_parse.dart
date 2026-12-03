@@ -1,8 +1,7 @@
-import 'dart:isolate';
-
 import '../map/own_trail_buffer.dart';
 import '../models/local_flight.dart';
 import '../services/gpx_xml_scan.dart';
+import '../services/off_ui.dart';
 
 /// Points and labels read from an imported GPX document.
 class ImportedGpxTrack {
@@ -22,7 +21,7 @@ class ImportedGpxTrack {
 /// Parses [xml] off the UI isolate. Null when the document is not an accepted
 /// GPX track (DOCTYPE, oversize, too many points, or no in-range points).
 Future<ImportedGpxTrack?> parseImportedGpxXml(String xml) {
-  return Isolate.run(() => importedTrackFromGpxXml(xml));
+  return runOffUi(() => importedTrackFromGpxXml(xml));
 }
 
 /// Top-level for [Isolate.run].

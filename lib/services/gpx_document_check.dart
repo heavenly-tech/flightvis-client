@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'gpx_import_limits.dart';
 import 'gpx_xml_scan.dart';
+import 'off_ui.dart';
 
 /// Why a picked file was rejected before upload.
 enum GpxCheckFailure { notXml, wrongRoot, noPoints, oversize }
@@ -12,6 +13,14 @@ enum GpxCheckFailure { notXml, wrongRoot, noPoints, oversize }
 /// must name the element they close.
 abstract final class GpxDocumentCheck {
   static const int maxDepth = gpxXmlMaxDepth;
+
+  /// Same rules as [validate], on a background isolate.
+  static Future<GpxCheckFailure?> validateAwayFromUi(
+    List<int> bytes, {
+    int? maxBytes,
+  }) {
+    return runOffUi(() => validate(bytes, maxBytes: maxBytes));
+  }
 
   static GpxCheckFailure? validate(List<int> bytes, {int? maxBytes}) {
     final limit = maxBytes ?? GpxImportLimits.maxBytes;

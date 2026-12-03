@@ -28,26 +28,24 @@ class SystemGpxDocumentPicker extends GpxDocumentPicker {
       return const GpxPickUnreadable();
     }
     if (file == null) return const GpxPickCancelled();
-    int? knownLength;
+    final cache = await _appCacheCopy(file.path);
     try {
-      knownLength = file.lengthSync();
-    } catch (_) {
-      knownLength = null;
-    }
-    if (knownLength != null && knownLength > GpxImportLimits.maxBytes) {
-      return const GpxPickTooLarge();
-    }
-    try {
+      int? knownLength;
+      try {
+        knownLength = file.lengthSync();
+      } catch (_) {
+        knownLength = null;
+      }
+      if (knownLength != null && knownLength > GpxImportLimits.maxBytes) {
+        return gpxPickWithCache(const GpxPickTooLarge(), cache);
+      }
       final outcome = await readBoundedGpxStream(
         file.readAsByteStream(),
         declaredSize: knownLength,
       );
-      if (outcome is! GpxPickReady) return outcome;
-      final cache = await _appCacheCopy(file.path);
-      if (cache == null) return outcome;
-      return GpxPickReady(outcome.bytes, cacheFile: cache);
+      return gpxPickWithCache(outcome, cache);
     } catch (_) {
-      return const GpxPickUnreadable();
+      return gpxPickWithCache(const GpxPickUnreadable(), cache);
     }
   }
 }

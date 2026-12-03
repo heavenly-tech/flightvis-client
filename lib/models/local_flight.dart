@@ -19,6 +19,8 @@ class LocalFlight {
     this.serverFlightId,
     this.cloudUploadPermanentFailure = false,
     this.lastUploadRejectReason,
+    this.summaryPointCount,
+    this.trackDeferred = false,
   });
 
   static const int maxTailLength = 16;
@@ -68,6 +70,18 @@ class LocalFlight {
 
   /// Machine reason from the last rejected import (`invalid_gpx`, `invalid_tail`, …).
   final String? lastUploadRejectReason;
+
+  /// Point count from an import sidecar. Null on recordings, which use [fixes].
+  final int? summaryPointCount;
+
+  /// True when the track stays in the GPX file and [fixes] were not loaded.
+  ///
+  /// List and get of an imported copy set this. Opening the flight parses the
+  /// GPX off the UI isolate and returns a copy with [trackDeferred] false.
+  final bool trackDeferred;
+
+  /// Points to show in a list row. Imported copies use the sidecar count.
+  int get pointCount => summaryPointCount ?? fixes.length;
 
   Duration get duration {
     final diff = endedAtMs - startedAtMs;
@@ -138,6 +152,8 @@ class LocalFlight {
     bool? cloudUploadPermanentFailure,
     String? lastUploadRejectReason,
     bool clearLastUploadRejectReason = false,
+    int? summaryPointCount,
+    bool? trackDeferred,
   }) => LocalFlight(
     id: id ?? this.id,
     flightUuid: flightUuid ?? this.flightUuid,
@@ -162,6 +178,8 @@ class LocalFlight {
         clearLastUploadRejectReason
             ? null
             : (lastUploadRejectReason ?? this.lastUploadRejectReason),
+    summaryPointCount: summaryPointCount ?? this.summaryPointCount,
+    trackDeferred: trackDeferred ?? this.trackDeferred,
   );
 
   bool get skipCloudImport =>
@@ -184,6 +202,8 @@ class LocalFlight {
     'cloudUploadPermanentFailure': cloudUploadPermanentFailure,
     if (lastUploadRejectReason != null)
       'lastUploadRejectReason': lastUploadRejectReason,
+    if (summaryPointCount != null) 'summaryPointCount': summaryPointCount,
+    if (trackDeferred) 'trackDeferred': true,
     'fixes': [
       for (final f in fixes)
         [f.timeMs, f.latitude, f.longitude, f.altitude, f.speed, f.bearing],
@@ -258,6 +278,8 @@ class LocalFlight {
       cloudUploadPermanentFailure: json['cloudUploadPermanentFailure'] == true,
       lastUploadRejectReason:
           (json['lastUploadRejectReason'] as String?)?.trim(),
+      summaryPointCount: (json['summaryPointCount'] as num?)?.toInt(),
+      trackDeferred: json['trackDeferred'] == true,
     );
   }
 }

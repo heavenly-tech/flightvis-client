@@ -32,8 +32,7 @@ class GpxUserImportResult {
 
   final bool success;
 
-  /// True for an idempotent retry (`200 created: false`) or a 409 the server
-  /// describes as an existing import.
+  /// True for an idempotent retry (`200 created: false`).
   final bool alreadyImported;
   final String message;
 
@@ -41,7 +40,7 @@ class GpxUserImportResult {
   /// library slug, otherwise the globe root (library list).
   final Uri? libraryUri;
 
-  /// Server flight id from a 200 or 201 body. Null on errors and on 409.
+  /// Server flight id from a 200 or 201 body. Null on errors, including 409.
   final String? flightId;
 
   /// `X-Flight-Uuid` sent with a 200 or 201. Null when nothing should be stored.
@@ -49,6 +48,18 @@ class GpxUserImportResult {
 
   /// True only for HTTP 200 or 201 that include [flightId].
   final bool keepLocalCopy;
+
+  GpxUserImportResult withMessage(String message) {
+    return GpxUserImportResult._(
+      success: success,
+      alreadyImported: alreadyImported,
+      message: message,
+      libraryUri: libraryUri,
+      flightId: flightId,
+      flightUuid: flightUuid,
+      keepLocalCopy: keepLocalCopy,
+    );
+  }
 
   bool get opensSpecificFlight {
     final uri = libraryUri;
@@ -77,7 +88,7 @@ class GpxUserImporter {
     AppLocalizations l10n, {
     void Function(int sent, int total)? onUploadProgress,
   }) async {
-    final failure = GpxDocumentCheck.validate(bytes);
+    final failure = await GpxDocumentCheck.validateAwayFromUi(bytes);
     if (failure != null) {
       return GpxUserImportResult._(
         success: false,
@@ -107,14 +118,13 @@ class GpxUserImporter {
       );
     } on FlightVisException catch (error) {
       if (error.statusCode == 409) {
+        try {
+          await store.drop(accountId: accountId, bytes: bytes);
+        } catch (_) {}
         return GpxUserImportResult._(
-          success: true,
-          alreadyImported: true,
-          message: l10n.importGpxAlreadyImported,
-          libraryUri: gpxLibraryUri(
-            baseUrl: baseUrl,
-            flightId: flightIdFromImportBody(error.body),
-          ),
+          success: false,
+          alreadyImported: false,
+          message: gpxImportMessageForStatus(l10n, 409),
         );
       }
       return GpxUserImportResult._(
@@ -146,14 +156,4 @@ class GpxUserImporter {
       message: gpxImportMessageForStatus(l10n, null, network: true),
     );
   }
-}
-
-/// Reads a flight id from an import error body when the server includes one.
-String? flightIdFromImportBody(Map<String, dynamic>? body) {
-  if (body == null) return null;
-  for (final key in const ['flightId', 'flight_id', 'slug', 'id']) {
-    final value = body[key];
-    if (value is String && value.trim().isNotEmpty) return value.trim();
-  }
-  return null;
 }

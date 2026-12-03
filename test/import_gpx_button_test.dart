@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flight_vis/api/flight_vis_api_paths.dart';
 import 'package:flight_vis/api/flight_vis_client.dart';
@@ -78,21 +79,25 @@ void main() {
     expect(signIn, 1);
   });
 
-  testWidgets('signed-in import sends Authorization and no token in the URL', (
+  testWidgets('signed-in import uses the account session and no club bearer', (
     tester,
   ) async {
     Uri? opened;
     String? seenAuth;
+    String? seenCookie;
     String? seenUrl;
     String? seenUuid;
     final picker = _ScriptedPicker(GpxPickReady(utf8.encode(_gpx)));
     final client = FlightVisClient(
       baseUrl: 'https://example.test',
       deviceToken: _token,
+      accountSessionId: 'account-session',
+      sessionId: 'club-session',
       httpClient: MockClient((request) async {
         seenAuth =
             request.headers['authorization'] ??
             request.headers['Authorization'];
+        seenCookie = request.headers['cookie'] ?? request.headers['Cookie'];
         seenUrl = request.url.toString();
         seenUuid =
             request.headers['x-flight-uuid'] ??
@@ -101,7 +106,8 @@ void main() {
         expect(request.url.query, isEmpty);
         expect(request.url.toString(), isNot(contains(_token)));
         expect(request.body, isNot(contains(_token)));
-        expect(seenAuth, 'Bearer $_token');
+        expect(seenAuth, isNull);
+        expect(seenCookie, contains('fv_account_session=account-session'));
         expect(
           request.headers['content-type'] ?? request.headers['Content-Type'],
           'application/gpx+xml',
@@ -138,10 +144,13 @@ void main() {
     );
 
     await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 2)),
+    );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('Vuelo importado.'), findsOneWidget);
-    expect(seenAuth, 'Bearer $_token');
+    expect(seenAuth, isNull);
+    expect(seenCookie, contains('fv_account_session=account-session'));
     expect(seenUrl, 'https://example.test/api/me/flights/import');
     expect(seenUrl, isNot(contains(_token)));
     expect(seenUuid, isNotNull);
@@ -152,5 +161,67 @@ void main() {
     expect(opened, Uri.parse('https://example.test/abc123'));
     expect(opened.toString(), isNot(contains(_token)));
     expect(picker.calls, 1);
+  });
+
+  testWidgets('picker cache is deleted for too-large, unreadable, and ready', (
+    tester,
+  ) async {
+    final dir = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('gpx_cache_'),
+    );
+    addTearDown(() {
+      if (dir!.existsSync()) dir.deleteSync(recursive: true);
+    });
+    Future<void> expectDeleted(GpxPickOutcome outcome) async {
+      final cache = File(
+        '${dir!.path}${Platform.pathSeparator}${outcome.runtimeType}.gpx',
+      );
+      await tester.runAsync(() => cache.writeAsString('cached', flush: true));
+      final withCache = switch (outcome) {
+        GpxPickTooLarge() => GpxPickTooLarge(cacheFile: cache),
+        GpxPickUnreadable() => GpxPickUnreadable(cacheFile: cache),
+        GpxPickReady() => GpxPickReady(utf8.encode(_gpx), cacheFile: cache),
+        GpxPickCancelled() => outcome,
+      };
+      await tester.pumpWidget(
+        PilotAppShell(
+          locale: const Locale('es', 'CL'),
+          home: Scaffold(
+            body: ImportGpxButton(
+              signedIn: true,
+              accountId: 'acct-1',
+              client: FlightVisClient(
+                baseUrl: 'https://example.test',
+                httpClient: MockClient(
+                  (request) async => http.Response(
+                    jsonEncode({
+                      'flightId': 'abc123',
+                      'created': true,
+                      'duplicatesDropped': 0,
+                    }),
+                    201,
+                  ),
+                ),
+              ),
+              baseUrl: 'https://example.test',
+              store: memoryStore(),
+              picker: _ScriptedPicker(withCache),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Aceptar'), findsOneWidget);
+      expect(cache.existsSync(), isTrue);
+      await tester.tap(find.text('Aceptar'));
+      await tester.pump();
+      expect(cache.existsSync(), isFalse);
+    }
+
+    await expectDeleted(const GpxPickTooLarge());
+    await expectDeleted(const GpxPickUnreadable());
+    await expectDeleted(GpxPickReady(utf8.encode(_gpx)));
   });
 }
