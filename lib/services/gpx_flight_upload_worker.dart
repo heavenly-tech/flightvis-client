@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
 import '../api/flight_vis_client.dart';
 import '../models/import_flight_result.dart';
@@ -357,61 +359,50 @@ class GpxFlightUploadWorker {
           await queue.remove(next.localFlightId, next.storageBucket);
           continue;
         }
-        if (status == 429) {
-          final delay = computeUploadBackoff(
-            attempt: next.attemptCount + 1,
-            randomDouble: _random,
+        if (status == 429 || status == 503) {
+          await _retryLater(
+            flight,
+            next,
             retryAfter: e.resolveRetryAfter(now: _clock()),
           );
-          final bumped = next.copyWith(
-            attemptCount: next.attemptCount + 1,
-            nextAttemptAtMs:
-                _clock().millisecondsSinceEpoch + delay.inMilliseconds,
-          );
-          await queue.enqueue(bumped);
-          final pending = flight.copyWith(
-            cloudSyncState: LocalFlightCloudSyncState.pending,
-          );
-          await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
-          onFlightUpdated?.call(pending, next.storageBucket);
-          await _sleep(delay);
           continue;
         }
-        final delay = computeUploadBackoff(
-          attempt: next.attemptCount + 1,
-          randomDouble: _random,
-        );
-        final bumped = next.copyWith(
-          attemptCount: next.attemptCount + 1,
-          nextAttemptAtMs:
-              _clock().millisecondsSinceEpoch + delay.inMilliseconds,
-        );
-        await queue.enqueue(bumped);
-        final pending = flight.copyWith(
-          cloudSyncState: LocalFlightCloudSyncState.pending,
-        );
-        await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
-        onFlightUpdated?.call(pending, next.storageBucket);
-        await _sleep(delay);
+        await _retryLater(flight, next);
+      } on SocketException {
+        await _retryLater(flight, next);
+      } on http.ClientException {
+        await _retryLater(flight, next);
       } catch (_) {
-        final delay = computeUploadBackoff(
-          attempt: next.attemptCount + 1,
-          randomDouble: _random,
-        );
-        final bumped = next.copyWith(
-          attemptCount: next.attemptCount + 1,
-          nextAttemptAtMs:
-              _clock().millisecondsSinceEpoch + delay.inMilliseconds,
-        );
-        await queue.enqueue(bumped);
-        final pending = flight.copyWith(
-          cloudSyncState: LocalFlightCloudSyncState.pending,
-        );
-        await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
-        onFlightUpdated?.call(pending, next.storageBucket);
-        await _sleep(delay);
+        await _retryLater(flight, next);
       }
     }
+  }
+
+  /// Keeps [next.flightUuid] and leaves the flight pending.
+  ///
+  /// [retryAfter] is the server minimum for 429 and 503. A dropped connection
+  /// passes null and uses the normal jittered backoff.
+  Future<void> _retryLater(
+    LocalFlight flight,
+    GpxFlightUploadItem next, {
+    Duration? retryAfter,
+  }) async {
+    final delay = computeUploadBackoff(
+      attempt: next.attemptCount + 1,
+      randomDouble: _random,
+      retryAfter: retryAfter,
+    );
+    final bumped = next.copyWith(
+      attemptCount: next.attemptCount + 1,
+      nextAttemptAtMs: _clock().millisecondsSinceEpoch + delay.inMilliseconds,
+    );
+    await queue.enqueue(bumped);
+    final pending = flight.copyWith(
+      cloudSyncState: LocalFlightCloudSyncState.pending,
+    );
+    await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
+    onFlightUpdated?.call(pending, next.storageBucket);
+    await _sleep(delay);
   }
 
   Future<void> _markRetryableFailed(

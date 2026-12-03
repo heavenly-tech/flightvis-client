@@ -1,5 +1,7 @@
 // GPX import checks use synthetic coordinates only.
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flight_vis/api/flight_vis_client.dart';
@@ -254,6 +256,8 @@ void main() {
     expect(result.keepLocalCopy, isFalse);
     expect(result.flightId, isNull);
     expect(result.libraryUri, isNull);
+    expect(result.deferUpload, isFalse);
+    expect(result.flightUuid, isNull);
     expect(result.message, es.importGpxUuidConflict);
     expect(result.message, isNot(contains('ya estaba importado')));
     final retry = await store.uuidFor(accountId: 'acct-1', bytes: bytes);
@@ -261,8 +265,107 @@ void main() {
     expect(retry, '22222222-2222-4222-8222-222222222222');
   });
 
-  test('429 and 403 stay errors and persist nothing', () async {
-    for (final status in [429, 403]) {
+  test('429 and 503 defer the upload and keep the UUID', () async {
+    expect(
+      es.importGpxServerBusy,
+      'Servidor ocupado. El vuelo se subirá automáticamente.',
+    );
+    expect(
+      en.importGpxServerBusy,
+      'Server busy. The flight will upload automatically.',
+    );
+    for (final status in [429, 503]) {
+      String? sent;
+      final store = _memoryStore(
+        newUuid: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      );
+      final bytes = utf8.encode(valid);
+      final result = await GpxUserImporter(
+        baseUrl: 'https://example.test',
+        accountId: 'acct-1',
+        store: store,
+        upload: ({
+          required List<int> gpxBytes,
+          required String flightUuid,
+          void Function(int sent, int total)? onUploadProgress,
+        }) async {
+          sent = flightUuid;
+          throw FlightVisException(
+            'busy',
+            statusCode: status,
+            body: {'error': 'busy'},
+            retryAfterRaw: '9',
+          );
+        },
+      ).importBytes(bytes, es);
+      expect(result.success, isFalse);
+      expect(result.deferUpload, isTrue);
+      expect(result.keepLocalCopy, isFalse);
+      expect(result.flightId, isNull);
+      expect(result.flightUuid, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
+      expect(result.flightUuid, sent);
+      expect(result.message, es.importGpxServerBusy);
+      expect(await store.uuidFor(accountId: 'acct-1', bytes: bytes), sent);
+    }
+  });
+
+  test('403 stays an error and persists nothing', () async {
+    final result = await GpxUserImporter(
+      baseUrl: 'https://example.test',
+      accountId: 'acct-1',
+      store: _memoryStore(),
+      upload: ({
+        required List<int> gpxBytes,
+        required String flightUuid,
+        void Function(int sent, int total)? onUploadProgress,
+      }) async {
+        throw FlightVisException('no', statusCode: 403);
+      },
+    ).importBytes(utf8.encode(valid), es);
+    expect(result.success, isFalse);
+    expect(result.deferUpload, isFalse);
+    expect(result.keepLocalCopy, isFalse);
+    expect(result.flightId, isNull);
+    expect(result.flightUuid, isNull);
+    expect(result.message, gpxImportMessageForStatus(es, 403));
+  });
+
+  test('socket and client exceptions defer when the UUID exists', () async {
+    final bytes = utf8.encode(valid);
+    for (final error in [
+      const SocketException('reset'),
+      http.ClientException('closed'),
+    ]) {
+      String? sent;
+      final store = _memoryStore(
+        newUuid: () => 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff',
+      );
+      final result = await GpxUserImporter(
+        baseUrl: 'https://example.test',
+        accountId: 'acct-1',
+        store: store,
+        upload: ({
+          required List<int> gpxBytes,
+          required String flightUuid,
+          void Function(int sent, int total)? onUploadProgress,
+        }) async {
+          sent = flightUuid;
+          throw error;
+        },
+      ).importBytes(bytes, es);
+      expect(result.deferUpload, isTrue);
+      expect(result.flightUuid, sent);
+      expect(result.message, es.importGpxServerBusy);
+      expect(result.keepLocalCopy, isFalse);
+      expect(await store.uuidFor(accountId: 'acct-1', bytes: bytes), sent);
+    }
+  });
+
+  test('handshake and timeout stay network errors', () async {
+    for (final error in [
+      const HandshakeException('tls'),
+      TimeoutException('slow'),
+    ]) {
       final result = await GpxUserImporter(
         baseUrl: 'https://example.test',
         accountId: 'acct-1',
@@ -272,13 +375,12 @@ void main() {
           required String flightUuid,
           void Function(int sent, int total)? onUploadProgress,
         }) async {
-          throw FlightVisException('no', statusCode: status);
+          throw error;
         },
       ).importBytes(utf8.encode(valid), es);
-      expect(result.success, isFalse);
-      expect(result.keepLocalCopy, isFalse);
-      expect(result.flightId, isNull);
-      expect(result.message, gpxImportMessageForStatus(es, status));
+      expect(result.deferUpload, isFalse);
+      expect(result.flightUuid, isNull);
+      expect(result.message, es.importGpxNetwork);
     }
   });
 
@@ -317,7 +419,9 @@ void main() {
     );
     final result = await importer.importBytes(utf8.encode(valid), es);
     expect(result.success, isFalse);
-    expect(result.message, es.importGpxNetwork);
+    expect(result.deferUpload, isTrue);
+    expect(result.flightUuid, isNotNull);
+    expect(result.message, es.importGpxServerBusy);
     expect(result.message, isNot(contains('-33.4000')));
   });
 }

@@ -1679,6 +1679,11 @@ class _FlightVisAppState extends State<FlightVisApp>
             flightUuid: flightUuid,
             tail: tail,
           ),
+          enqueuePendingUpload: (flight, storageBucket) {
+            final worker = _gpxUploadWorker;
+            if (worker == null) return Future<void>.value();
+            return worker.enqueueAfterLocalSave(flight, storageBucket);
+          },
         );
         if (mounted) {
           setState(() => _localFlightsRevision++);
