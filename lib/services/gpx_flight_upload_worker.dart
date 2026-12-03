@@ -19,12 +19,20 @@ typedef GpxImportCallback = Future<ImportFlightResult> Function({
   String? tail,
 });
 
+typedef GpxBytesImportCallback = Future<ImportFlightResult> Function({
+  required List<int> gpxBytes,
+  required String flightUuid,
+  String? clubId,
+  String? tail,
+});
+
 /// Uploads completed local GPX flights to `POST /api/me/flights/import`.
 class GpxFlightUploadWorker {
   GpxFlightUploadWorker({
     required this.queue,
     required this.flightStore,
     required this.importFlight,
+    this.importFlightBytes,
     required this.currentAccountBucket,
     required this.hasAuth,
     BackoffClock? clock,
@@ -40,6 +48,12 @@ class GpxFlightUploadWorker {
   final GpxFlightUploadQueue queue;
   final LocalFlightStore flightStore;
   final GpxImportCallback importFlight;
+
+  /// Uploads an imported copy from its stored bytes.
+  ///
+  /// Recordings still use [importFlight], which sends the decimated GPX text.
+  /// When this is null, imported copies use [importFlight] too.
+  final GpxBytesImportCallback? importFlightBytes;
   final String? Function() currentAccountBucket;
   final bool Function() hasAuth;
   final BackoffClock _clock;
@@ -222,28 +236,61 @@ class GpxFlightUploadWorker {
       await flightStore.updateFlightStatus(uploading, bucket: next.storageBucket);
       onFlightUpdated?.call(uploading, next.storageBucket);
 
-      final gpx = await gpxXmlForAccountUpload(
-        store: flightStore,
-        flight: flight,
-        bucket: next.storageBucket,
-      );
-      if (gpx == null || gpx.isEmpty) {
-        await _markRetryableFailed(
-          flight,
-          next.storageBucket,
-          reason: 'invalid_gpx',
+      final bytesUpload = importFlightBytes;
+      final imported = bytesUpload != null &&
+          await flightStore.isImportedCopy(
+            next.localFlightId,
+            bucket: next.storageBucket,
+          );
+      final List<int>? gpxBytes;
+      final String? gpx;
+      if (imported) {
+        gpx = null;
+        gpxBytes = await flightStore.readGpxBytes(
+          next.localFlightId,
+          bucket: next.storageBucket,
         );
-        await queue.remove(next.localFlightId, next.storageBucket);
-        continue;
+        if (gpxBytes == null || gpxBytes.isEmpty) {
+          await _markRetryableFailed(
+            flight,
+            next.storageBucket,
+            reason: 'invalid_gpx',
+          );
+          await queue.remove(next.localFlightId, next.storageBucket);
+          continue;
+        }
+      } else {
+        gpxBytes = null;
+        gpx = await gpxXmlForAccountUpload(
+          store: flightStore,
+          flight: flight,
+          bucket: next.storageBucket,
+        );
+        if (gpx == null || gpx.isEmpty) {
+          await _markRetryableFailed(
+            flight,
+            next.storageBucket,
+            reason: 'invalid_gpx',
+          );
+          await queue.remove(next.localFlightId, next.storageBucket);
+          continue;
+        }
       }
 
       try {
-        final result = await importFlight(
-          gpxBody: gpx,
-          flightUuid: next.flightUuid,
-          clubId: next.clubId,
-          tail: flight.tail,
-        );
+        final result = imported
+            ? await bytesUpload(
+                gpxBytes: gpxBytes!,
+                flightUuid: next.flightUuid,
+                clubId: next.clubId,
+                tail: flight.tail,
+              )
+            : await importFlight(
+                gpxBody: gpx!,
+                flightUuid: next.flightUuid,
+                clubId: next.clubId,
+                tail: flight.tail,
+              );
         final saved = flight.copyWith(
           cloudSyncState: LocalFlightCloudSyncState.cloudSaved,
           uploaded: true,

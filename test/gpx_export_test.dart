@@ -76,6 +76,13 @@ class _FixedXmlStore extends InMemoryLocalFlightStore {
 
   @override
   Future<String?> readGpxXml(String id, {String? bucket}) async => xml;
+
+  @override
+  Future<List<int>?> readGpxBytes(String id, {String? bucket}) async {
+    final fixed = xml;
+    if (fixed != null) return utf8.encode(fixed);
+    return super.readGpxBytes(id, bucket: bucket);
+  }
 }
 
 void main() {
