@@ -169,7 +169,21 @@ Future<LocalFlight> flightWithImportedTrack(
   String? xml,
 ) async {
   if (!flight.trackDeferred || xml == null) return flight;
-  final track = await parseImportedGpxXml(xml);
+  return _applyImportedTrack(flight, await parseImportedGpxXml(xml));
+}
+
+/// Parses [bytes] off the UI isolate when the flight is opened.
+///
+/// One UTF-8 decode, inside the isolate, with the same caps as import.
+Future<LocalFlight> flightWithImportedBytes(
+  LocalFlight flight,
+  List<int>? bytes,
+) async {
+  if (!flight.trackDeferred || bytes == null) return flight;
+  return _applyImportedTrack(flight, await parseImportedGpxBytes(bytes));
+}
+
+LocalFlight _applyImportedTrack(LocalFlight flight, ImportedGpxTrack? track) {
   if (track == null) return flight;
   return flight.copyWith(
     fixes: track.fixes,

@@ -1,12 +1,11 @@
-/// Byte cap for `POST /api/me/flights/import`.
+/// Byte cap for a GPX this app will pick, parse, store, and upload.
 ///
-/// Matches `GPX_IMPORT_MAX_BYTES` in heavenly-tech/flight_vis
-/// `server-rs/src/club/gpx_parse.rs` (`10 * 1024 * 1024`). The handler reads
-/// the body with `to_bytes(body, GPX_IMPORT_MAX_BYTES)` and answers 413
-/// `{error: "too_large"}` when the payload exceeds it. More than 200_000
-/// points is the same 413, and the client uses this message for that status.
+/// 25 MiB (26_214_400 bytes) fits an 8-hour track at 5 Hz with extra
+/// extension fields on each point. Picker, document check, parser, library
+/// save, and `POST /api/me/flights/import` all use [maxBytes]. The on-device
+/// bucket quota (200 MiB, 500 files) is a separate limit and is not this cap.
 abstract final class GpxImportLimits {
-  static const int maxBytes = 10 * 1024 * 1024;
+  static const int maxBytes = 25 * 1024 * 1024;
 
   static int get maxMegabytes => maxBytes ~/ (1024 * 1024);
 }

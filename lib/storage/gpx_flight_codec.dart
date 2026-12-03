@@ -340,6 +340,9 @@ abstract final class GpxFlightCodec {
     'id',
   };
 
+  /// Counts [redactForExport] calls. Tests reset it; production does not read it.
+  static int redactForExportCalls = 0;
+
   /// Returns [xml] with internal `fv:flight` fields removed.
   ///
   /// The element is parsed and written again with package:xml, so a
@@ -352,6 +355,7 @@ abstract final class GpxFlightCodec {
   /// internal fields. A parse error never returns [xml]: the flight is
   /// re-encoded with [GpxEncodeMode.export], or the export is refused.
   static String? redactForExport(String xml) {
+    redactForExportCalls++;
     if (!xml.contains('<fv:flight')) return xml;
     try {
       final redacted = _redactFlightTags(xml);

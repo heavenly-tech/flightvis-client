@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flight_vis/api/flight_vis_api_paths.dart';
 import 'package:flight_vis/api/flight_vis_client.dart';
+import 'package:flight_vis/models/import_flight_result.dart';
 import 'package:flight_vis/models/local_flight_cloud_sync.dart';
 import 'package:flight_vis/services/gpx_flight_upload_worker.dart';
 import 'package:flight_vis/storage/gpx_flight_upload_queue.dart';
@@ -215,5 +216,142 @@ void main() {
     saved = await store.getFlight('g1', bucket: 'acct');
     expect(saved?.cloudUploadPermanentFailure, isTrue);
     expect(saved?.lastUploadRejectReason, 'invalid_gpx');
+  });
+
+  test('503 and 429 honour Retry-After and keep the UUID', () async {
+    for (final status in [503, 429]) {
+      final tempDir = await Directory.systemTemp.createTemp('fv_busy_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final store = FileLocalFlightStore(directoryProvider: () async => tempDir);
+      final queue = FileGpxFlightUploadQueue(
+        directoryProvider: () async => tempDir,
+      );
+      const uuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+      final flight = sampleLocalFlight(
+        'busy-$status',
+        'CC-BZ',
+        1000,
+        flightUuid: uuid,
+      );
+      await store.save(
+        flight.copyWith(
+          boundAccountBucket: 'acct',
+          cloudSyncState: LocalFlightCloudSyncState.pending,
+        ),
+        bucket: 'acct',
+      );
+      var now = DateTime.utc(2026, 1, 1);
+      Duration? waited;
+      final sent = <String>[];
+      final worker = GpxFlightUploadWorker(
+        queue: queue,
+        flightStore: store,
+        importFlight: ({
+          required String gpxBody,
+          required String flightUuid,
+          String? clubId,
+          String? tail,
+        }) async {
+          sent.add(flightUuid);
+          if (sent.length == 1) {
+            throw FlightVisException(
+              'busy',
+              statusCode: status,
+              body: {'error': 'busy'},
+              retryAfterRaw: '9',
+            );
+          }
+          return const ImportFlightResult(flightId: 'remote-busy', created: true);
+        },
+        currentAccountBucket: () => 'acct',
+        hasAuth: () => true,
+        clock: () => now,
+        randomDouble: () => 0,
+        sleep: (delay) async {
+          waited ??= delay;
+          now = now.add(delay);
+        },
+      );
+      await worker.enqueueAfterLocalSave(
+        flight.copyWith(
+          boundAccountBucket: 'acct',
+          cloudSyncState: LocalFlightCloudSyncState.pending,
+        ),
+        'acct',
+      );
+      await worker.drain();
+      expect(waited, const Duration(seconds: 9));
+      expect(sent, [uuid, uuid]);
+      expect(await queue.listAll(), isEmpty);
+      final saved = await store.getFlight('busy-$status', bucket: 'acct');
+      expect(saved?.cloudSyncState, LocalFlightCloudSyncState.cloudSaved);
+      expect(saved?.flightUuid, uuid);
+      expect(saved?.remoteFlightId, 'remote-busy');
+    }
+  });
+
+  test('socket and client exceptions retry without Retry-After', () async {
+    for (final error in [
+      const SocketException('reset'),
+      http.ClientException('closed'),
+    ]) {
+      final tempDir = await Directory.systemTemp.createTemp('fv_sock_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final store = FileLocalFlightStore(directoryProvider: () async => tempDir);
+      final queue = FileGpxFlightUploadQueue(
+        directoryProvider: () async => tempDir,
+      );
+      const uuid = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+      final flight = sampleLocalFlight('sock', 'CC-SK', 1000, flightUuid: uuid);
+      await store.save(
+        flight.copyWith(
+          boundAccountBucket: 'acct',
+          cloudSyncState: LocalFlightCloudSyncState.pending,
+        ),
+        bucket: 'acct',
+      );
+      var now = DateTime.utc(2026, 1, 1);
+      Duration? waited;
+      final sent = <String>[];
+      final worker = GpxFlightUploadWorker(
+        queue: queue,
+        flightStore: store,
+        importFlight: ({
+          required String gpxBody,
+          required String flightUuid,
+          String? clubId,
+          String? tail,
+        }) async {
+          sent.add(flightUuid);
+          if (sent.length == 1) throw error;
+          return const ImportFlightResult(flightId: 'remote-sock', created: true);
+        },
+        currentAccountBucket: () => 'acct',
+        hasAuth: () => true,
+        clock: () => now,
+        randomDouble: () => 0,
+        sleep: (delay) async {
+          waited ??= delay;
+          now = now.add(delay);
+        },
+      );
+      await worker.enqueueAfterLocalSave(
+        flight.copyWith(
+          boundAccountBucket: 'acct',
+          cloudSyncState: LocalFlightCloudSyncState.pending,
+        ),
+        'acct',
+      );
+      await worker.drain();
+      expect(waited, Duration.zero);
+      expect(sent, [uuid, uuid]);
+      final saved = await store.getFlight('sock', bucket: 'acct');
+      expect(saved?.flightUuid, uuid);
+      expect(saved?.cloudSyncState, LocalFlightCloudSyncState.cloudSaved);
+    }
   });
 }

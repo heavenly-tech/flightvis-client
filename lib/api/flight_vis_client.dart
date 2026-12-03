@@ -10,6 +10,7 @@ import '../map/trail_styles.dart';
 import 'distress_types.dart';
 import '../models/import_flight_result.dart';
 import '../models/local_flight.dart';
+import '../services/gpx_import_limits.dart';
 import 'flight_vis_api_paths.dart';
 
 class FlightVisException implements Exception {
@@ -1583,6 +1584,13 @@ class FlightVisClient {
     String? tail,
     void Function(int sent, int total)? onUploadProgress,
   }) async {
+    if (gpxBytes.length > GpxImportLimits.maxBytes) {
+      throw FlightVisException(
+        'gpx too large',
+        statusCode: 413,
+        reason: 'too_large',
+      );
+    }
     final headers = _gpxImportHeaders(
       flightUuid: flightUuid,
       clubId: clubId,

@@ -350,6 +350,15 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
         );
   }
 
+  Future<void> _enqueueMovedGuestUpload(
+    LocalFlight flight,
+    String storageBucket,
+  ) {
+    final worker = widget.gpxUploadWorker;
+    if (worker == null) return Future<void>.value();
+    return worker.enqueueAfterLocalSave(flight, storageBucket);
+  }
+
   Future<void> _moveGuestFlightsToAccount() async {
     if (_busy || !_isSignedInBucket || _unacknowledgedGuestIds.isEmpty) return;
     setState(() => _busy = true);
@@ -370,6 +379,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
           flightUuid: flightUuid,
           tail: tail,
         ),
+        enqueuePendingUpload: _enqueueMovedGuestUpload,
       );
       await _load();
     } finally {
@@ -618,6 +628,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                 localFlights: widget.store,
                 localFlightBucket: widget.accountBucket,
                 onLocalFlightsChanged: _load,
+                uploadWorker: widget.gpxUploadWorker,
               ),
             ),
           ),

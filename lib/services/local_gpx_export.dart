@@ -219,6 +219,7 @@ class LocalGpxExport implements GpxExporter {
 
   @override
   Future<void> share(StoredTrack track, {Rect? sharePositionOrigin}) async {
+    await track.prepareExport();
     final xml = _xmlOrThrow(track);
     final fileName = _fileName(track);
     final dir = await _tempDirectory();
@@ -241,6 +242,7 @@ class LocalGpxExport implements GpxExporter {
     StoredTrack track, {
     Rect? sharePositionOrigin,
   }) async {
+    await track.prepareExport();
     final xml = _xmlOrThrow(track);
     final fileName = _fileName(track);
     try {

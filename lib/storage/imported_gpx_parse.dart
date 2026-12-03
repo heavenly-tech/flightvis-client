@@ -24,9 +24,23 @@ Future<ImportedGpxTrack?> parseImportedGpxXml(String xml) {
   return runOffUi(() => importedTrackFromGpxXml(xml));
 }
 
+/// Parses [bytes] off the UI isolate. Same caps and parser as
+/// [parseImportedGpxXml]. The isolate decodes the bytes once.
+Future<ImportedGpxTrack?> parseImportedGpxBytes(List<int> bytes) {
+  return runOffUi(() => importedTrackFromGpxBytes(bytes));
+}
+
 /// Top-level for [Isolate.run].
 ImportedGpxTrack? importedTrackFromGpxXml(String xml) {
-  final scan = scanGpxXml(xml);
+  return _trackFromScan(scanGpxXml(xml));
+}
+
+/// Top-level for [Isolate.run]. Decodes [bytes] once, then uses the string parser.
+ImportedGpxTrack? importedTrackFromGpxBytes(List<int> bytes) {
+  return _trackFromScan(scanGpxXmlBytes(bytes));
+}
+
+ImportedGpxTrack? _trackFromScan(GpxScan scan) {
   if (!scan.accepted || scan.points.isEmpty) return null;
   final timed = [
     for (final point in scan.points)
