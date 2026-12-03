@@ -84,13 +84,19 @@ abstract class LocalFlightStore {
   /// The GPX is written with a temp file and rename, then the `{id}.import.json`
   /// sidecar (including the list summary) is written last. Returns
   /// [ImportedGpxWrite.rejected] without writing when the bytes exceed the
-  /// import cap, and [ImportedGpxWrite.overQuota] when the account bucket
-  /// cannot hold another copy.
+  /// import cap, and [ImportedGpxWrite.overQuota] when the bucket — guest or
+  /// account — cannot hold another copy.
   Future<ImportedGpxWrite> saveImportedGpx({
     required LocalFlight flight,
     required List<int> gpxBytes,
     String? bucket,
   });
+
+  /// Updates sync metadata without rewriting an imported GPX.
+  ///
+  /// Recordings go through [save]. An imported copy keeps its original bytes
+  /// and only the sidecar (or the in-memory record) changes.
+  Future<void> updateFlightStatus(LocalFlight flight, {String? bucket});
 
   /// True when [id] is an imported copy (original bytes), not a recording.
   Future<bool> isImportedCopy(String id, {String? bucket});
@@ -379,9 +385,7 @@ class FileLocalFlightStore implements LocalFlightStore {
     // can remove the GPX that has no sidecar.
     await _atomicWriteBytes(
       _importMetaFile(dir, id),
-      utf8.encode(
-        jsonEncode({'flightUuid': uuid, 'summary': summary.toJson()}),
-      ),
+      utf8.encode(jsonEncode(_importSidecarJson(flight, uuid, summary))),
     );
     try {
       if (await pending.exists()) await pending.delete();
@@ -390,6 +394,61 @@ class FileLocalFlightStore implements LocalFlightStore {
       await _deleteImportedUuid(resolved, uuid, keepId: id);
     } catch (_) {}
     return ImportedGpxWrite.saved;
+  }
+
+  @override
+  Future<void> updateFlightStatus(LocalFlight flight, {String? bucket}) async {
+    final resolved = _resolveBucket(bucket);
+    if (!await isImportedCopy(flight.id, bucket: resolved)) {
+      await save(flight, bucket: resolved);
+      return;
+    }
+    final dir = await _bucketDir(resolved);
+    final meta = _importMetaFile(dir, flight.id);
+    final side = <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(await meta.readAsString());
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          side[entry.key.toString()] = entry.value;
+        }
+      }
+    } catch (_) {}
+    side['flightUuid'] = flight.flightUuid.trim();
+    final summary = side['summary'];
+    final tail = flight.tail?.trim();
+    if (summary is Map && tail != null && tail.isNotEmpty) {
+      side['summary'] = {
+        for (final entry in summary.entries) entry.key.toString(): entry.value,
+        'tail': tail,
+      };
+    }
+    side['uploaded'] = flight.uploaded;
+    side['cloudSyncState'] = cloudSyncStateToStorage(flight.cloudSyncState);
+    final remote = flight.remoteFlightId?.trim();
+    if (remote == null || remote.isEmpty) {
+      side.remove('remoteFlightId');
+    } else {
+      side['remoteFlightId'] = remote;
+    }
+    final bound = flight.boundAccountBucket?.trim();
+    if (bound == null || bound.isEmpty) {
+      side.remove('boundAccountBucket');
+    } else {
+      side['boundAccountBucket'] = bound;
+    }
+    if (flight.cloudUploadPermanentFailure) {
+      side['uploadPermanentFailure'] = true;
+    } else {
+      side.remove('uploadPermanentFailure');
+    }
+    final reason = flight.lastUploadRejectReason?.trim();
+    if (reason == null || reason.isEmpty) {
+      side.remove('uploadRejectReason');
+    } else {
+      side['uploadRejectReason'] = reason;
+    }
+    await _atomicWriteBytes(meta, utf8.encode(jsonEncode(side)));
   }
 
   @override
@@ -460,6 +519,26 @@ class FileLocalFlightStore implements LocalFlightStore {
       }
     }
     return total;
+  }
+
+  Map<String, dynamic> _importSidecarJson(
+    LocalFlight flight,
+    String uuid,
+    ImportedFlightSummary summary,
+  ) {
+    final remote = flight.remoteFlightId?.trim();
+    final bound = flight.boundAccountBucket?.trim();
+    final reason = flight.lastUploadRejectReason?.trim();
+    return {
+      'flightUuid': uuid,
+      'summary': summary.toJson(),
+      'uploaded': flight.uploaded,
+      'cloudSyncState': cloudSyncStateToStorage(flight.cloudSyncState),
+      if (remote != null && remote.isNotEmpty) 'remoteFlightId': remote,
+      if (bound != null && bound.isNotEmpty) 'boundAccountBucket': bound,
+      if (flight.cloudUploadPermanentFailure) 'uploadPermanentFailure': true,
+      if (reason != null && reason.isNotEmpty) 'uploadRejectReason': reason,
+    };
   }
 
   File _importMetaFile(Directory dir, String id) {
@@ -573,9 +652,9 @@ class FileLocalFlightStore implements LocalFlightStore {
     final uuid = rawUuid.trim();
     final summary = ImportedFlightSummary.fromJson(side?['summary']);
     if (summary != null) {
-      return _summaryFlight(file, uuid, summary, bucket);
+      return _summaryFlight(file, uuid, summary, bucket, side);
     }
-    return _backfillImportedSummary(file, meta, uuid, bucket);
+    return _backfillImportedSummary(file, meta, uuid, bucket, side);
   }
 
   LocalFlight _summaryFlight(
@@ -583,8 +662,10 @@ class FileLocalFlightStore implements LocalFlightStore {
     String uuid,
     ImportedFlightSummary summary,
     String bucket,
+    Map<dynamic, dynamic>? side,
   ) {
     final id = _idFromGpxFile(file);
+    final sync = _importSyncFromSide(side, id: id, bucket: bucket);
     return deferredImportedFlight(
       flight: LocalFlight(
         id: id,
@@ -593,10 +674,12 @@ class FileLocalFlightStore implements LocalFlightStore {
         endedAtMs: summary.endedAtMs,
         tail: summary.tail,
         fixes: const [],
-        uploaded: true,
-        cloudSyncState: LocalFlightCloudSyncState.cloudSaved,
-        remoteFlightId: id,
-        boundAccountBucket: bucket,
+        uploaded: sync.uploaded,
+        cloudSyncState: sync.state,
+        remoteFlightId: sync.remoteFlightId,
+        boundAccountBucket: sync.boundAccountBucket,
+        cloudUploadPermanentFailure: sync.permanentFailure,
+        lastUploadRejectReason: sync.rejectReason,
       ),
       summary: summary,
     );
@@ -607,6 +690,7 @@ class FileLocalFlightStore implements LocalFlightStore {
     File meta,
     String uuid,
     String bucket,
+    Map<dynamic, dynamic>? side,
   ) async {
     final String raw;
     try {
@@ -620,14 +704,29 @@ class FileLocalFlightStore implements LocalFlightStore {
         : ImportedFlightSummary.fromTrack(track);
     if (summary == null) return null;
     try {
-      await _atomicWriteBytes(
-        meta,
-        utf8.encode(
-          jsonEncode({'flightUuid': uuid, 'summary': summary.toJson()}),
-        ),
-      );
+      final payload = <String, dynamic>{
+        'flightUuid': uuid,
+        'summary': summary.toJson(),
+      };
+      if (side != null && side.containsKey('cloudSyncState')) {
+        payload['uploaded'] = side['uploaded'] == true;
+        payload['cloudSyncState'] = side['cloudSyncState'];
+        if (side['remoteFlightId'] != null) {
+          payload['remoteFlightId'] = side['remoteFlightId'];
+        }
+        if (side['boundAccountBucket'] != null) {
+          payload['boundAccountBucket'] = side['boundAccountBucket'];
+        }
+        if (side['uploadPermanentFailure'] == true) {
+          payload['uploadPermanentFailure'] = true;
+        }
+        if (side['uploadRejectReason'] != null) {
+          payload['uploadRejectReason'] = side['uploadRejectReason'];
+        }
+      }
+      await _atomicWriteBytes(meta, utf8.encode(jsonEncode(payload)));
     } catch (_) {}
-    return _summaryFlight(file, uuid, summary, bucket);
+    return _summaryFlight(file, uuid, summary, bucket, side);
   }
 
   String _idFromGpxFile(File file) {
@@ -949,6 +1048,55 @@ class FileLocalFlightStore implements LocalFlightStore {
   }
 }
 
+class _ImportSyncFields {
+  const _ImportSyncFields({
+    required this.uploaded,
+    required this.state,
+    required this.remoteFlightId,
+    required this.boundAccountBucket,
+    required this.permanentFailure,
+    required this.rejectReason,
+  });
+
+  final bool uploaded;
+  final LocalFlightCloudSyncState state;
+  final String? remoteFlightId;
+  final String? boundAccountBucket;
+  final bool permanentFailure;
+  final String? rejectReason;
+}
+
+/// A sidecar written before sync fields existed is a signed-in import that
+/// already reached the account. A present `cloudSyncState` is authoritative,
+/// including a missing bound account (guest copies must not inherit the folder).
+_ImportSyncFields _importSyncFromSide(
+  Map<dynamic, dynamic>? side, {
+  required String id,
+  required String bucket,
+}) {
+  if (side == null || !side.containsKey('cloudSyncState')) {
+    return _ImportSyncFields(
+      uploaded: true,
+      state: LocalFlightCloudSyncState.cloudSaved,
+      remoteFlightId: id,
+      boundAccountBucket: bucket,
+      permanentFailure: false,
+      rejectReason: null,
+    );
+  }
+  final remote = side['remoteFlightId']?.toString().trim();
+  final bound = side['boundAccountBucket']?.toString().trim();
+  final reason = side['uploadRejectReason']?.toString().trim();
+  return _ImportSyncFields(
+    uploaded: side['uploaded'] == true,
+    state: cloudSyncStateFromStorage(side['cloudSyncState']?.toString()),
+    remoteFlightId: remote == null || remote.isEmpty ? null : remote,
+    boundAccountBucket: bound == null || bound.isEmpty ? null : bound,
+    permanentFailure: side['uploadPermanentFailure'] == true,
+    rejectReason: reason == null || reason.isEmpty ? null : reason,
+  );
+}
+
 class _ImportDiskRow {
   const _ImportDiskRow({
     required this.id,
@@ -1075,6 +1223,38 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
     map[id] = deferredImportedFlight(flight: flight, summary: summary);
     raw[id] = Uint8List.fromList(gpxBytes);
     return ImportedGpxWrite.saved;
+  }
+
+  @override
+  Future<void> updateFlightStatus(LocalFlight flight, {String? bucket}) async {
+    final resolved = _resolveBucket(bucket);
+    final raw = _rawGpx[resolved];
+    if (raw == null || !raw.containsKey(flight.id)) {
+      await save(flight, bucket: resolved);
+      return;
+    }
+    final map = _byBucket.putIfAbsent(resolved, () => {});
+    final existing = map[flight.id];
+    final clearRemote =
+        flight.remoteFlightId == null || flight.remoteFlightId!.trim().isEmpty;
+    final clearBound =
+        flight.boundAccountBucket == null ||
+        flight.boundAccountBucket!.trim().isEmpty;
+    map[flight.id] = existing == null
+        ? flight
+        : existing.copyWith(
+            flightUuid: flight.flightUuid,
+            tail: flight.tail,
+            uploaded: flight.uploaded,
+            cloudSyncState: flight.cloudSyncState,
+            remoteFlightId: clearRemote ? null : flight.remoteFlightId,
+            clearRemoteFlightId: clearRemote,
+            boundAccountBucket: clearBound ? null : flight.boundAccountBucket,
+            clearBoundAccountBucket: clearBound,
+            cloudUploadPermanentFailure: flight.cloudUploadPermanentFailure,
+            lastUploadRejectReason: flight.lastUploadRejectReason,
+            clearLastUploadRejectReason: flight.lastUploadRejectReason == null,
+          );
   }
 
   @override

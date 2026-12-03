@@ -202,11 +202,20 @@ void main() {
     );
   });
 
-  test('guest gate blocks import until the pilot is signed in', () {
-    expect(gpxImportRequiresSignIn(signedIn: false), isTrue);
-    expect(gpxImportRequiresSignIn(signedIn: true), isFalse);
-    expect(es.importGpxGuestPrompt, 'Inicia sesión para importar vuelos');
-    expect(en.importGpxGuestPrompt, 'Sign in to import flights');
+  test('signed-out import copy is saved on the phone', () {
+    expect(es.importGpxSavedOnDevice, 'Vuelo guardado en este teléfono.');
+    expect(en.importGpxSavedOnDevice, 'Flight saved on this phone.');
+    expect(
+      es.importGpxSaveFailed,
+      'No se pudo guardar el vuelo en este teléfono. Inténtalo de nuevo.',
+    );
+    expect(
+      es.localFlightsGuestBannerBody,
+      'Si los guardas en tu cuenta, se suben a esa cuenta. Si los dejas en este teléfono, siguen solo en este dispositivo.',
+    );
+    expect(es.importGpxGuestQuota(200, 500), contains('200'));
+    expect(es.importGpxGuestQuota(200, 500), contains('500'));
+    expect(en.importGpxGuestQuota(200, 500), contains('500'));
   });
 
   test('409 uuid_conflict is an error and drops the stale UUID', () async {

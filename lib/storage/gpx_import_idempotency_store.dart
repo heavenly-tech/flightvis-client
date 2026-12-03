@@ -24,6 +24,12 @@ class GpxImportIdempotencyStore {
 
   static const int defaultMaxEntries = 64;
 
+  /// Local UUID scope for GPX imported while signed out.
+  ///
+  /// Not an account id and never sent to the server. Logout drops account
+  /// rows and keeps this scope, so the flight's UUID stays stable.
+  static const String guestAccountScope = 'device-guest';
+
   final Future<String?> Function() readJson;
   final Future<void> Function(String json) writeJson;
   final int maxEntries;
@@ -90,10 +96,25 @@ class GpxImportIdempotencyStore {
   }
 
   /// Drops every remembered import UUID.
-  ///
-  /// Called on logout, session expiry, and account switch.
   Future<void> clear() async {
     await writeJson('[]');
+  }
+
+  /// Drops account rows and keeps [guestAccountScope].
+  ///
+  /// Logout, session expiry, and account switch use this so a guest flight's
+  /// UUID is not forgotten and is not replaced with an account's UUID.
+  Future<void> clearAccounts() async {
+    final kept = withoutAccountRows(await readJson());
+    await writeJson(kept ?? '[]');
+  }
+
+  /// JSON containing only [guestAccountScope] rows, or null when none remain.
+  static String? withoutAccountRows(String? raw) {
+    final entries = _decode(raw);
+    entries.removeWhere((entry) => entry.accountId != guestAccountScope);
+    if (entries.isEmpty) return null;
+    return _encode(entries);
   }
 
   static List<_Row> _decode(String? raw) {

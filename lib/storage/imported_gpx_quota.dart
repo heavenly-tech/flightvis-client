@@ -1,7 +1,9 @@
-/// On-device limits for imported GPX copies in one account bucket.
+/// On-device limits for imported GPX copies in one bucket.
 ///
-/// Recorded flights are not counted. Refusing a copy does not undo the
-/// server import: the account already has the flight.
+/// The guest bucket uses the same byte and count limits as an account
+/// bucket. Recorded flights are not counted. Refusing a signed-in copy does
+/// not undo the server import: the account already has the flight. A guest
+/// copy that is over quota is not stored and is not uploaded.
 abstract final class ImportedGpxQuota {
   /// 200 MiB of original GPX bytes per account bucket.
   static const int maxBytesPerBucket = 200 * 1024 * 1024;

@@ -7,10 +7,10 @@ import '../api/flight_vis_client.dart';
 import '../models/import_flight_result.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
-import '../storage/gpx_flight_codec.dart';
 import '../storage/gpx_flight_upload_queue.dart';
 import '../storage/local_flight_store.dart';
 import 'fix_upload_worker.dart';
+import 'imported_gpx_library.dart';
 
 typedef GpxImportCallback = Future<ImportFlightResult> Function({
   required String gpxBody,
@@ -97,7 +97,7 @@ class GpxFlightUploadWorker {
       cloudUploadPermanentFailure: false,
       clearLastUploadRejectReason: true,
     );
-    await flightStore.save(updated, bucket: storageBucket);
+    await flightStore.updateFlightStatus(updated, bucket: storageBucket);
     onFlightUpdated?.call(updated, storageBucket);
     await queue.enqueue(
       GpxFlightUploadItem(
@@ -121,7 +121,7 @@ class GpxFlightUploadWorker {
       cloudSyncState: LocalFlightCloudSyncState.pending,
       cloudUploadPermanentFailure: false,
     );
-    await flightStore.save(updated, bucket: storageBucket);
+    await flightStore.updateFlightStatus(updated, bucket: storageBucket);
     onFlightUpdated?.call(updated, storageBucket);
     await queue.enqueue(
       GpxFlightUploadItem(
@@ -219,15 +219,15 @@ class GpxFlightUploadWorker {
       final uploading = flight.copyWith(
         cloudSyncState: LocalFlightCloudSyncState.uploading,
       );
-      await flightStore.save(uploading, bucket: next.storageBucket);
+      await flightStore.updateFlightStatus(uploading, bucket: next.storageBucket);
       onFlightUpdated?.call(uploading, next.storageBucket);
 
-      final gpx = GpxFlightCodec.encode(
-        flight,
-        accountBucket: next.storageBucket,
-        maxTrackPoints: LocalFlight.maxCloudImportTrackPoints,
+      final gpx = await gpxXmlForAccountUpload(
+        store: flightStore,
+        flight: flight,
+        bucket: next.storageBucket,
       );
-      if (gpx.isEmpty) {
+      if (gpx == null || gpx.isEmpty) {
         await _markRetryableFailed(
           flight,
           next.storageBucket,
@@ -251,7 +251,7 @@ class GpxFlightUploadWorker {
           cloudUploadPermanentFailure: false,
           clearLastUploadRejectReason: true,
         );
-        await flightStore.save(saved, bucket: next.storageBucket);
+        await flightStore.updateFlightStatus(saved, bucket: next.storageBucket);
         onFlightUpdated?.call(saved, next.storageBucket);
         await queue.remove(next.localFlightId, next.storageBucket);
       } on FlightVisException catch (e) {
@@ -262,7 +262,7 @@ class GpxFlightUploadWorker {
           final pending = flight.copyWith(
             cloudSyncState: LocalFlightCloudSyncState.pending,
           );
-          await flightStore.save(pending, bucket: next.storageBucket);
+          await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
           onFlightUpdated?.call(pending, next.storageBucket);
           return;
         }
@@ -325,7 +325,7 @@ class GpxFlightUploadWorker {
           final pending = flight.copyWith(
             cloudSyncState: LocalFlightCloudSyncState.pending,
           );
-          await flightStore.save(pending, bucket: next.storageBucket);
+          await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
           onFlightUpdated?.call(pending, next.storageBucket);
           await _sleep(delay);
           continue;
@@ -343,7 +343,7 @@ class GpxFlightUploadWorker {
         final pending = flight.copyWith(
           cloudSyncState: LocalFlightCloudSyncState.pending,
         );
-        await flightStore.save(pending, bucket: next.storageBucket);
+        await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
         onFlightUpdated?.call(pending, next.storageBucket);
         await _sleep(delay);
       } catch (_) {
@@ -360,7 +360,7 @@ class GpxFlightUploadWorker {
         final pending = flight.copyWith(
           cloudSyncState: LocalFlightCloudSyncState.pending,
         );
-        await flightStore.save(pending, bucket: next.storageBucket);
+        await flightStore.updateFlightStatus(pending, bucket: next.storageBucket);
         onFlightUpdated?.call(pending, next.storageBucket);
         await _sleep(delay);
       }
@@ -377,7 +377,7 @@ class GpxFlightUploadWorker {
       cloudUploadPermanentFailure: false,
       lastUploadRejectReason: reason,
     );
-    await flightStore.save(failed, bucket: bucket);
+    await flightStore.updateFlightStatus(failed, bucket: bucket);
     onFlightUpdated?.call(failed, bucket);
   }
 
@@ -391,7 +391,7 @@ class GpxFlightUploadWorker {
       cloudUploadPermanentFailure: true,
       lastUploadRejectReason: reason,
     );
-    await flightStore.save(failed, bucket: bucket);
+    await flightStore.updateFlightStatus(failed, bucket: bucket);
     onFlightUpdated?.call(failed, bucket);
   }
 }

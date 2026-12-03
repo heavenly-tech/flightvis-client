@@ -921,7 +921,15 @@ void main() {
       final repo = AppRepository(
         secure: _FakeSecure(),
         prefs: prefs,
-        client: FlightVisClient(baseUrl: 'https://example.test'),
+        client: FlightVisClient(
+          baseUrl: 'https://example.test',
+          httpClient: http_testing.MockClient(
+            (request) async => http.Response(
+              jsonEncode({'flightId': 'remote-demo', 'created': true}),
+              201,
+            ),
+          ),
+        ),
       );
       final bucketA = LocalFlightStore.bucketForPilot(pilotA);
       final bucketB = LocalFlightStore.bucketForPilot(pilotB);
@@ -999,7 +1007,15 @@ void main() {
       final reloadedRepo = AppRepository(
         secure: _FakeSecure(),
         prefs: reloadedPrefs,
-        client: FlightVisClient(baseUrl: 'https://example.test'),
+        client: FlightVisClient(
+          baseUrl: 'https://example.test',
+          httpClient: http_testing.MockClient(
+            (request) async => http.Response(
+              jsonEncode({'flightId': 'remote-demo', 'created': true}),
+              201,
+            ),
+          ),
+        ),
       );
       await tester.pumpWidget(
         PilotAppShell(
@@ -1189,6 +1205,95 @@ void main() {
       expect(
         find.text('Todavía no tienes vuelos guardados en este teléfono.'),
         findsOneWidget,
+      );
+    });
+
+    testWidgets('dismissing the guest prompt uploads nothing', (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      SharedPreferences.setMockInitialValues({
+        PreferencesStore.permissionsOnboardingKey: true,
+      });
+      final prefs = await PreferencesStore.open();
+      final secure = _FakeSecure();
+      final store = InMemoryLocalFlightStore();
+      await store.save(
+        sampleFlight('guest_1', 'CC-GST', 1000),
+        bucket: LocalFlightStore.guestBucket,
+      );
+      var imports = 0;
+      final client = FlightVisClient(
+        baseUrl: 'https://example.test',
+        deviceToken: 'device-token-not-in-url',
+        httpClient: http_testing.MockClient((request) async {
+          if (request.url.path == FlightVisApiPaths.meFlightsImport) {
+            imports++;
+          }
+          if (request.url.path == FlightVisApiPaths.clubMe) {
+            return http.Response(
+              jsonEncode({
+                'email_verified': true,
+                'pilot': {
+                  'id': pilotA.id,
+                  'name': pilotA.name,
+                  'email': pilotA.email,
+                  'status': 'approved',
+                  'role': 'pilot',
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final repo = AppRepository(secure: secure, prefs: prefs, client: client);
+      await tester.pumpWidget(
+        FlightVisApp(
+          autoStartDistress: false,
+          repo: repo,
+          bindPlatformDeepLinks: false,
+          stopStickyTrackerOnRestore: false,
+          trackingService: TrackingService(
+            tracker: _FakeTracker(),
+            fixSource: InMemoryLocalFixSource(),
+          ),
+          permissions: _FakePermissions(
+            status: const FlightPermissionStatus(
+              fineLocationGranted: true,
+              backgroundLocationGranted: true,
+              notificationsGranted: true,
+              batteryUnrestricted: true,
+            ),
+          ),
+          localFlightStore: store,
+          uploadQueue: InMemoryFixUploadQueueStore(),
+          tileProvider: FakeTileProvider(),
+          enableMapPolling: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await secure.writeSessionId('sess-ana');
+      final loginFuture = flightVisAppOnLoggedInTestHook!();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(FlightVisTestKeys.localFlightsGuestDialog),
+        findsOneWidget,
+      );
+      expect(imports, 0);
+      await tester.tapAt(const Offset(8, 8));
+      await tester.pumpAndSettle();
+      await loginFuture;
+      expect(imports, 0);
+      expect(
+        await store.listFlights(bucket: LocalFlightStore.guestBucket),
+        hasLength(1),
+      );
+      expect(
+        await store.listFlights(
+          bucket: LocalFlightStore.bucketForPilot(pilotA),
+        ),
+        isEmpty,
       );
     });
   });

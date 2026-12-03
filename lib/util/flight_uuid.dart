@@ -1,5 +1,15 @@
 import 'dart:math';
 
+final RegExp _flightUuidV4 = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+
+/// True when [value] is a lowercase or uppercase UUID version 4.
+///
+/// The import route rejects every other version (`X-Flight-Uuid`).
+bool isFlightUuidV4(String value) =>
+    _flightUuidV4.hasMatch(value.trim().toLowerCase());
+
 /// Generates a RFC-4122 version-4 UUID (lowercase).
 String newFlightUuidV4() {
   final random = Random.secure();

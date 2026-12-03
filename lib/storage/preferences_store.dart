@@ -6,6 +6,7 @@ import '../api/flight_vis_client.dart';
 import '../app_config.dart';
 import '../dev/dev_tools_gate.dart';
 import '../services/locale_preferences.dart';
+import 'gpx_import_idempotency_store.dart';
 import 'local_flight_store.dart';
 
 /// Persisted marker recording that THIS app install recently requested an
@@ -200,9 +201,25 @@ class PreferencesStore {
   Future<void> setGpxImportIdempotencyJson(String json) =>
       _prefs.setString(gpxImportIdempotencyKey, json);
 
-  /// Drops every import idempotency row (logout, session expiry, account switch).
+  /// Drops every import idempotency row.
   Future<void> clearGpxImportIdempotency() =>
       _prefs.remove(gpxImportIdempotencyKey);
+
+  /// Drops account idempotency rows and keeps the signed-out guest scope.
+  ///
+  /// Logout, session expiry, and account switch must not forget the UUID of
+  /// a GPX that is still on this phone, and must not leave another account's
+  /// UUID in the map.
+  Future<void> clearAccountGpxImportIdempotency() async {
+    final kept = GpxImportIdempotencyStore.withoutAccountRows(
+      gpxImportIdempotencyJson(),
+    );
+    if (kept == null) {
+      await _prefs.remove(gpxImportIdempotencyKey);
+      return;
+    }
+    await setGpxImportIdempotencyJson(kept);
+  }
 
   Future<void> setActiveFlightId(String? id) async {
     if (id == null) {
@@ -511,8 +528,10 @@ class PreferencesStore {
     if (LocalFlightStore.isReservedBucket(accountBucket)) return;
     final sanitized = LocalFlightStore.sanitizeBucket(accountBucket);
     if (sanitized == LocalFlightStore.guestBucket) return;
-    final cleanedIds =
-        flightIds.map((id) => id.trim()).where((id) => id.isNotEmpty).toSet();
+    final cleanedIds = flightIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
     if (cleanedIds.isEmpty) return;
     final map = _readGuestFlightsKeptMap();
     final existing = map.putIfAbsent(sanitized, () => <String>{});

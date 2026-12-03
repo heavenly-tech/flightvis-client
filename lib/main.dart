@@ -907,7 +907,7 @@ class _FlightVisAppState extends State<FlightVisApp>
       // Best-effort; path_provider may hang or fail in widget tests.
     }
     try {
-      await widget.repo.prefs.clearGpxImportIdempotency();
+      await widget.repo.prefs.clearAccountGpxImportIdempotency();
     } catch (_) {}
     if (widget.uploadQueue != null) {
       await clearFixUploadQueueCoordinated(
@@ -1573,6 +1573,7 @@ class _FlightVisAppState extends State<FlightVisApp>
       builder: (dialogCtx) => AlertDialog(
         key: FlightVisTestKeys.localFlightsGuestDialog,
         title: Text(l10n.localFlightsGuestBannerTitle(guestFlights.length)),
+        content: Text(l10n.localFlightsGuestBannerBody),
         actions: [
           TextButton(
             key: FlightVisTestKeys.localFlightsKeepOnPhone,
@@ -1589,11 +1590,24 @@ class _FlightVisAppState extends State<FlightVisApp>
     );
     final guestIds = guestFlights.map((f) => f.id).toSet();
     if (moveToAccount == true) {
+      if (!mounted ||
+          LocalFlightStore.bucketForPilot(_pilot) != accountBucket) {
+        return;
+      }
       try {
-        await _localFlightStore.moveFlights(
-          fromBucket: LocalFlightStore.guestBucket,
-          toBucket: accountBucket,
+        await LocalFlightMigration.moveGuestFlightsToAccount(
+          store: _localFlightStore,
+          accountBucket: accountBucket,
           flightIds: guestIds,
+          uploadBytes: ({
+            required List<int> gpxBytes,
+            required String flightUuid,
+            String? tail,
+          }) => widget.repo.client.importMeFlightBytes(
+            gpxBytes: gpxBytes,
+            flightUuid: flightUuid,
+            tail: tail,
+          ),
         );
         if (mounted) {
           setState(() => _localFlightsRevision++);
