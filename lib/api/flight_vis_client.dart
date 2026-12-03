@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -191,7 +193,8 @@ class PilotProfile {
       status: json['status'] as String,
       role: json['role'] as String,
       licenseNo: json['licenseNo'] as String?,
-      clubTrailMinutesDefault: clubTrailMinutesDefault ??
+      clubTrailMinutesDefault:
+          clubTrailMinutesDefault ??
           _parseTrailMinutes(json['clubTrailMinutesDefault']),
       emailVerified: resolvedEmailVerified,
       isClublessAccount: json['isClublessAccount'] == true,
@@ -199,17 +202,17 @@ class PilotProfile {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'email': email,
-        'status': status,
-        'role': role,
-        if (licenseNo != null) 'licenseNo': licenseNo,
-        if (clubTrailMinutesDefault != null)
-          'clubTrailMinutesDefault': clubTrailMinutesDefault,
-        'email_verified': emailVerified,
-        if (isClublessAccount) 'isClublessAccount': true,
-      };
+    'id': id,
+    'name': name,
+    'email': email,
+    'status': status,
+    'role': role,
+    if (licenseNo != null) 'licenseNo': licenseNo,
+    if (clubTrailMinutesDefault != null)
+      'clubTrailMinutesDefault': clubTrailMinutesDefault,
+    'email_verified': emailVerified,
+    if (isClublessAccount) 'isClublessAccount': true,
+  };
 
   bool get isApproved => status == 'approved';
   bool get isGuest => status == 'guest';
@@ -248,13 +251,13 @@ class AccountMembership {
       );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'clubId': clubId,
-        'slug': slug,
-        'name': name,
-        'role': role,
-        'status': status,
-      };
+    'id': id,
+    'clubId': clubId,
+    'slug': slug,
+    'name': name,
+    'role': role,
+    'status': status,
+  };
 }
 
 /// Global account profile from `GET /api/account/me`, `POST /api/account/login`,
@@ -306,9 +309,10 @@ class AccountProfile {
   }
 
   factory AccountProfile.fromJson(Map<String, dynamic> json) {
-    final acct = json['account'] is Map<String, dynamic>
-        ? json['account'] as Map<String, dynamic>
-        : json;
+    final acct =
+        json['account'] is Map<String, dynamic>
+            ? json['account'] as Map<String, dynamic>
+            : json;
     final verifiedAtRaw = acct['emailVerifiedAt'];
     final verifiedAt = verifiedAtRaw is num ? verifiedAtRaw.toInt() : null;
     // GET /api/account/me returns top-level `email_verified`;
@@ -340,15 +344,11 @@ class AccountProfile {
   }
 
   Map<String, dynamic> toJson() => {
-        'account': {
-          'id': id,
-          'email': email,
-          'emailVerifiedAt': emailVerifiedAt,
-        },
-        'email_verified': emailVerified,
-        'activeMembershipId': activeMembershipId,
-        'memberships': [for (final m in memberships) m.toJson()],
-      };
+    'account': {'id': id, 'email': email, 'emailVerifiedAt': emailVerifiedAt},
+    'email_verified': emailVerified,
+    'activeMembershipId': activeMembershipId,
+    'memberships': [for (final m in memberships) m.toJson()],
+  };
 }
 
 /// Result of `POST /api/account/login` or `POST /api/account/auth/magic/complete`.
@@ -384,9 +384,10 @@ class SwitchClubResult {
   final String clubName;
 
   factory SwitchClubResult.fromJson(Map<String, dynamic> json) {
-    final club = json['club'] is Map<String, dynamic>
-        ? json['club'] as Map<String, dynamic>
-        : const <String, dynamic>{};
+    final club =
+        json['club'] is Map<String, dynamic>
+            ? json['club'] as Map<String, dynamic>
+            : const <String, dynamic>{};
     return SwitchClubResult(
       pilotId: json['pilotId'] as String? ?? '',
       clubId: json['clubId'] as String? ?? (club['id'] as String? ?? ''),
@@ -416,14 +417,15 @@ class TailOption {
 
   final String id;
   final String tail;
+
   /// Server field `type_code` (snake_case) per PR #15.
   final String typeCode;
 
   factory TailOption.fromJson(Map<String, dynamic> json) => TailOption(
-        id: json['id'] as String,
-        tail: json['tail'] as String,
-        typeCode: json['type_code'] as String,
-      );
+    id: json['id'] as String,
+    tail: json['tail'] as String,
+    typeCode: json['type_code'] as String,
+  );
 }
 
 class ClubSummary {
@@ -520,9 +522,11 @@ class CheckinResult {
       clubName: name,
       status: json['status'] as String?,
       needsSignup: json['needsSignup'] == true,
-      deviceId: (rawDeviceId != null && rawDeviceId.isNotEmpty) ? rawDeviceId : null,
+      deviceId:
+          (rawDeviceId != null && rawDeviceId.isNotEmpty) ? rawDeviceId : null,
       deviceToken: (rawToken != null && rawToken.isNotEmpty) ? rawToken : null,
-      pilotId: (rawPilotId != null && rawPilotId.isNotEmpty) ? rawPilotId : null,
+      pilotId:
+          (rawPilotId != null && rawPilotId.isNotEmpty) ? rawPilotId : null,
       clubId: (rawClubId != null && rawClubId.isNotEmpty) ? rawClubId : null,
     );
   }
@@ -588,7 +592,8 @@ class MyFlightSummary {
 
   bool get isActive => status == 'active';
 
-  factory MyFlightSummary.fromJson(Map<String, dynamic> json) => MyFlightSummary(
+  factory MyFlightSummary.fromJson(Map<String, dynamic> json) =>
+      MyFlightSummary(
         id: json['id'] as String,
         tail: json['tail'] as String? ?? '',
         status: json['status'] as String? ?? '',
@@ -650,11 +655,17 @@ class LiveTrailPoint {
     if (t is! num || lat is! num || lon is! num) return null;
     final latD = lat.toDouble();
     final lonD = lon.toDouble();
-    if (!latD.isFinite || !lonD.isFinite || latD < -90 || latD > 90 || lonD < -180 || lonD > 180) {
+    if (!latD.isFinite ||
+        !lonD.isFinite ||
+        latD < -90 ||
+        latD > 90 ||
+        lonD < -180 ||
+        lonD > 180) {
       return null;
     }
     final altRaw = raw.length >= 4 ? raw[3] : null;
-    final altD = altRaw is num && altRaw.toDouble().isFinite ? altRaw.toDouble() : null;
+    final altD =
+        altRaw is num && altRaw.toDouble().isFinite ? altRaw.toDouble() : null;
     return LiveTrailPoint(
       timeMs: t.toInt(),
       latitude: latD,
@@ -732,10 +743,10 @@ class LiveTrailsCaps {
   final int maxWindowMinutes;
 
   factory LiveTrailsCaps.fromJson(Map<String, dynamic> json) => LiveTrailsCaps(
-        maxFlights: (json['maxFlights'] as num?)?.toInt() ?? 50,
-        maxPointsPerFlight: (json['maxPointsPerFlight'] as num?)?.toInt() ?? 300,
-        maxWindowMinutes: (json['maxWindowMinutes'] as num?)?.toInt() ?? 120,
-      );
+    maxFlights: (json['maxFlights'] as num?)?.toInt() ?? 50,
+    maxPointsPerFlight: (json['maxPointsPerFlight'] as num?)?.toInt() ?? 300,
+    maxWindowMinutes: (json['maxWindowMinutes'] as num?)?.toInt() ?? 120,
+  );
 }
 
 /// Parsed response from `GET /api/me/live-trails` (supports `200` and `304`).
@@ -748,9 +759,9 @@ class LiveTrailsResponse {
   });
 
   const LiveTrailsResponse.notModified({this.etag})
-      : flights = const [],
-        caps = null,
-        notModified = true;
+    : flights = const [],
+      caps = null,
+      notModified = true;
 
   final List<LiveTrailFlight> flights;
   final LiveTrailsCaps? caps;
@@ -768,12 +779,12 @@ class FlightVisClient {
     String? deviceToken,
     String? personalDeviceToken,
     String? clubSlug,
-  })  : _http = httpClient ?? http.Client(),
-        _sessionId = sessionId,
-        _accountSessionId = accountSessionId,
-        _deviceToken = deviceToken,
-        _personalDeviceToken = personalDeviceToken,
-        _clubSlug = clubSlug;
+  }) : _http = httpClient ?? http.Client(),
+       _sessionId = sessionId,
+       _accountSessionId = accountSessionId,
+       _deviceToken = deviceToken,
+       _personalDeviceToken = personalDeviceToken,
+       _clubSlug = clubSlug;
 
   static const passkeyRpId = 'flight.heavenly.cl';
 
@@ -805,7 +816,8 @@ class FlightVisClient {
   void setAccountSessionId(String? value) => _accountSessionId = value;
   void setDeviceToken(String? value) => _deviceToken = value;
   void setPersonalDeviceToken(String? value) => _personalDeviceToken = value;
-  void setClubTrailMinutesDefault(int? value) => _clubTrailMinutesDefault = value;
+  void setClubTrailMinutesDefault(int? value) =>
+      _clubTrailMinutesDefault = value;
 
   /// Test-only. Release builds ignore it. Production signup does not keep this
   /// cookie on the app client when the request already included a device nonce.
@@ -839,7 +851,8 @@ class FlightVisClient {
   String? get clubSlug => _clubSlug;
   String? get acceptLanguage => _acceptLanguage;
 
-  Uri _uri(String path) => Uri.parse('${AppConfig.normalizeBaseUrl(baseUrl)}$path');
+  Uri _uri(String path) =>
+      Uri.parse('${AppConfig.normalizeBaseUrl(baseUrl)}$path');
 
   Map<String, String> _headers({
     bool jsonBody = false,
@@ -912,11 +925,15 @@ class FlightVisClient {
       body = _decodeJson(response);
     } catch (_) {}
     final rawReason = body?['reason']?.toString().trim();
-    final reason = (rawReason != null && rawReason.isNotEmpty) ? rawReason : null;
+    final reason =
+        (rawReason != null && rawReason.isNotEmpty) ? rawReason : null;
     final rawServerMessage = body?['message']?.toString().trim();
     final serverMessage =
-        (rawServerMessage != null && rawServerMessage.isNotEmpty) ? rawServerMessage : null;
-    final error = body?['error']?.toString() ?? reason ?? 'HTTP ${response.statusCode}';
+        (rawServerMessage != null && rawServerMessage.isNotEmpty)
+            ? rawServerMessage
+            : null;
+    final error =
+        body?['error']?.toString() ?? reason ?? 'HTTP ${response.statusCode}';
     final retryAfterRaw = response.headers['retry-after'];
     throw FlightVisException(
       error,
@@ -924,7 +941,9 @@ class FlightVisClient {
       body: body,
       reason: reason,
       serverMessage: serverMessage,
-      retryAfterSeconds: FlightVisException.parseRetryAfterSeconds(retryAfterRaw),
+      retryAfterSeconds: FlightVisException.parseRetryAfterSeconds(
+        retryAfterRaw,
+      ),
       retryAfterRaw: retryAfterRaw,
     );
   }
@@ -962,7 +981,10 @@ class FlightVisClient {
 
   Future<PilotProfile?> meProfile() async {
     if (!hasAnySession) return null;
-    final response = await _http.get(_uri(FlightVisApiPaths.clubMe), headers: _headers());
+    final response = await _http.get(
+      _uri(FlightVisApiPaths.clubMe),
+      headers: _headers(),
+    );
     if (response.statusCode == 401 || response.statusCode == 403) {
       _clubTrailMinutesDefault = null;
       _throwForError(response);
@@ -1130,9 +1152,9 @@ class FlightVisClient {
   /// `{"error":"expired"}`. This call does not sign in and does not log [token].
   Future<String> peekAccountMagicEmail(String token) async {
     final trimmed = token.trim();
-    final uri = _uri(FlightVisApiPaths.accountAuthMagicConsume).replace(
-      queryParameters: {'token': trimmed},
-    );
+    final uri = _uri(
+      FlightVisApiPaths.accountAuthMagicConsume,
+    ).replace(queryParameters: {'token': trimmed});
     final http.Response response;
     try {
       response = await _http.get(
@@ -1151,7 +1173,10 @@ class FlightVisClient {
     }
     final email = body['email'];
     if (email is! String || email.trim().isEmpty) {
-      throw FlightVisException('missing email', statusCode: response.statusCode);
+      throw FlightVisException(
+        'missing email',
+        statusCode: response.statusCode,
+      );
     }
     return email.trim();
   }
@@ -1248,9 +1273,10 @@ class FlightVisClient {
             : FlightVisApiPaths.clubLogout,
       ),
       headers: _headers(jsonBody: !useAccountLogout && installId != null),
-      body: (!useAccountLogout && installId != null)
-          ? jsonEncode({'installId': installId})
-          : null,
+      body:
+          (!useAccountLogout && installId != null)
+              ? jsonEncode({'installId': installId})
+              : null,
     );
     if (response.statusCode != 200) _throwForError(response);
     _sessionId = null;
@@ -1283,7 +1309,10 @@ class FlightVisClient {
     if (response.statusCode != 200) _throwForError(response);
   }
 
-  Future<PilotProfile> completeMagicLink(String token, {String? clubSlug}) async {
+  Future<PilotProfile> completeMagicLink(
+    String token, {
+    String? clubSlug,
+  }) async {
     final response = await _http.post(
       _uri(FlightVisApiPaths.authMagicComplete),
       headers: _headers(jsonBody: true),
@@ -1388,13 +1417,17 @@ class FlightVisClient {
   }
 
   Future<List<TailOption>> tails() async {
-    final response = await _http.get(_uri(FlightVisApiPaths.meTails), headers: _headers());
+    final response = await _http.get(
+      _uri(FlightVisApiPaths.meTails),
+      headers: _headers(),
+    );
     if (response.statusCode != 200) _throwForError(response);
     final body = _decodeJson(response);
-    final list = (body['tails'] as List<dynamic>? ?? [])
-        .cast<Map<String, dynamic>>()
-        .map(TailOption.fromJson)
-        .toList();
+    final list =
+        (body['tails'] as List<dynamic>? ?? [])
+            .cast<Map<String, dynamic>>()
+            .map(TailOption.fromJson)
+            .toList();
     return list;
   }
 
@@ -1496,13 +1529,15 @@ class FlightVisClient {
   }) async {
     final effectiveBearer =
         deviceToken ?? (mode == 'personal' ? _personalDeviceToken : null);
-    if (!hasAnySession && (effectiveBearer == null || effectiveBearer.isEmpty)) {
+    if (!hasAnySession &&
+        (effectiveBearer == null || effectiveBearer.isEmpty)) {
       return const [];
     }
     final baseUri = _uri(FlightVisApiPaths.meFlights);
-    final uri = (mode != null && mode.isNotEmpty)
-        ? baseUri.replace(queryParameters: {'mode': mode})
-        : baseUri;
+    final uri =
+        (mode != null && mode.isNotEmpty)
+            ? baseUri.replace(queryParameters: {'mode': mode})
+            : baseUri;
     final response = await _http.get(
       uri,
       headers: _headers(bearerOverride: effectiveBearer),
@@ -1518,13 +1553,54 @@ class FlightVisClient {
   /// Imports a completed local GPX flight into the signed-in pilot library.
   ///
   /// Sends raw GPX bytes with `Authorization` only (never embeds tokens in the URL
-  /// or GPX body).
+  /// or GPX body). `Content-Type` is exactly `application/gpx+xml` and
+  /// `X-Flight-Uuid` must be a UUID v4 — the server rejects other versions.
   Future<ImportFlightResult> importMeFlight({
     required String gpxBody,
     required String flightUuid,
     String? clubId,
     String? tail,
+    void Function(int sent, int total)? onUploadProgress,
+  }) {
+    return importMeFlightBytes(
+      gpxBytes: utf8.encode(gpxBody),
+      flightUuid: flightUuid,
+      clubId: clubId,
+      tail: tail,
+      onUploadProgress: onUploadProgress,
+    );
+  }
+
+  /// Same contract as [importMeFlight], sending [gpxBytes] unchanged so a
+  /// SHA-256 idempotency key matches the body on the wire.
+  Future<ImportFlightResult> importMeFlightBytes({
+    required List<int> gpxBytes,
+    required String flightUuid,
+    String? clubId,
+    String? tail,
+    void Function(int sent, int total)? onUploadProgress,
   }) async {
+    final headers = _gpxImportHeaders(
+      flightUuid: flightUuid,
+      clubId: clubId,
+      tail: tail,
+    );
+    final response = await _postGpxBytes(
+      headers: headers,
+      bytes: gpxBytes,
+      onUploadProgress: onUploadProgress,
+    );
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      _throwForError(response);
+    }
+    return ImportFlightResult.fromJson(_decodeJson(response));
+  }
+
+  Map<String, String> _gpxImportHeaders({
+    required String flightUuid,
+    String? clubId,
+    String? tail,
+  }) {
     final headers = _headers();
     headers['Content-Type'] = 'application/gpx+xml';
     headers['X-Flight-Uuid'] = flightUuid.trim();
@@ -1535,15 +1611,59 @@ class FlightVisClient {
     if (clubId != null && clubId.trim().isNotEmpty) {
       headers['X-Club-Id'] = clubId.trim();
     }
-    final response = await _http.post(
-      _uri(FlightVisApiPaths.meFlightsImport),
-      headers: headers,
-      body: gpxBody,
-    );
-    if (response.statusCode != 200 && response.statusCode != 201) {
-      _throwForError(response);
+    return headers;
+  }
+
+  void _rejectSecretInUri(Uri uri) {
+    if (uri.query.isNotEmpty || uri.userInfo.isNotEmpty) {
+      throw StateError('gpx import URL must not include a query');
     }
-    return ImportFlightResult.fromJson(_decodeJson(response));
+    final path = uri.path;
+    for (final secret in [
+      _deviceToken,
+      _personalDeviceToken,
+      _sessionId,
+      _accountSessionId,
+    ]) {
+      final value = secret?.trim();
+      if (value == null || value.isEmpty) continue;
+      if (uri.pathSegments.contains(value) || path.contains('/$value')) {
+        throw StateError('refusing to send a credential in the import URL');
+      }
+    }
+  }
+
+  Future<http.Response> _postGpxBytes({
+    required Map<String, String> headers,
+    required List<int> bytes,
+    void Function(int sent, int total)? onUploadProgress,
+  }) async {
+    final uri = _uri(FlightVisApiPaths.meFlightsImport);
+    _rejectSecretInUri(uri);
+    if (onUploadProgress == null) {
+      return _http.post(uri, headers: headers, body: bytes);
+    }
+    final request =
+        http.StreamedRequest('POST', uri)
+          ..contentLength = bytes.length
+          ..followRedirects = false;
+    request.headers.addAll(headers);
+    // Listen first so the sync body controller has a subscriber, then write.
+    // close() must not be awaited: it completes only after the client finishes
+    // reading, which is the future returned by send().
+    final pending = _http.send(request);
+    final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+    const chunkSize = 16 * 1024;
+    var sent = 0;
+    for (var offset = 0; offset < data.length; offset += chunkSize) {
+      final end = math.min(offset + chunkSize, data.length);
+      request.sink.add(Uint8List.sublistView(data, offset, end));
+      sent = end;
+      onUploadProgress(sent, data.length);
+    }
+    request.sink.close().ignore();
+    final streamed = await pending;
+    return http.Response.fromStream(streamed);
   }
 
   /// Returns true if [flightId] is still `active` on the server (session or bearer required).
@@ -1590,9 +1710,9 @@ class FlightVisClient {
         if (radiusKm != null) 'radius_km': radiusKm.toString(),
       },
     };
-    final uri = _uri(FlightVisApiPaths.meLiveTrails).replace(
-      queryParameters: queryParameters,
-    );
+    final uri = _uri(
+      FlightVisApiPaths.meLiveTrails,
+    ).replace(queryParameters: queryParameters);
     final headers = _headers();
     if (ifNoneMatch != null && ifNoneMatch.isNotEmpty) {
       headers['If-None-Match'] = ifNoneMatch;
@@ -1610,14 +1730,11 @@ class FlightVisClient {
         .map(LiveTrailFlight.fromJson)
         .toList(growable: false);
     final rawCaps = body['caps'];
-    final caps = rawCaps is Map<String, dynamic>
-        ? LiveTrailsCaps.fromJson(rawCaps)
-        : null;
-    return LiveTrailsResponse(
-      flights: flights,
-      caps: caps,
-      etag: responseEtag,
-    );
+    final caps =
+        rawCaps is Map<String, dynamic>
+            ? LiveTrailsCaps.fromJson(rawCaps)
+            : null;
+    return LiveTrailsResponse(flights: flights, caps: caps, etag: responseEtag);
   }
 
   /// Polls nearby public aircraft trails anonymously via
@@ -1667,14 +1784,11 @@ class FlightVisClient {
         .map(LiveTrailFlight.fromJson)
         .toList(growable: false);
     final rawCaps = body['caps'];
-    final caps = rawCaps is Map<String, dynamic>
-        ? LiveTrailsCaps.fromJson(rawCaps)
-        : null;
-    return LiveTrailsResponse(
-      flights: flights,
-      caps: caps,
-      etag: responseEtag,
-    );
+    final caps =
+        rawCaps is Map<String, dynamic>
+            ? LiveTrailsCaps.fromJson(rawCaps)
+            : null;
+    return LiveTrailsResponse(flights: flights, caps: caps, etag: responseEtag);
   }
 
   /// Updates a flight's visibility (`PATCH /api/flights/{slug}`).

@@ -335,17 +335,29 @@ void main() {
   });
 
   test('source manifest does not request storage permissions', () {
-    final xml = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
-    for (final forbidden in const [
-      'READ_EXTERNAL_STORAGE',
-      'WRITE_EXTERNAL_STORAGE',
-      'MANAGE_EXTERNAL_STORAGE',
-      'READ_MEDIA_IMAGES',
-      'READ_MEDIA_VIDEO',
-      'READ_MEDIA_AUDIO',
-    ]) {
-      expect(xml, isNot(contains(forbidden)), reason: forbidden);
-    }
+    final xml = File(
+      'android/app/src/main/AndroidManifest.xml',
+    ).readAsStringSync();
+    _expectNoStorageGrant(xml);
+
+    const removalOnly = '''
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
+<uses-permission tools:node="remove" android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+<uses-permission
+    android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+    tools:node="remove"/>
+''';
+    _expectNoStorageGrant(removalOnly);
+
+    const realGrant = '''
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" android:maxSdkVersion="32"/>
+''';
+    final granted = _manifestWithoutRemovedPermissions(realGrant);
+    expect(granted, contains('READ_EXTERNAL_STORAGE'));
+    expect(granted, contains('READ_MEDIA_IMAGES'));
+    expect(granted, isNot(contains('tools:node="remove"')));
   });
 
   group('Exportar GPX in the library', () {
@@ -497,6 +509,29 @@ void main() {
       expect(find.text('Guardado en Descargas/FlightVis'), findsOneWidget);
     });
   });
+}
+
+// Drops uses-permission tags that are only tools:node="remove". A grant
+// without that attribute stays, including one beside a removal.
+String _manifestWithoutRemovedPermissions(String xml) {
+  return xml.replaceAll(
+    RegExp(r'<uses-permission\b[^>]*\btools:node="remove"[^>]*/>'),
+    '',
+  );
+}
+
+void _expectNoStorageGrant(String xml) {
+  final granted = _manifestWithoutRemovedPermissions(xml);
+  for (final forbidden in const [
+    'READ_EXTERNAL_STORAGE',
+    'WRITE_EXTERNAL_STORAGE',
+    'MANAGE_EXTERNAL_STORAGE',
+    'READ_MEDIA_IMAGES',
+    'READ_MEDIA_VIDEO',
+    'READ_MEDIA_AUDIO',
+  ]) {
+    expect(granted, isNot(contains(forbidden)), reason: forbidden);
+  }
 }
 
 class _RecordingExporter implements GpxExporter {
