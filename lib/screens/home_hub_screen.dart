@@ -19,6 +19,7 @@ import '../services/local_flight_recorder.dart';
 import '../state/checkin_gate.dart';
 import '../storage/local_flight_store.dart';
 import '../util/checkin_expiry_format.dart';
+import '../widgets/app_version_footer.dart';
 import '../widgets/language_picker_sheet.dart';
 import '../widgets/permission_warning_card.dart';
 import 'checkin_screen.dart';
@@ -617,7 +618,10 @@ class _HomeHubScreenState extends State<HomeHubScreen>
             ),
         ],
       ),
-      body: ListView(
+      body: Column(
+        children: [
+          Expanded(
+            child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text(
@@ -932,6 +936,10 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                     ),
                   ),
             ),
+        ],
+            ),
+          ),
+          const AppVersionFooter(),
         ],
       ),
     );
