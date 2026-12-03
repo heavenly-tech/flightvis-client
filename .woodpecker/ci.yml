@@ -73,6 +73,28 @@ steps:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname 'CN=Android Debug,O=Android,C=US'
         fi
+        # android/gradle.properties defaults to -Xmx8G for local dev; cap Gradle on omarchibald
+        # so the debug APK step does not OOM the shared CI host (pipeline 13).
+        mkdir -p "$GRADLE_USER_HOME"
+        printf '%s\n' \
+          'org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m' \
+          'org.gradle.workers.max=2' \
+          'org.gradle.daemon=false' \
+          'kotlin.compiler.execution.strategy=in-process' \
+          > "$GRADLE_USER_HOME/gradle.properties"
+        sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m/' android/gradle.properties
+        for kv in \
+          'org.gradle.workers.max=2' \
+          'org.gradle.daemon=false' \
+          'kotlin.compiler.execution.strategy=in-process'
+        do
+          key="$${kv%%=*}"
+          if grep -q "^$${key}=" android/gradle.properties; then
+            sed -i "s|^$${key}=.*|$${kv}|" android/gradle.properties
+          else
+            printf '%s\n' "$${kv}" >> android/gradle.properties
+          fi
+        done
         export CI=true
         flutter build apk --debug --dart-define=FLIGHTVIS_BASE_URL=https://flight.heavenly.cl
         MANIFEST_CANDIDATES=(
