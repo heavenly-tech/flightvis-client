@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_map/flutter_map.dart';
 
 import '../ci_test_keys.dart';
@@ -9,10 +10,24 @@ import '../l10n/pilot_l10n.dart';
 import '../map/flight_replay_controller.dart';
 import '../map/flight_replay_track.dart';
 import '../map/globe_bridge.dart';
+import '../services/screen_wakelock.dart';
 import '../widgets/flight_readout_bar.dart';
 import '../widgets/flight_replay_controls.dart';
 import '../widgets/flight_replay_map.dart';
 import '../widgets/globe_view.dart';
+
+/// Bridge interval for replay. The live-trail default is 1 s. Forwarding that
+/// into the globe made every speed share one push per second, so 5× snapped
+/// the dot five times as far. [Duration.zero] sends the interpolated playhead
+/// on every frame. The embed applies that point immediately
+/// (`upsertFlightVisual` sets the entity position; it does not debounce the
+/// aircraft). Anything slower than [flightReplayMaxFrameGap] is ignored.
+Duration replayGlobePushInterval(Duration requested) {
+  if (requested <= Duration.zero || requested > flightReplayMaxFrameGap) {
+    return Duration.zero;
+  }
+  return requested;
+}
 
 /// Opens replay for a stored track. A null [track] (no usable points) shows
 /// [localFlightReplayEmpty] and does not navigate.
@@ -68,6 +83,7 @@ class FlightReplayScreen extends StatefulWidget {
     this.externalUrlLauncher,
     this.globeReadyTimeout = globeBridgeInflightReadyTimeout,
     this.globeThrottleInterval = globeBridgeThrottleInterval,
+    this.wakelock = const WakelockPlusScreenWakelock(),
   });
 
   final FlightReplayTrack track;
@@ -81,20 +97,33 @@ class FlightReplayScreen extends StatefulWidget {
   final Duration globeReadyTimeout;
   final Duration globeThrottleInterval;
 
+  /// Screen-on lock for playback. Tests pass a fake. Plugin errors are caught.
+  final ScreenWakelock wakelock;
+
   @override
   State<FlightReplayScreen> createState() => FlightReplayScreenState();
 }
 
-class FlightReplayScreenState extends State<FlightReplayScreen> {
+class FlightReplayScreenState extends State<FlightReplayScreen>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final FlightReplayController replay;
-  Timer? _playTimer;
+  Ticker? _ticker;
+  Duration _lastTickElapsed = Duration.zero;
+  bool _rebaseOnNextTick = false;
   late bool _is3d;
   bool _followPlayhead = false;
   bool _terrainUnavailable = false;
+  bool _foreground = true;
+  bool _disposed = false;
+  bool _wakeHeld = false;
+  int _wakeEpoch = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     replay = FlightReplayController(track: widget.track);
     replay.addListener(_onReplay);
     // Stay on the 2D track until the embed host is known to be reachable, so
@@ -107,26 +136,97 @@ class FlightReplayScreenState extends State<FlightReplayScreen> {
 
   @override
   void dispose() {
-    _playTimer?.cancel();
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker?.dispose();
+    _ticker = null;
     replay.removeListener(_onReplay);
+    unawaited(_releaseWake());
     replay.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    // The frame clock jumps across time spent paused, inactive, or hidden.
+    // Rebase on the next tick so resume does not fast-forward the track.
+    if (foreground && !_foreground && replay.playing) {
+      _rebaseOnNextTick = true;
+    }
+    _foreground = foreground;
+    _syncWake();
+  }
+
   void _onReplay() {
-    _syncPlayTimer();
+    _syncClock();
+    _syncWake();
     if (mounted) setState(() {});
   }
 
-  void _syncPlayTimer() {
-    if (replay.playing) {
-      _playTimer ??= Timer.periodic(const Duration(milliseconds: 100), (_) {
-        replay.advance(const Duration(milliseconds: 100));
-      });
-    } else {
-      _playTimer?.cancel();
-      _playTimer = null;
+  /// One vsync clock for 2D and 3D. The ticker's elapsed time is the wall
+  /// clock; [FlightReplayController.syncToWall] multiplies it by speed.
+  void _syncClock() {
+    if (!replay.playing) {
+      if (_ticker?.isActive ?? false) _ticker!.stop();
+      return;
     }
+    _ticker ??= createTicker(_onTick);
+    if (!_ticker!.isActive) {
+      _lastTickElapsed = Duration.zero;
+      _ticker!.start();
+      replay.anchorWall(Duration.zero);
+      return;
+    }
+    if (!replay.hasWallAnchor) {
+      replay.anchorWall(_lastTickElapsed);
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    if (_disposed) return;
+    if (_rebaseOnNextTick) {
+      _rebaseOnNextTick = false;
+      _lastTickElapsed = elapsed;
+      replay.anchorWall(elapsed);
+      return;
+    }
+    _lastTickElapsed = elapsed;
+    replay.syncToWall(elapsed);
+  }
+
+  void _syncWake() {
+    final should = !_disposed && _foreground && replay.playing;
+    if (should == _wakeHeld) return;
+    _wakeHeld = should;
+    unawaited(_applyWake(should));
+  }
+
+  Future<void> _applyWake(bool on) async {
+    final epoch = ++_wakeEpoch;
+    try {
+      if (on && !_disposed) {
+        await widget.wakelock.enable();
+      } else {
+        await widget.wakelock.disable();
+      }
+    } catch (_) {
+      // A plugin failure must not tear down playback.
+    }
+    if (_disposed && on && epoch == _wakeEpoch) {
+      try {
+        await widget.wakelock.disable();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _releaseWake() async {
+    _wakeHeld = false;
+    final epoch = ++_wakeEpoch;
+    try {
+      await widget.wakelock.disable();
+    } catch (_) {}
+    if (epoch != _wakeEpoch) return;
   }
 
   void _armFollow() {
@@ -262,7 +362,9 @@ class FlightReplayScreenState extends State<FlightReplayScreen> {
                         globeControllerFactory: widget.globeControllerFactory,
                         externalUrlLauncher: widget.externalUrlLauncher,
                         globeReadyTimeout: widget.globeReadyTimeout,
-                        globeThrottleInterval: widget.globeThrottleInterval,
+                        globeThrottleInterval: replayGlobePushInterval(
+                          widget.globeThrottleInterval,
+                        ),
                         onTerrainFallback: (_) {
                           if (!mounted) return;
                           setState(() {
