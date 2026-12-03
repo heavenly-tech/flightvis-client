@@ -1,11 +1,36 @@
 import 'package:flutter/material.dart';
 
 import '../ci_test_keys.dart';
+import '../l10n/app_localizations.dart';
 import '../l10n/pilot_l10n.dart';
 import '../models/local_flight.dart';
 import '../services/local_gpx_export.dart';
 import '../services/stored_track.dart';
 import '../storage/local_flight_store.dart';
+
+/// Global rect of [context]'s render box, for the iPad share popover.
+Rect? shareOriginFor(BuildContext context) {
+  final box = context.findRenderObject();
+  if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+  final rect = box.localToGlobal(Offset.zero) & box.size;
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return rect;
+}
+
+/// Snackbar copy for a finished save. Downloads text is only for a real
+/// MediaStore write into Download/FlightVis.
+String localFlightGpxSaveMessage(
+  AppLocalizations l10n,
+  GpxSaveOutcome outcome,
+) {
+  return switch (outcome.kind) {
+    GpxSaveKind.downloads => l10n.localFlightExportSavedDownloads,
+    GpxSaveKind.pickedFolder => l10n.localFlightExportSavedChosenFolder,
+    GpxSaveKind.shareSheet => l10n.localFlightExportOpenedShareSheet,
+    GpxSaveKind.cancelled => l10n.localFlightExportSaveCancelled,
+    GpxSaveKind.interrupted => l10n.localFlightExportSaveInterrupted,
+  };
+}
 
 /// True when a server-synced flight has no points on the device.
 ///
@@ -46,14 +71,15 @@ Future<void> promptLocalFlightGpxExport({
   }
   if (!context.mounted) return;
   if (!track.hasLocalTrack) {
-    final message = track.serverSynced
-        ? l10n.localFlightExportNoSyncedTrack
-        : l10n.localFlightExportNoTrack;
+    final message =
+        track.serverSynced
+            ? l10n.localFlightExportNoSyncedTrack
+            : l10n.localFlightExportNoTrack;
     messenger.showSnackBar(SnackBar(content: Text(message)));
     return;
   }
 
-  final choice = await showModalBottomSheet<String>(
+  final choice = await showModalBottomSheet<_ExportChoice>(
     context: context,
     showDragHandle: true,
     builder: (ctx) {
@@ -70,17 +96,33 @@ Future<void> promptLocalFlightGpxExport({
                 style: Theme.of(ctx).textTheme.titleMedium,
               ),
             ),
-            ListTile(
-              key: FlightVisTestKeys.localFlightExportShare,
-              leading: const Icon(Icons.ios_share),
-              title: Text(sheetL10n.localFlightShareAction),
-              onTap: () => Navigator.pop(ctx, 'share'),
+            Builder(
+              builder: (shareContext) {
+                return ListTile(
+                  key: FlightVisTestKeys.localFlightExportShare,
+                  leading: const Icon(Icons.ios_share),
+                  title: Text(sheetL10n.localFlightShareAction),
+                  onTap:
+                      () => Navigator.pop(
+                        ctx,
+                        _ExportChoice('share', shareOriginFor(shareContext)),
+                      ),
+                );
+              },
             ),
-            ListTile(
-              key: FlightVisTestKeys.localFlightExportSave,
-              leading: const Icon(Icons.download),
-              title: Text(sheetL10n.localFlightSaveDownloadsAction),
-              onTap: () => Navigator.pop(ctx, 'save'),
+            Builder(
+              builder: (saveContext) {
+                return ListTile(
+                  key: FlightVisTestKeys.localFlightExportSave,
+                  leading: const Icon(Icons.download),
+                  title: Text(sheetL10n.localFlightSaveDownloadsAction),
+                  onTap:
+                      () => Navigator.pop(
+                        ctx,
+                        _ExportChoice('save', shareOriginFor(saveContext)),
+                      ),
+                );
+              },
             ),
           ],
         ),
@@ -90,28 +132,40 @@ Future<void> promptLocalFlightGpxExport({
   if (choice == null || !context.mounted) return;
 
   try {
-    if (choice == 'share') {
-      await client.share(track);
+    if (choice.action == 'share') {
+      await client.share(track, sharePositionOrigin: choice.origin);
       return;
     }
-    if (choice == 'save') {
-      final saved = await client.saveToDownloads(track);
-      if (saved == null || !context.mounted) return;
+    if (choice.action == 'save') {
+      final saved = await client.saveToDownloads(
+        track,
+        sharePositionOrigin: choice.origin,
+      );
+      if (!context.mounted) return;
       messenger.showSnackBar(
-        SnackBar(content: Text(l10n.localFlightExportSavedDownloads)),
+        SnackBar(content: Text(localFlightGpxSaveMessage(l10n, saved))),
       );
     }
   } on GpxExportNoTrack {
     if (!context.mounted) return;
-    final message = track.serverSynced
-        ? l10n.localFlightExportNoSyncedTrack
-        : l10n.localFlightExportNoTrack;
+    final message =
+        track.serverSynced
+            ? l10n.localFlightExportNoSyncedTrack
+            : l10n.localFlightExportNoTrack;
     messenger.showSnackBar(SnackBar(content: Text(message)));
   } catch (_) {
     if (!context.mounted) return;
-    final message = choice == 'share'
-        ? l10n.localFlightExportShareFailed
-        : l10n.localFlightExportFailed;
+    final message =
+        choice.action == 'share'
+            ? l10n.localFlightExportShareFailed
+            : l10n.localFlightExportFailed;
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
+}
+
+class _ExportChoice {
+  const _ExportChoice(this.action, this.origin);
+
+  final String action;
+  final Rect? origin;
 }

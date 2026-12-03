@@ -600,10 +600,11 @@ class GlobeFlightSyncTracker {
           deltaFlights.add(flight);
         }
       } else {
-        final newPoints = <GlobeBridgePoint>[
-          for (final pt in flight.points)
-            if (pt.timeMs > prev.lastTimeMs!) pt,
-        ];
+        final newPoints = _pointsAfter(
+          flight.points,
+          prev.lastTimeMs!,
+          prev.pointCount,
+        );
         if (newPoints.isNotEmpty) {
           deltaFlights.add(
             GlobeBridgeFlight(
@@ -622,6 +623,31 @@ class GlobeFlightSyncTracker {
     if (deltaFlights.isEmpty) return null;
     _commit(capped);
     return GlobeBridgeEncoder.flights(mode: 'delta', flights: deltaFlights);
+  }
+
+  /// Points strictly after [lastTimeMs]. Starts at the previous tip so an
+  /// append or an in-place playhead move does not scan the prefix.
+  static List<GlobeBridgePoint> _pointsAfter(
+    List<GlobeBridgePoint> points,
+    int lastTimeMs,
+    int prevCount,
+  ) {
+    if (points.isEmpty) return const [];
+    var start = 0;
+    if (prevCount > 0 && prevCount - 1 < points.length) {
+      final anchor = prevCount - 1;
+      final predecessorOk =
+          anchor == 0 || points[anchor - 1].timeMs <= lastTimeMs;
+      if (predecessorOk && points[anchor].timeMs >= lastTimeMs) {
+        start = anchor;
+      }
+    }
+    var firstNew = start;
+    while (firstNew < points.length && points[firstNew].timeMs <= lastTimeMs) {
+      firstNew++;
+    }
+    if (firstNew >= points.length) return const [];
+    return List<GlobeBridgePoint>.unmodifiable(points.sublist(firstNew));
   }
 
   void _commit(List<GlobeBridgeFlight> flights) {
