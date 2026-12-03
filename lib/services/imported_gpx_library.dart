@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
 import '../storage/gpx_flight_codec.dart';
@@ -44,13 +42,7 @@ Future<ImportedGpxWrite> persistImportedGpx({
   } else {
     targetBucket = bucket;
   }
-  final String xml;
-  try {
-    xml = utf8.decode(bytes);
-  } on FormatException {
-    return ImportedGpxWrite.rejected;
-  }
-  final track = await parseImportedGpxXml(xml);
+  final track = await parseImportedGpxBytes(bytes);
   if (track == null) return ImportedGpxWrite.rejected;
   final flight = LocalFlight(
     id: id,

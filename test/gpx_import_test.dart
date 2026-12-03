@@ -102,9 +102,10 @@ void main() {
     },
   );
 
-  test('GPX validation rejects payloads over the server 413 limit', () {
-    expect(GpxImportLimits.maxBytes, 10 * 1024 * 1024);
-    expect(GpxImportLimits.maxMegabytes, 10);
+  test('GPX validation rejects payloads over the 25 MiB cap', () {
+    expect(GpxImportLimits.maxBytes, 25 * 1024 * 1024);
+    expect(GpxImportLimits.maxBytes, 26214400);
+    expect(GpxImportLimits.maxMegabytes, 25);
     expect(
       GpxDocumentCheck.validate(utf8.encode(valid), maxBytes: valid.length - 1),
       GpxCheckFailure.oversize,
@@ -115,15 +116,15 @@ void main() {
     );
     expect(
       gpxImportMessageForCheck(es, GpxCheckFailure.oversize),
-      'El archivo es demasiado grande (máx. 10 MB)',
+      'El archivo es demasiado grande (máx. 25 MB)',
     );
     expect(
       gpxImportMessageForCheck(en, GpxCheckFailure.oversize),
-      'The file is too large (max 10 MB)',
+      'The file is too large (max 25 MB)',
     );
   });
 
-  test('bounded read stops at the server size cap', () async {
+  test('bounded read stops at the 25 MiB cap', () async {
     final outcome = await readBoundedGpxStream(
       Stream<List<int>>.value(Uint8List(64)),
       declaredSize: GpxImportLimits.maxBytes + 1,
@@ -184,7 +185,7 @@ void main() {
     );
     expect(
       gpxImportMessageForStatus(es, 413),
-      'El archivo es demasiado grande (máx. 10 MB)',
+      'El archivo es demasiado grande (máx. 25 MB)',
     );
     expect(
       gpxImportMessageForStatus(es, null, network: true),
@@ -195,7 +196,7 @@ void main() {
     expect(gpxImportMessageForStatus(en, 409), contains('already in use'));
     expect(gpxImportMessageForStatus(en, 403), contains('permission'));
     expect(gpxImportMessageForStatus(en, 429), contains('too quickly'));
-    expect(gpxImportMessageForStatus(en, 413), contains('10 MB'));
+    expect(gpxImportMessageForStatus(en, 413), contains('25 MB'));
     expect(
       gpxImportMessageForStatus(en, null, network: true),
       contains('connection'),

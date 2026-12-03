@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import 'gpx_import_limits.dart';
 import 'gpx_xml_scan.dart';
 import 'off_ui.dart';
 
@@ -23,20 +20,14 @@ abstract final class GpxDocumentCheck {
   }
 
   static GpxCheckFailure? validate(List<int> bytes, {int? maxBytes}) {
-    final limit = maxBytes ?? GpxImportLimits.maxBytes;
-    if (bytes.length > limit) return GpxCheckFailure.oversize;
     if (bytes.isEmpty) return GpxCheckFailure.notXml;
-    final String text;
-    try {
-      text = utf8.decode(bytes);
-    } on FormatException {
-      return GpxCheckFailure.notXml;
-    }
-    return _scan(text);
-  }
-
-  static GpxCheckFailure? _scan(String s) {
-    final scan = scanGpxXml(s);
+    // Count points without keeping them. A 25 MiB track is not copied into
+    // a String, and the check does not allocate a point object per fix.
+    final scan = scanGpxXmlBytes(
+      bytes,
+      maxBytes: maxBytes,
+      retainPoints: false,
+    );
     switch (scan.failure) {
       case GpxScanFailure.oversize:
       case GpxScanFailure.tooManyPoints:
@@ -49,7 +40,7 @@ abstract final class GpxDocumentCheck {
         break;
     }
     if (scan.rootLocalName != 'gpx') return GpxCheckFailure.wrongRoot;
-    if (scan.points.isEmpty) return GpxCheckFailure.noPoints;
+    if (scan.pointCount == 0) return GpxCheckFailure.noPoints;
     return null;
   }
 }
