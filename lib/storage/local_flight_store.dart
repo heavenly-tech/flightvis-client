@@ -144,8 +144,10 @@ abstract class LocalFlightStore {
   /// [toBucket] is kept. The source is removed only when its bytes hash to the
   /// same value as the destination. An imported source stays when that
   /// destination has no sidecar: the next sweep deletes a GPX with no sidecar,
-  /// and removing the source would lose the only copy. A different copy stays
-  /// in [fromBucket]. Imported copies that would exceed [toBucket]'s byte or
+  /// and removing the source would lose the only copy. Recovery applies that
+  /// sidecar check to every marker, including one that claims the move was
+  /// not a collision. A different copy stays in [fromBucket]. Imported copies
+  /// that would exceed [toBucket]'s byte or
   /// count quota stay in [fromBucket] as well. The destination pending marker
   /// is written before a source file is moved or deleted.
   /// [LocalFlightMoveResult.moved] is how many flights left [fromBucket].
@@ -263,6 +265,13 @@ final class ImportedFlightSaveRefused implements Exception {
 
 /// Temp files younger than this belong to a writer that may still be open.
 const Duration localFlightLeftoverTmpMinAge = Duration(minutes: 5);
+
+/// A `.tmp` mtime this far past the sweep clock is not a live writer.
+///
+/// A file a few seconds ahead can be a write that started after the sweep
+/// sampled `now`, or a small clock step. Only a skew past this limit is
+/// discarded.
+const Duration localFlightTmpFutureSkew = Duration(hours: 1);
 
 enum _OneMove { moved, differentCopy, absent, keptSource }
 
@@ -1297,11 +1306,12 @@ class FileLocalFlightStore implements LocalFlightStore {
       final srcExists = await srcGpx.exists();
       final sourceMatches =
           srcExists && await _gpxMatches(srcGpx, parsed.bytes, parsed.sha256);
-      // Same rule as the live collision path: an imported source stays when
-      // the destination still has no sidecar.
-      if (parsed.collision &&
-          await srcMeta.exists() &&
-          !await dstMeta.exists()) {
+      // The marker is untrusted. Whenever the source sidecar is still on
+      // disk, the destination sidecar must exist before the source is
+      // deleted. A crafted non-collision marker with sidecar:false would
+      // otherwise drop the import, and the sweep would then remove the
+      // destination GPX that has no sidecar.
+      if (await srcMeta.exists() && !await dstMeta.exists()) {
         await _deleteQuiet(moving);
         await _deleteQuiet(File('${moving.path}.tmp'));
         await _deleteQuiet(markerFile);
@@ -1571,9 +1581,13 @@ class FileLocalFlightStore implements LocalFlightStore {
       if (minAge > Duration.zero) {
         try {
           final modified = await entity.lastModified();
-          // A timestamp in the future is not an in-flight writer.
-          final inFlight = !modified.isAfter(now) && !modified.isBefore(cutoff);
-          if (inFlight) continue;
+          // A timestamp more than [localFlightTmpFutureSkew] ahead of this
+          // sweep is bogus. A few seconds ahead can still be an in-flight
+          // write that landed after [now] was sampled.
+          final bogusFuture = modified.isAfter(
+            now.add(localFlightTmpFutureSkew),
+          );
+          if (!bogusFuture && !modified.isBefore(cutoff)) continue;
         } catch (_) {
           // A file whose age we cannot read may still be in flight.
           continue;

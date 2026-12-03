@@ -895,14 +895,20 @@ class _FlightVisAppState extends State<FlightVisApp>
   /// Dart upload queues, and GPX import idempotency rows on logout, session
   /// expiry, or account switch.
   Future<void> _clearL93AuthState({bool wipeDistress = false}) async {
-    if (wipeDistress) {
-      await widget.repo.distress.clearOnAuthReset();
-      unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
-    } else {
-      await widget.repo.distress.onSessionExpired();
-    }
-    await _tracking.nativeFixQueue.clearAll();
-    await LocalGpxExport.clearPendingSave();
+    try {
+      if (wipeDistress) {
+        await widget.repo.distress.clearOnAuthReset();
+        unawaited(widget.repo.distress.purgeDistressQueueOnAuthReset());
+      } else {
+        await widget.repo.distress.onSessionExpired();
+      }
+    } catch (_) {}
+    try {
+      await _tracking.nativeFixQueue.clearAll();
+    } catch (_) {}
+    try {
+      await LocalGpxExport.clearPendingSave();
+    } catch (_) {}
     // L-167: a share that just returned is still in the cache. Logout, session
     // expiry, and account switch remove every shared file.
     try {

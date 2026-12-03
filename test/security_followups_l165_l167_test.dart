@@ -13,6 +13,7 @@ import 'package:flight_vis/services/flight_permissions.dart';
 import 'package:flight_vis/services/imported_gpx_library.dart';
 import 'package:flight_vis/services/local_fix_source.dart';
 import 'package:flight_vis/services/local_gpx_export.dart';
+import 'package:flight_vis/services/native_fix_queue.dart';
 import 'package:flight_vis/services/tracking_service.dart';
 import 'package:flight_vis/storage/fix_upload_queue.dart';
 import 'package:flight_vis/storage/imported_gpx_quota.dart';
@@ -178,6 +179,60 @@ void main() {
       isFalse,
     );
   });
+
+  test(
+    'L-168 a crafted non-collision marker does not drop the imported source',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('l168_crafted_');
+      addTearDown(() => temp.delete(recursive: true));
+      const bucket = 'acct_example';
+      final store = FileLocalFlightStore(directoryProvider: () async => temp);
+      final bytes = utf8.encode(_gpx);
+      expect(
+        await persistImportedGpx(
+          store: store,
+          flightId: _uuid,
+          flightUuid: _uuid,
+          bytes: bytes,
+          onDeviceOnly: true,
+        ),
+        ImportedGpxWrite.saved,
+      );
+      final destDir = Directory(_bucketPath(temp, bucket));
+      await destDir.create(recursive: true);
+      await File(
+        '${destDir.path}${Platform.pathSeparator}$_uuid.gpx',
+      ).writeAsBytes(bytes, flush: true);
+      final marker = File(
+        '${destDir.path}${Platform.pathSeparator}$_uuid.move.pending',
+      );
+      await marker.writeAsString(
+        jsonEncode({
+          'v': 1,
+          'sourceBucket': LocalFlightStore.guestBucket,
+          'bytes': bytes.length,
+          'sha256': sha256.convert(bytes).toString(),
+          'sidecar': false,
+        }),
+        flush: true,
+      );
+
+      final next = FileLocalFlightStore(directoryProvider: () async => temp);
+      expect(
+        await next.readGpxXml(_uuid, bucket: LocalFlightStore.guestBucket),
+        _gpx,
+      );
+      expect(
+        await next.isImportedCopy(_uuid, bucket: LocalFlightStore.guestBucket),
+        isTrue,
+      );
+      expect(marker.existsSync(), isFalse);
+      expect(
+        File('${destDir.path}${Platform.pathSeparator}$_uuid.gpx').existsSync(),
+        isFalse,
+      );
+    },
+  );
 
   test(
     'L-165 identical bytes with a destination sidecar still leave the source',
@@ -355,6 +410,101 @@ void main() {
       expect(File('${marker.path}.bad').existsSync(), isFalse);
       expect(
         File('${dir.path}${Platform.pathSeparator}keep-rec.gpx').existsSync(),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'L-169 a tmp a few seconds ahead survives and one past the skew limit does not',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('l169_skew_');
+      addTearDown(() => temp.delete(recursive: true));
+      final first = FileLocalFlightStore(directoryProvider: () async => temp);
+      await first.save(
+        sampleLocalFlight('rec1', 'CC-REC', 1700000000000, fixes: _fixes),
+        bucket: LocalFlightStore.guestBucket,
+      );
+      final dir = Directory(_bucketPath(temp, LocalFlightStore.guestBucket));
+      final near = File('${dir.path}${Platform.pathSeparator}near.gpx.tmp')
+        ..writeAsStringSync('in-flight');
+      near.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 5)));
+      final far = File('${dir.path}${Platform.pathSeparator}far.gpx.tmp')
+        ..writeAsStringSync('bogus');
+      far.setLastModifiedSync(
+        DateTime.now().add(
+          localFlightTmpFutureSkew + const Duration(minutes: 1),
+        ),
+      );
+      final fresh = File('${dir.path}${Platform.pathSeparator}fresh.gpx.tmp')
+        ..writeAsStringSync('now');
+
+      final second = FileLocalFlightStore(directoryProvider: () async => temp);
+      expect(
+        (await second.listFlights(
+          bucket: LocalFlightStore.guestBucket,
+        )).map((flight) => flight.id),
+        ['rec1'],
+      );
+      expect(near.existsSync(), isTrue);
+      expect(fresh.existsSync(), isTrue);
+      expect(far.existsSync(), isFalse);
+      expect(
+        File('${dir.path}${Platform.pathSeparator}rec1.gpx').existsSync(),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'L-169 overlapping sweeps keep tmp files written a few seconds ahead',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('l169_race_');
+      addTearDown(() => temp.delete(recursive: true));
+      final first = FileLocalFlightStore(directoryProvider: () async => temp);
+      await first.save(
+        sampleLocalFlight('rec1', 'CC-REC', 1700000000000, fixes: _fixes),
+        bucket: LocalFlightStore.guestBucket,
+      );
+      final dir = Directory(_bucketPath(temp, LocalFlightStore.guestBucket));
+      final ahead = DateTime.now().add(const Duration(seconds: 5));
+      final names = <String>[];
+      for (var i = 0; i < 40; i++) {
+        final name = 'w$i.gpx.tmp';
+        names.add(name);
+        final file = File('${dir.path}${Platform.pathSeparator}$name')
+          ..writeAsStringSync('byte-$i');
+        file.setLastModifiedSync(ahead);
+      }
+      final bogus = File('${dir.path}${Platform.pathSeparator}bogus.gpx.tmp')
+        ..writeAsStringSync('later');
+      bogus.setLastModifiedSync(
+        DateTime.now().add(localFlightTmpFutureSkew + const Duration(hours: 1)),
+      );
+      final stale = File('${dir.path}${Platform.pathSeparator}stale.gpx.tmp')
+        ..writeAsStringSync('old');
+      stale.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(minutes: 10)),
+      );
+
+      final left = FileLocalFlightStore(directoryProvider: () async => temp);
+      final right = FileLocalFlightStore(directoryProvider: () async => temp);
+      await Future.wait([
+        left.listFlights(bucket: LocalFlightStore.guestBucket),
+        right.listFlights(bucket: LocalFlightStore.guestBucket),
+      ]);
+
+      for (final name in names) {
+        expect(
+          File('${dir.path}${Platform.pathSeparator}$name').existsSync(),
+          isTrue,
+          reason: name,
+        );
+      }
+      expect(bogus.existsSync(), isFalse);
+      expect(stale.existsSync(), isFalse);
+      expect(
+        File('${dir.path}${Platform.pathSeparator}rec1.gpx').existsSync(),
         isTrue,
       );
     },
@@ -571,6 +721,116 @@ void main() {
     },
   );
 
+  testWidgets('logout still sweeps when the native queue clear throws', (
+    tester,
+  ) async {
+    tester.platformDispatcher.localeTestValue = const Locale('es', 'CL');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    final futureMs = DateTime.now().millisecondsSinceEpoch + 3600 * 1000;
+    SharedPreferences.setMockInitialValues({
+      PreferencesStore.permissionsOnboardingKey: true,
+      PreferencesStore.checkinExpiresAtKey: futureMs,
+      PreferencesStore.activeClubSlugKey: 'demo-club',
+      PreferencesStore.activeClubNameKey: 'Club Demo',
+    });
+    final prefs = await PreferencesStore.open();
+    final secure = _MemorySecure(
+      sessionId: 'active-sess',
+      deviceToken: 'tok_keep_me_0123456789abcdef0123456789',
+    );
+    final client = FlightVisClient(
+      baseUrl: 'https://example.test',
+      httpClient: http_testing.MockClient((request) async {
+        if (request.url.path == FlightVisApiPaths.clubMe) {
+          return http.Response(
+            jsonEncode({
+              'email_verified': true,
+              'pilot': {
+                'id': 'p1',
+                'name': 'Pablo',
+                'email': 'pablo@example.test',
+                'status': 'approved',
+                'role': 'pilot',
+              },
+            }),
+            200,
+          );
+        }
+        if (request.url.path == FlightVisApiPaths.clubLogout) {
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+    final repo = AppRepository(secure: secure, prefs: prefs, client: client);
+    final docs = Directory.systemTemp.createTempSync('l168_throw_');
+    final shareRoot = Directory.systemTemp.createTempSync('l168_share_');
+    addTearDown(() {
+      if (docs.existsSync()) docs.deleteSync(recursive: true);
+      if (shareRoot.existsSync()) shareRoot.deleteSync(recursive: true);
+    });
+    final store = FileLocalFlightStore(directoryProvider: () async => docs);
+    final bucket = LocalFlightStore.bucketForPilotId('p1');
+    await tester.runAsync(
+      () => store.save(
+        sampleLocalFlight('keep-rec', 'CC-OK', 1700000000000, fixes: _fixes),
+        bucket: bucket,
+      ),
+    );
+
+    await tester.pumpWidget(
+      FlightVisApp(
+        autoStartDistress: false,
+        repo: repo,
+        bindPlatformDeepLinks: false,
+        stopStickyTrackerOnRestore: false,
+        trackingService: TrackingService(
+          tracker: _FakeTracker(),
+          fixSource: InMemoryLocalFixSource(),
+          nativeFixQueue: _ThrowingFixQueue(),
+        ),
+        permissions: _GrantedPermissions(),
+        localFlightStore: store,
+        uploadQueue: InMemoryFixUploadQueueStore(),
+        tileProvider: FakeTileProvider(),
+        enableMapPolling: false,
+        gpxExportTempDirectory: () async => shareRoot,
+      ),
+    );
+    await _pumpUntil(
+      tester,
+      () => find.byKey(FlightVisTestKeys.hub).evaluate().isNotEmpty,
+      yieldRealIo: true,
+    );
+
+    final accountDir = Directory(_bucketPath(docs, bucket));
+    final accountBad = File(
+      '${accountDir.path}${Platform.pathSeparator}keep-rec.move.pending.bad',
+    )..writeAsStringSync('{}');
+    final cache = Directory(
+      '${shareRoot.path}${Platform.pathSeparator}share_plus',
+    )..createSync();
+    final freshShare = File('${cache.path}${Platform.pathSeparator}fresh.gpx')
+      ..writeAsStringSync('<gpx version="1.1"/>');
+
+    await tester.tap(find.byIcon(Icons.logout));
+    await _pumpUntil(
+      tester,
+      () => !accountBad.existsSync() && !freshShare.existsSync(),
+      yieldRealIo: true,
+    );
+
+    expect(accountBad.existsSync(), isFalse);
+    expect(freshShare.existsSync(), isFalse);
+    expect(
+      File(
+        '${accountDir.path}${Platform.pathSeparator}keep-rec.gpx',
+      ).existsSync(),
+      isTrue,
+    );
+    expect(find.byKey(FlightVisTestKeys.hub), findsOneWidget);
+  });
+
   test('CREATE_DOCUMENT does not grant a write URI permission', () {
     final source =
         File(
@@ -581,6 +841,11 @@ void main() {
     final rename = source.indexOf('tmp.renameTo(target)');
     expect(write, greaterThan(0));
     expect(rename, greaterThan(write));
+    final onCreate = source.indexOf('override fun onCreate');
+    final dropTemps = source.indexOf('deletePendingTemps()');
+    expect(onCreate, greaterThan(0));
+    expect(dropTemps, greaterThan(onCreate));
+    expect(source, contains('pending.gpx.tmp'));
   });
 }
 
@@ -604,6 +869,13 @@ Future<void> _pumpUntil(
 
 String _bucketPath(Directory root, String bucket) =>
     '${root.path}${Platform.pathSeparator}local_flights${Platform.pathSeparator}$bucket';
+
+class _ThrowingFixQueue extends NativeFixQueueBridge {
+  @override
+  Future<void> clearAll() async {
+    throw StateError('native queue unavailable');
+  }
+}
 
 class _FakeTracker extends Fake implements TraccarClientSdk {
   @override

@@ -43,6 +43,9 @@ class MainActivity : FlutterActivity() {
         captureLaunchIntent(intent)
         LocalPositionRecorder.init(applicationContext)
         super.onCreate(savedInstanceState)
+        // A crash between the temp write and rename leaves pending.gpx.tmp
+        // with no committed payload. Drop it on every start.
+        deletePendingTemps()
         if (awaitingRestoredSafResult) {
             if (pendingGpxBytes == null) {
                 pendingGpxBytes = readPendingBytes()
@@ -768,6 +771,17 @@ class MainActivity : FlutterActivity() {
             file.readText(Charsets.UTF_8).trim().ifEmpty { null }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun deletePendingTemps() {
+        val dir = File(applicationContext.filesDir, "flightvis-gpx-saf")
+        if (!dir.isDirectory) return
+        for (name in listOf("pending.gpx.tmp", "name.txt.tmp")) {
+            try {
+                File(dir, name).delete()
+            } catch (_: Exception) {
+            }
         }
     }
 
