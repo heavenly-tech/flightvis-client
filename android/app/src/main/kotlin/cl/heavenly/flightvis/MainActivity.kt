@@ -596,7 +596,6 @@ class MainActivity : FlutterActivity() {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "application/gpx+xml"
                 putExtra(Intent.EXTRA_TITLE, fileName)
-                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }
         pendingGpxResult = result
         pendingGpxBytes = bytes
@@ -720,8 +719,35 @@ class MainActivity : FlutterActivity() {
     private fun pendingNameFile(): File = File(pendingDir(), "name.txt")
 
     private fun writePendingPayload(fileName: String, bytes: ByteArray) {
-        pendingGpxFile().writeBytes(bytes)
-        pendingNameFile().writeText(fileName, Charsets.UTF_8)
+        writeBytesAtomically(pendingGpxFile(), bytes)
+        writeBytesAtomically(
+            pendingNameFile(),
+            fileName.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    /** Writes [bytes] to a temp file in the same directory, then renames it over [target]. */
+    private fun writeBytesAtomically(target: File, bytes: ByteArray) {
+        val parent = target.parentFile ?: pendingDir()
+        val tmp = File(parent, "${target.name}.tmp")
+        try {
+            tmp.writeBytes(bytes)
+            // Same-directory rename replaces the destination. Delete only if
+            // that replace is refused, so a crash does not drop both copies.
+            if (tmp.renameTo(target)) return
+            if (target.exists() && !target.delete()) {
+                throw IllegalStateException("could not replace ${target.name}")
+            }
+            if (!tmp.renameTo(target)) {
+                throw IllegalStateException("could not commit ${target.name}")
+            }
+        } catch (e: Exception) {
+            try {
+                tmp.delete()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
     }
 
     private fun readPendingBytes(): ByteArray? {
@@ -746,13 +772,17 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun clearPendingFiles() {
-        try {
-            pendingGpxFile().delete()
-        } catch (_: Exception) {
-        }
-        try {
-            pendingNameFile().delete()
-        } catch (_: Exception) {
+        val dir = pendingDir()
+        for (file in listOf(
+            pendingGpxFile(),
+            pendingNameFile(),
+            File(dir, "${pendingGpxFile().name}.tmp"),
+            File(dir, "${pendingNameFile().name}.tmp"),
+        )) {
+            try {
+                file.delete()
+            } catch (_: Exception) {
+            }
         }
     }
 

@@ -142,6 +142,10 @@ class LocalGpxExport implements GpxExporter {
 
   /// Deletes export temp files and share_plus GPX copies older than
   /// [gpxSharedFileSafeAge]. A share that just returned is still readable.
+  ///
+  /// [olderThan] of [Duration.zero] deletes every export temp file and every
+  /// share-cache GPX, including files whose mtime is now or in the future.
+  /// Logout uses that so a shared track does not stay in the cache.
   static Future<void> sweepStaleExportFiles({
     Future<Directory> Function()? tempDirectory,
     Duration? olderThan,
@@ -149,15 +153,18 @@ class LocalGpxExport implements GpxExporter {
   }) async {
     final dir = await (tempDirectory ?? getTemporaryDirectory)();
     final clock = now ?? DateTime.now;
+    final deleteAll = olderThan == Duration.zero;
     final cutoff = clock().subtract(olderThan ?? gpxSharedFileSafeAge);
     await _deleteStaleChildren(
       Directory(_child(dir, gpxExportTempFolderName)),
       cutoff,
+      ignoreAge: deleteAll,
     );
     await _deleteStaleChildren(
       Directory(_child(dir, gpxSharePlusCacheFolderName)),
       cutoff,
       gpxOnly: true,
+      ignoreAge: deleteAll,
     );
   }
 
@@ -312,11 +319,17 @@ Future<void> _deleteStaleChildren(
   Directory dir,
   DateTime cutoff, {
   bool gpxOnly = false,
+  bool ignoreAge = false,
 }) async {
   if (!await dir.exists()) return;
   await for (final entity in dir.list(followLinks: false)) {
     if (entity is Directory) {
-      await _deleteStaleChildren(entity, cutoff, gpxOnly: gpxOnly);
+      await _deleteStaleChildren(
+        entity,
+        cutoff,
+        gpxOnly: gpxOnly,
+        ignoreAge: ignoreAge,
+      );
       try {
         if (await entity.list(followLinks: false).isEmpty) {
           await entity.delete();
@@ -328,8 +341,10 @@ Future<void> _deleteStaleChildren(
     final name = entity.path.split(Platform.pathSeparator).last.toLowerCase();
     if (gpxOnly && !name.endsWith('.gpx')) continue;
     try {
-      final modified = await entity.lastModified();
-      if (!modified.isBefore(cutoff)) continue;
+      if (!ignoreAge) {
+        final modified = await entity.lastModified();
+        if (!modified.isBefore(cutoff)) continue;
+      }
       await entity.delete();
     } catch (_) {}
   }
