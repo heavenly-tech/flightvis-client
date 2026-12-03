@@ -318,14 +318,16 @@ void main() {
 </gpx>
 ''';
       final exported = GpxFlightCodec.redactForExport(xml);
-      expect(exported, contains('<trkpt lat="1.25" lon="2.5">'));
-      expect(exported, isNot(contains('secret-id')));
-      expect(exported, isNot(contains('flightUuid')));
-      expect(exported, isNot(contains('club>secret')));
-      expect(exported, isNot(contains('//>')));
-      expect(GpxDocumentCheck.validate(utf8.encode(exported)), isNull);
+      expect(exported, isNotNull);
+      final redacted = exported!;
+      expect(redacted, contains('<trkpt lat="1.25" lon="2.5">'));
+      expect(redacted, isNot(contains('secret-id')));
+      expect(redacted, isNot(contains('flightUuid')));
+      expect(redacted, isNot(contains('club>secret')));
+      expect(redacted, isNot(contains('//>')));
+      expect(GpxDocumentCheck.validate(utf8.encode(redacted)), isNull);
       final flight = XmlDocument.parse(
-        exported,
+        redacted,
       ).findAllElements('fv:flight').single;
       expect(flight.getAttribute('tail'), 'CC>TST');
       expect(flight.getAttribute('startedAtMs'), '1700000000000');
@@ -417,7 +419,7 @@ void main() {
         );
         await exporter.share(track);
         expect(written, _importedGpx);
-        expect(File(pathDuringShare!).existsSync(), isFalse);
+        expect(File(pathDuringShare!).existsSync(), isTrue);
       },
     );
 
@@ -505,7 +507,7 @@ void main() {
       expect(saved.fileName, 'en-otra-carpeta.gpx');
     });
 
-    test('share deletes the temp file and the share_plus cache copy', () async {
+    test('share keeps the temp file and the share_plus cache copy', () async {
       final dir = await Directory.systemTemp.createTemp('gpx-share-cache');
       addTearDown(() async {
         if (await dir.exists()) await dir.delete(recursive: true);
@@ -529,14 +531,16 @@ void main() {
         StoredTrack.fromFlight(_flight(), originalGpxXml: _importedGpx),
       );
       final exportDir = Directory('${dir.path}/flightvis-gpx-export');
-      final leftover =
-          exportDir.existsSync()
-              ? exportDir.listSync().whereType<File>().toList()
-              : const <File>[];
-      expect(leftover, isEmpty);
+      final shared =
+          exportDir
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((file) => file.path.endsWith('.gpx'))
+              .toList();
+      expect(shared, isNotEmpty);
       expect(
         File('${dir.path}/share_plus/2024-06-15_0905_CC-TST.gpx').existsSync(),
-        isFalse,
+        isTrue,
       );
     });
 
@@ -547,15 +551,26 @@ void main() {
       });
       final exportDir = Directory('${dir.path}/flightvis-gpx-export')
         ..createSync();
-      File('${exportDir.path}/old.gpx').writeAsStringSync('<gpx/>');
+      final oldExport = File('${exportDir.path}/old.gpx')
+        ..writeAsStringSync('<gpx/>');
+      final freshExport = File('${exportDir.path}/fresh.gpx')
+        ..writeAsStringSync('<gpx/>');
       final cache = Directory('${dir.path}/share_plus')..createSync();
-      File('${cache.path}/stale.gpx').writeAsStringSync('stale');
+      final stale = File('${cache.path}/stale.gpx')..writeAsStringSync('stale');
+      final fresh = File('${cache.path}/fresh.gpx')..writeAsStringSync('fresh');
       File('${cache.path}/notes.txt').writeAsStringSync('keep');
+      final aged = DateTime.now().subtract(
+        gpxSharedFileSafeAge + const Duration(minutes: 1),
+      );
+      oldExport.setLastModifiedSync(aged);
+      stale.setLastModifiedSync(aged);
       await LocalGpxExport.sweepStaleExportFiles(
         tempDirectory: () async => dir,
       );
-      expect(File('${exportDir.path}/old.gpx').existsSync(), isFalse);
-      expect(File('${cache.path}/stale.gpx').existsSync(), isFalse);
+      expect(oldExport.existsSync(), isFalse);
+      expect(freshExport.existsSync(), isTrue);
+      expect(stale.existsSync(), isFalse);
+      expect(fresh.existsSync(), isTrue);
       expect(File('${cache.path}/notes.txt').existsSync(), isTrue);
     });
   });

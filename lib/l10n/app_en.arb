@@ -307,6 +307,7 @@
   "localFlightOfflineNote": "Saved only on your phone without sending data to the server.",
   "localFlightScreenTitle": "Local flight",
   "localFlightNoTail": "No tail",
+  "localFlightDateUnavailable": "Date unavailable",
   "localFlightRecordingActive": "Recording on your phone",
   "pilotBeginRecording": "Start recording",
   "localFlightIdleReady": "Ready — tap Start recording when you want to begin your track.",

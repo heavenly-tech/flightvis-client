@@ -295,11 +295,14 @@ void main() {
   const trackingChannel = MethodChannel('cl.heavenly.flightvis/tracking');
 
   const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+  const gpxExportChannel = MethodChannel('cl.heavenly.flightvis/gpx_export');
 
   setUp(() {
     TrackingMapTestHooks.tileProviderOverride = FakeTileProvider();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(trackingChannel, (_) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(gpxExportChannel, (_) async => null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProviderChannel, (call) async {
       if (call.method == 'getApplicationDocumentsDirectory') {
@@ -313,6 +316,8 @@ void main() {
     TrackingMapTestHooks.tileProviderOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(trackingChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(gpxExportChannel, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProviderChannel, null);
   });

@@ -94,6 +94,8 @@ class ImportedFlightSummary {
         pointCount < 1 ||
         started == null ||
         ended == null ||
+        !LocalFlight.epochMsFitsDateTime(started) ||
+        !LocalFlight.epochMsFitsDateTime(ended) ||
         minLat == null ||
         maxLat == null ||
         minLon == null ||
@@ -119,6 +121,20 @@ class ImportedFlightSummary {
       maxLon: maxLon,
       tail: tailRaw is String ? LocalFlight.sanitizeTail(tailRaw) : null,
     );
+  }
+
+  /// True when a summary object carries a start or end time that
+  /// [DateTime.fromMillisecondsSinceEpoch] would reject.
+  ///
+  /// Missing times are not this case: those sidecars are backfilled from the
+  /// GPX. An out-of-range integer must not become the list row's clock.
+  static bool timesOutOfRange(Object? raw) {
+    if (raw is! Map) return false;
+    final started = _asInt(raw['startedAtMs']);
+    final ended = _asInt(raw['endedAtMs']);
+    if (started == null || ended == null) return false;
+    return !LocalFlight.epochMsFitsDateTime(started) ||
+        !LocalFlight.epochMsFitsDateTime(ended);
   }
 }
 

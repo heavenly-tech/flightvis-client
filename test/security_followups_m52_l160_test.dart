@@ -86,18 +86,17 @@ void main() {
       ),
       ImportedGpxWrite.saved,
     );
-    expect(
-      await store.moveFlights(
-        fromBucket: LocalFlightStore.guestBucket,
-        toBucket: bucket,
-        flightIds: {_uuid},
-      ),
-      1,
+    final collision = await store.moveFlights(
+      fromBucket: LocalFlightStore.guestBucket,
+      toBucket: bucket,
+      flightIds: {_uuid},
     );
+    expect(collision.moved, 0);
+    expect(collision.skipped.single.reason, LocalFlightMoveSkipReason.differentCopy);
     expect(await store.readGpxXml(_uuid, bucket: bucket), _gpxOther);
     expect(
-      await store.getFlight(_uuid, bucket: LocalFlightStore.guestBucket),
-      isNull,
+      await store.readGpxXml(_uuid, bucket: LocalFlightStore.guestBucket),
+      _gpx,
     );
 
     final memory = InMemoryLocalFlightStore();
@@ -113,22 +112,30 @@ void main() {
       sampleLocalFlight('other', 'CC-NEW', 3000),
       bucket: LocalFlightStore.guestBucket,
     );
+    final memoryMove = await memory.moveFlights(
+      fromBucket: LocalFlightStore.guestBucket,
+      toBucket: bucket,
+    );
+    expect(memoryMove.moved, 1);
+    expect(memoryMove.skipped.single.id, 'same');
     expect(
-      await memory.moveFlights(
-        fromBucket: LocalFlightStore.guestBucket,
-        toBucket: bucket,
-      ),
-      2,
+      memoryMove.skipped.single.reason,
+      LocalFlightMoveSkipReason.differentCopy,
     );
     expect((await memory.getFlight('same', bucket: bucket))!.tail, 'CC-DST');
+    expect(
+      (await memory.getFlight('same', bucket: LocalFlightStore.guestBucket))!
+          .tail,
+      'CC-SRC',
+    );
     expect((await memory.getFlight('other', bucket: bucket))!.tail, 'CC-NEW');
     expect(
-      await memory.listFlights(bucket: LocalFlightStore.guestBucket),
-      isEmpty,
+      await memory.getFlight('other', bucket: LocalFlightStore.guestBucket),
+      isNull,
     );
   });
 
-  test('M-52 collision marker deletes the source on the next open', () async {
+  test('M-52 collision marker keeps a different source on the next open', () async {
     final temp = await Directory.systemTemp.createTemp('m52_marker_');
     addTearDown(() => temp.delete(recursive: true));
     final store = FileLocalFlightStore(directoryProvider: () async => temp);
@@ -174,8 +181,8 @@ void main() {
     final next = FileLocalFlightStore(directoryProvider: () async => temp);
     expect(await next.readGpxXml(_uuid, bucket: bucket), _gpxOther);
     expect(
-      await next.getFlight(_uuid, bucket: LocalFlightStore.guestBucket),
-      isNull,
+      await next.readGpxXml(_uuid, bucket: LocalFlightStore.guestBucket),
+      _gpx,
     );
     expect(await _artifactNames(temp), isNot(contains('$stem.move.pending')));
   });
@@ -522,11 +529,11 @@ Future<void> _crashWindow({
 
   if (guestXml != null) {
     expect(
-      await next.moveFlights(
+      (await next.moveFlights(
         fromBucket: LocalFlightStore.guestBucket,
         toBucket: bucket,
         flightIds: {id},
-      ),
+      )).moved,
       1,
     );
   }

@@ -21,9 +21,20 @@ class LocalFlight {
     this.lastUploadRejectReason,
     this.summaryPointCount,
     this.trackDeferred = false,
+    this.summaryTimeKnown = true,
   });
 
   static const int maxTailLength = 16;
+
+  /// Inclusive range of [DateTime.fromMillisecondsSinceEpoch].
+  ///
+  /// A sidecar integer outside this range throws while a list row formats
+  /// the date and takes the whole Mis vuelos list down with it.
+  static const int minDateTimeEpochMs = -8640000000000000;
+  static const int maxDateTimeEpochMs = 8640000000000000;
+
+  static bool epochMsFitsDateTime(int epochMs) =>
+      epochMs >= minDateTimeEpochMs && epochMs <= maxDateTimeEpochMs;
 
   /// Cap applied only when building a cloud-import GPX payload (not on-disk GPX).
   ///
@@ -79,6 +90,10 @@ class LocalFlight {
   /// List and get of an imported copy set this. Opening the flight parses the
   /// GPX off the UI isolate and returns a copy with [trackDeferred] false.
   final bool trackDeferred;
+
+  /// False when the import sidecar's start or end time is outside
+  /// [epochMsFitsDateTime]. The row stays in the list; the date is a fallback.
+  final bool summaryTimeKnown;
 
   /// Points to show in a list row. Imported copies use the sidecar count.
   int get pointCount => summaryPointCount ?? fixes.length;
@@ -154,6 +169,7 @@ class LocalFlight {
     bool clearLastUploadRejectReason = false,
     int? summaryPointCount,
     bool? trackDeferred,
+    bool? summaryTimeKnown,
   }) => LocalFlight(
     id: id ?? this.id,
     flightUuid: flightUuid ?? this.flightUuid,
@@ -180,6 +196,7 @@ class LocalFlight {
             : (lastUploadRejectReason ?? this.lastUploadRejectReason),
     summaryPointCount: summaryPointCount ?? this.summaryPointCount,
     trackDeferred: trackDeferred ?? this.trackDeferred,
+    summaryTimeKnown: summaryTimeKnown ?? this.summaryTimeKnown,
   );
 
   bool get skipCloudImport =>
@@ -204,6 +221,7 @@ class LocalFlight {
       'lastUploadRejectReason': lastUploadRejectReason,
     if (summaryPointCount != null) 'summaryPointCount': summaryPointCount,
     if (trackDeferred) 'trackDeferred': true,
+    if (!summaryTimeKnown) 'summaryTimeKnown': false,
     'fixes': [
       for (final f in fixes)
         [f.timeMs, f.latitude, f.longitude, f.altitude, f.speed, f.bearing],
@@ -280,6 +298,7 @@ class LocalFlight {
           (json['lastUploadRejectReason'] as String?)?.trim(),
       summaryPointCount: (json['summaryPointCount'] as num?)?.toInt(),
       trackDeferred: json['trackDeferred'] == true,
+      summaryTimeKnown: json['summaryTimeKnown'] != false,
     );
   }
 }

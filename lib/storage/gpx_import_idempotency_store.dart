@@ -48,7 +48,7 @@ class GpxImportIdempotencyStore {
     if (account.isEmpty) {
       throw ArgumentError.value(accountId, 'accountId', 'must not be empty');
     }
-    final hash = sha256.convert(bytes).toString();
+    final hash = sha256.convert(_withoutUtf8Bom(bytes)).toString();
     final entries = _decode(await readJson());
     _Row? stale;
     for (final entry in entries) {
@@ -85,7 +85,7 @@ class GpxImportIdempotencyStore {
     required List<int> bytes,
   }) async {
     final account = accountId.trim();
-    final hash = sha256.convert(bytes).toString();
+    final hash = sha256.convert(_withoutUtf8Bom(bytes)).toString();
     final entries = _decode(await readJson());
     final before = entries.length;
     entries.removeWhere(
@@ -137,6 +137,18 @@ class GpxImportIdempotencyStore {
     } catch (_) {
       return [];
     }
+  }
+
+  /// UTF-8 BOM (EF BB BF). A guest import and a later drop must hash the same
+  /// bytes whether or not the file was saved with that prefix.
+  static List<int> _withoutUtf8Bom(List<int> bytes) {
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xEF &&
+        bytes[1] == 0xBB &&
+        bytes[2] == 0xBF) {
+      return bytes.sublist(3);
+    }
+    return bytes;
   }
 
   static String _encode(List<_Row> entries) {

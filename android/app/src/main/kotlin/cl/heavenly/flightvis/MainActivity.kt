@@ -237,6 +237,10 @@ class MainActivity : FlutterActivity() {
                         queuedGpxOutcome = null
                         result.success(outcome)
                     }
+                    "clearPendingGpxSave" -> {
+                        discardPendingSafSave(reportCancelled = true)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -623,6 +627,17 @@ class MainActivity : FlutterActivity() {
             deliverGpxOutcome(mapOf("location" to "cancelled"), errorCode = null)
             return
         }
+        val rejection = safSaveUriRejection(uri, applicationContext.packageName)
+        if (rejection != null) {
+            Log.w(TAG, "SAF result URI rejected: $rejection")
+            clearSafPayload()
+            deliverGpxOutcome(
+                null,
+                errorCode = "rejected_uri",
+                errorMessage = rejection,
+            )
+            return
+        }
         try {
             contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                 ?: throw IllegalStateException("openOutputStream failed")
@@ -676,6 +691,17 @@ class MainActivity : FlutterActivity() {
             )
         } else if (payload != null) {
             queueGpxOutcome(payload)
+        }
+    }
+
+    private fun discardPendingSafSave(reportCancelled: Boolean) {
+        val pending = pendingGpxResult
+        pendingGpxResult = null
+        clearSafPayload()
+        if (!reportCancelled || pending == null) return
+        try {
+            pending.success(mapOf("location" to "cancelled"))
+        } catch (_: Exception) {
         }
     }
 

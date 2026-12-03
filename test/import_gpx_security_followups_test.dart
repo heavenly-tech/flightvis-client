@@ -218,8 +218,13 @@ void main() {
         bucket: _bucket,
       );
       final dir = await _bucketDir(temp);
-      await File('${dir.path}${Platform.pathSeparator}rec1.gpx.tmp')
-          .writeAsString('partial', flush: true);
+      final staleTmp = File('${dir.path}${Platform.pathSeparator}rec1.gpx.tmp')
+        ..writeAsStringSync('partial', flush: true);
+      staleTmp.setLastModifiedSync(
+        DateTime.now().subtract(
+          localFlightLeftoverTmpMinAge + const Duration(minutes: 1),
+        ),
+      );
       await File('${dir.path}${Platform.pathSeparator}orphan.gpx')
           .writeAsString(_gpx, flush: true);
       await File('${dir.path}${Platform.pathSeparator}half.import.pending')
