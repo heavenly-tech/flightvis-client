@@ -13,8 +13,8 @@ when:
     ref: refs/tags/v**
 
 variables:
-  # Match GHA build job (subosito/flutter-action channel: stable). Release pipeline pins 3.50.0.
-  - &flutter_image ghcr.io/adrianjagielak/flutter:stable
+  # Pin same image tag as release pipeline (adrianjagielak/flutter:stable tracks 3.50.x).
+  - &flutter_image ghcr.io/adrianjagielak/flutter:3.50.0
 
 steps:
   - name: flutter-pub-get
@@ -60,9 +60,12 @@ steps:
         bash -euo pipefail <<'BASH'
         export PUB_CACHE="$CI_WORKSPACE/.pub-cache"
         export GRADLE_USER_HOME="$CI_WORKSPACE/.gradle"
+        export HOME="$CI_WORKSPACE/.home"
+        export TZ=UTC
+        export TMPDIR="$CI_WORKSPACE/.tmp"
+        mkdir -p "$HOME" "$HOME/.android" "$TMPDIR"
         bash ci/ensure_android_ndk.sh
         flutter pub get
-        mkdir -p "$HOME/.android"
         if [ ! -f "$HOME/.android/debug.keystore" ]; then
           keytool -genkeypair -v \
             -keystore "$HOME/.android/debug.keystore" \
@@ -91,11 +94,13 @@ steps:
         echo "flightvis-ci: merged manifest $MANIFEST"
         mkdir -p tool
         printf '%s\n' "$MANIFEST" > tool/ci_merged_manifest_path.txt
-        export TMPDIR="$CI_WORKSPACE/.tmp"
-        mkdir -p "$TMPDIR"
-        # GHA ubuntu-latest (~4 vCPU); omarchibald exposes more CPUs — default test parallelism caused flakes.
-        flutter test --concurrency=4
-        flutter test test/golden_screenshots_test.dart --concurrency=4
+        # GHA: `flutter test` with no explicit concurrency. On Woodpecker, parallel suites
+        # share process-wide test doubles (SharedPreferences.setMockInitialValues,
+        # MethodChannel mocks for cl.heavenly.flightvis/tracking), which broke distress
+        # worker and native_queue_recovery tests deterministically under --concurrency=4.
+        unset CI
+        flutter test --concurrency=1
+        flutter test test/golden_screenshots_test.dart --concurrency=1
         BASH
 
   - name: pr-debug-artifacts
