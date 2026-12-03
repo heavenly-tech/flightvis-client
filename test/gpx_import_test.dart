@@ -172,7 +172,15 @@ void main() {
     );
     expect(
       gpxImportMessageForStatus(es, 409),
-      'Este vuelo ya estaba importado',
+      'No se pudo importar el archivo: ese identificador ya está en uso. Inténtalo de nuevo.',
+    );
+    expect(
+      gpxImportMessageForStatus(es, 403),
+      'No tienes permiso para importar este archivo.',
+    );
+    expect(
+      gpxImportMessageForStatus(es, 429),
+      'Estás enviando archivos demasiado rápido. Espera un momento e inténtalo de nuevo.',
     );
     expect(
       gpxImportMessageForStatus(es, 413),
@@ -184,7 +192,9 @@ void main() {
     );
     expect(gpxImportMessageForStatus(en, 400), 'The file is not a valid GPX');
     expect(gpxImportMessageForStatus(en, 401), contains('session expired'));
-    expect(gpxImportMessageForStatus(en, 409), contains('already imported'));
+    expect(gpxImportMessageForStatus(en, 409), contains('already in use'));
+    expect(gpxImportMessageForStatus(en, 403), contains('permission'));
+    expect(gpxImportMessageForStatus(en, 429), contains('too quickly'));
     expect(gpxImportMessageForStatus(en, 413), contains('10 MB'));
     expect(
       gpxImportMessageForStatus(en, null, network: true),
@@ -199,8 +209,18 @@ void main() {
     expect(en.importGpxGuestPrompt, 'Sign in to import flights');
   });
 
-  test('409 without a flight id opens the library list', () async {
-    final store = _memoryStore();
+  test('409 uuid_conflict is an error and drops the stale UUID', () async {
+    final bytes = utf8.encode(valid);
+    var n = 0;
+    final store = _memoryStore(
+      newUuid: () {
+        n++;
+        return n == 1
+            ? '11111111-1111-4111-8111-111111111111'
+            : '22222222-2222-4222-8222-222222222222';
+      },
+    );
+    String? sent;
     final importer = GpxUserImporter(
       baseUrl: 'https://example.test',
       accountId: 'acct-1',
@@ -210,31 +230,7 @@ void main() {
         required String flightUuid,
         void Function(int sent, int total)? onUploadProgress,
       }) async {
-        throw FlightVisException(
-          'uuid_conflict',
-          statusCode: 409,
-          body: {'error': 'uuid_conflict'},
-        );
-      },
-    );
-    final result = await importer.importBytes(utf8.encode(valid), es);
-    expect(result.success, isTrue);
-    expect(result.alreadyImported, isTrue);
-    expect(result.message, 'Este vuelo ya estaba importado');
-    expect(result.libraryUri, Uri.parse('https://example.test/'));
-    expect(result.opensSpecificFlight, isFalse);
-  });
-
-  test('409 with a flight id links to that library slug', () async {
-    final importer = GpxUserImporter(
-      baseUrl: 'https://flight.heavenly.cl/',
-      accountId: 'acct-1',
-      store: _memoryStore(),
-      upload: ({
-        required List<int> gpxBytes,
-        required String flightUuid,
-        void Function(int sent, int total)? onUploadProgress,
-      }) async {
+        sent = flightUuid;
         throw FlightVisException(
           'uuid_conflict',
           statusCode: 409,
@@ -242,9 +238,38 @@ void main() {
         );
       },
     );
-    final result = await importer.importBytes(utf8.encode(valid), es);
-    expect(result.libraryUri, Uri.parse('https://flight.heavenly.cl/abc123'));
-    expect(result.libraryUri.toString(), isNot(contains('token')));
+    final result = await importer.importBytes(bytes, es);
+    expect(result.success, isFalse);
+    expect(result.alreadyImported, isFalse);
+    expect(result.keepLocalCopy, isFalse);
+    expect(result.flightId, isNull);
+    expect(result.libraryUri, isNull);
+    expect(result.message, es.importGpxUuidConflict);
+    expect(result.message, isNot(contains('ya estaba importado')));
+    final retry = await store.uuidFor(accountId: 'acct-1', bytes: bytes);
+    expect(sent, '11111111-1111-4111-8111-111111111111');
+    expect(retry, '22222222-2222-4222-8222-222222222222');
+  });
+
+  test('429 and 403 stay errors and persist nothing', () async {
+    for (final status in [429, 403]) {
+      final result = await GpxUserImporter(
+        baseUrl: 'https://example.test',
+        accountId: 'acct-1',
+        store: _memoryStore(),
+        upload: ({
+          required List<int> gpxBytes,
+          required String flightUuid,
+          void Function(int sent, int total)? onUploadProgress,
+        }) async {
+          throw FlightVisException('no', statusCode: status);
+        },
+      ).importBytes(utf8.encode(valid), es);
+      expect(result.success, isFalse);
+      expect(result.keepLocalCopy, isFalse);
+      expect(result.flightId, isNull);
+      expect(result.message, gpxImportMessageForStatus(es, status));
+    }
   });
 
   test('a created import links to the returned flight id', () async {
@@ -290,6 +315,7 @@ void main() {
 GpxImportIdempotencyStore _memoryStore({
   int maxEntries = 8,
   int Function()? nowMs,
+  String Function()? newUuid,
 }) {
   String? json;
   return GpxImportIdempotencyStore(
@@ -299,5 +325,6 @@ GpxImportIdempotencyStore _memoryStore({
     },
     maxEntries: maxEntries,
     nowMs: nowMs,
+    newUuid: newUuid,
   );
 }

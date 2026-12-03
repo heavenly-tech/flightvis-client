@@ -14,6 +14,7 @@ import 'package:flight_vis/services/imported_gpx_library.dart';
 import 'package:flight_vis/services/local_gpx_export.dart';
 import 'package:flight_vis/services/stored_track.dart';
 import 'package:flight_vis/storage/gpx_flight_codec.dart';
+import 'package:flight_vis/storage/imported_gpx_quota.dart';
 import 'package:flight_vis/storage/local_flight_store.dart';
 import 'package:flight_vis/storage/preferences_store.dart';
 import 'package:flight_vis/storage/secure_store.dart';
@@ -352,9 +353,9 @@ void main() {
           bytes: utf8.encode(exported),
           bucket: bucket,
         ),
-        isTrue,
+        ImportedGpxWrite.saved,
       );
-      final flight = await store.getFlight('reimport-1', bucket: bucket);
+      final flight = await store.loadFlightForOpen('reimport-1', bucket: bucket);
       expect(flight, isNotNull);
       expect(flight!.fixes, hasLength(1));
       expect(flight.fixes.single.latitude, 1.25);

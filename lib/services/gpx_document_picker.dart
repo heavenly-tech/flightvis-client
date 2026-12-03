@@ -13,11 +13,17 @@ class GpxPickCancelled extends GpxPickOutcome {
 }
 
 class GpxPickTooLarge extends GpxPickOutcome {
-  const GpxPickTooLarge();
+  const GpxPickTooLarge({this.cacheFile});
+
+  /// Picker temp file under the app cache. Deleted by the caller.
+  final File? cacheFile;
 }
 
 class GpxPickUnreadable extends GpxPickOutcome {
-  const GpxPickUnreadable();
+  const GpxPickUnreadable({this.cacheFile});
+
+  /// Picker temp file under the app cache. Deleted by the caller.
+  final File? cacheFile;
 }
 
 class GpxPickReady extends GpxPickOutcome {
@@ -57,4 +63,25 @@ abstract class GpxDocumentPicker {
   const GpxDocumentPicker();
 
   Future<GpxPickOutcome> pick();
+}
+
+/// Cache file the system picker left behind, for every outcome that has one.
+File? gpxPickCacheFile(GpxPickOutcome outcome) {
+  return switch (outcome) {
+    GpxPickReady(:final cacheFile) => cacheFile,
+    GpxPickTooLarge(:final cacheFile) => cacheFile,
+    GpxPickUnreadable(:final cacheFile) => cacheFile,
+    GpxPickCancelled() => null,
+  };
+}
+
+/// Attaches [cache] to a read result so TooLarge and Unreadable can delete it.
+GpxPickOutcome gpxPickWithCache(GpxPickOutcome outcome, File? cache) {
+  if (cache == null) return outcome;
+  return switch (outcome) {
+    GpxPickReady(:final bytes) => GpxPickReady(bytes, cacheFile: cache),
+    GpxPickTooLarge() => GpxPickTooLarge(cacheFile: cache),
+    GpxPickUnreadable() => GpxPickUnreadable(cacheFile: cache),
+    GpxPickCancelled() => const GpxPickCancelled(),
+  };
 }

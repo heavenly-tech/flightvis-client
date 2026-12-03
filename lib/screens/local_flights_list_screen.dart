@@ -177,18 +177,48 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
     ).whenComplete(controller.dispose);
   }
 
-  void _openReplay(LocalFlight flight) {
+  Future<void> _openReplay(LocalFlight flight) async {
+    final opened = await widget.store.loadFlightForOpen(
+      flight.id,
+      bucket: widget.accountBucket,
+    );
+    if (!mounted) return;
+    final trackFlight = opened ?? flight;
     final l10n = context.pilotL10n;
-    unawaited(
-      pushFlightReplay(
-        context,
-        track: FlightReplayTrack.fromLocalFlight(flight),
-        title: flight.tail ?? l10n.localFlightNoTail,
-        baseUrl: widget.repo.prefs.baseUrl(),
-        tileProvider: widget.tileProvider,
-        globeControllerFactory: widget.replayGlobeControllerFactory,
-        isOnline: widget.replayIsOnline,
-        globeThrottleInterval: widget.globeThrottleInterval,
+    await pushFlightReplay(
+      context,
+      track: FlightReplayTrack.fromLocalFlight(trackFlight),
+      title: trackFlight.tail ?? l10n.localFlightNoTail,
+      baseUrl: widget.repo.prefs.baseUrl(),
+      tileProvider: widget.tileProvider,
+      globeControllerFactory: widget.replayGlobeControllerFactory,
+      isOnline: widget.replayIsOnline,
+      globeThrottleInterval: widget.globeThrottleInterval,
+    );
+  }
+
+  Future<void> _openDetail(LocalFlight flight) async {
+    final opened = await widget.store.loadFlightForOpen(
+      flight.id,
+      bucket: widget.accountBucket,
+    );
+    if (!mounted || opened == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder:
+            (_) => _LocalFlightDetailScreen(
+              repo: widget.repo,
+              store: widget.store,
+              storageBucket: widget.accountBucket,
+              flight: opened,
+              dateLabel: _formatDate(opened.startedAtMs),
+              tileProvider: widget.tileProvider,
+              gpxExporter: widget.gpxExporter,
+              globeThrottleInterval: widget.globeThrottleInterval,
+              replayGlobeControllerFactory: widget.replayGlobeControllerFactory,
+              replayIsOnline: widget.replayIsOnline,
+            ),
       ),
     );
   }
@@ -559,7 +589,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                       flight.tail ?? l10n.localFlightNoTail,
                                     ),
                                     subtitle: Text(
-                                      '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)} · ${flight.syncStatusLabel(l10n)}',
+                                      '${_formatDate(flight.startedAtMs)} · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.pointCount)} · ${flight.syncStatusLabel(l10n)}',
                                     ),
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -623,7 +653,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                           icon: const Icon(Icons.ios_share),
                                           onSelected: (value) {
                                             if (value == 'replay') {
-                                              _openReplay(flight);
+                                              unawaited(_openReplay(flight));
                                             } else if (value == 'export') {
                                               unawaited(_exportFlight(flight));
                                             }
@@ -651,35 +681,7 @@ class _LocalFlightsListScreenState extends State<LocalFlightsListScreen> {
                                         const Icon(Icons.chevron_right),
                                       ],
                                     ),
-                                    onTap:
-                                        () => Navigator.push(
-                                          context,
-                                          MaterialPageRoute<void>(
-                                            builder:
-                                                (_) => _LocalFlightDetailScreen(
-                                                  repo: widget.repo,
-                                                  store: widget.store,
-                                                  storageBucket:
-                                                      widget.accountBucket,
-                                                  flight: flight,
-                                                  dateLabel: _formatDate(
-                                                    flight.startedAtMs,
-                                                  ),
-                                                  tileProvider:
-                                                      widget.tileProvider,
-                                                  gpxExporter:
-                                                      widget.gpxExporter,
-                                                  globeThrottleInterval:
-                                                      widget
-                                                          .globeThrottleInterval,
-                                                  replayGlobeControllerFactory:
-                                                      widget
-                                                          .replayGlobeControllerFactory,
-                                                  replayIsOnline:
-                                                      widget.replayIsOnline,
-                                                ),
-                                          ),
-                                        ),
+                                    onTap: () => unawaited(_openDetail(flight)),
                                   ),
                                   Align(
                                     alignment: Alignment.centerRight,
@@ -756,7 +758,7 @@ class _LocalFlightDetailScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '$dateLabel · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.fixes.length)}',
+                '$dateLabel · ${l10n.localFlightDurationMinutes(flight.duration.inMinutes)} · ${l10n.localFlightPointsCount(flight.pointCount)}',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: 8),

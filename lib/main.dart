@@ -883,8 +883,9 @@ class _FlightVisAppState extends State<FlightVisApp>
     await _presentCheckinDeepLink(link);
   }
 
-  /// L-93: purge native durable queue, active flight tag, and prior-account
-  /// Dart upload queues on logout, session expiry, or account switch.
+  /// L-93: purge native durable queue, active flight tag, prior-account
+  /// Dart upload queues, and GPX import idempotency rows on logout, session
+  /// expiry, or account switch.
   Future<void> _clearL93AuthState({bool wipeDistress = false}) async {
     if (wipeDistress) {
       await widget.repo.distress.clearOnAuthReset();
@@ -905,6 +906,9 @@ class _FlightVisAppState extends State<FlightVisApp>
     } catch (_) {
       // Best-effort; path_provider may hang or fail in widget tests.
     }
+    try {
+      await widget.repo.prefs.clearGpxImportIdempotency();
+    } catch (_) {}
     if (widget.uploadQueue != null) {
       await clearFixUploadQueueCoordinated(
         queue: widget.uploadQueue!,

@@ -634,5 +634,15 @@
   "importGpxOpenLibrary": "Abrir en la biblioteca",
   "importGpxFailed": "No se pudo importar el vuelo. Inténtalo de nuevo.",
   "importGpxOpenFailed": "No se pudo abrir la biblioteca.",
+  "importGpxUuidConflict": "No se pudo importar el archivo: ese identificador ya está en uso. Inténtalo de nuevo.",
+  "importGpxForbidden": "No tienes permiso para importar este archivo.",
+  "importGpxRateLimited": "Estás enviando archivos demasiado rápido. Espera un momento e inténtalo de nuevo.",
+  "importGpxLocalSaveFailed": "No se pudo guardar la copia en este dispositivo. El vuelo quedó en tu cuenta.",
+  "importGpxLocalQuota": "No tienes espacio para otra copia en este dispositivo (límite de {maxMb} MB). El vuelo quedó en tu cuenta.",
+  "@importGpxLocalQuota": {
+    "placeholders": {
+      "maxMb": {"type": "int"}
+    }
+  },
   "@@locale": "es"
 }

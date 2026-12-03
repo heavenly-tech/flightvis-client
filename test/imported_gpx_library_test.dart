@@ -16,6 +16,7 @@ import 'package:flight_vis/services/gpx_document_picker.dart';
 import 'package:flight_vis/services/gpx_import_limits.dart';
 import 'package:flight_vis/services/gpx_user_import.dart';
 import 'package:flight_vis/services/imported_gpx_library.dart';
+import 'package:flight_vis/storage/imported_gpx_quota.dart';
 import 'package:flight_vis/services/local_gpx_export.dart';
 import 'package:flight_vis/services/stored_track.dart';
 import 'package:flight_vis/storage/gpx_import_idempotency_store.dart';
@@ -66,14 +67,19 @@ void main() {
         bytes: bytes,
         bucket: _bucket,
       ),
-      isTrue,
+      ImportedGpxWrite.saved,
     );
     final listed = await store.listFlights(bucket: _bucket);
     expect(listed, hasLength(1));
     expect(listed.single.tail, 'CC-DEMO');
     expect(listed.single.flightUuid, _uuid);
-    expect(listed.single.fixes, hasLength(2));
-    expect(listed.single.fixes.first.latitude, -33.45);
+    expect(listed.single.fixes, isEmpty);
+    expect(listed.single.trackDeferred, isTrue);
+    expect(listed.single.pointCount, 2);
+    expect(listed.single.duration, const Duration(minutes: 5));
+    final opened = await store.loadFlightForOpen(_flightId, bucket: _bucket);
+    expect(opened!.fixes, hasLength(2));
+    expect(opened.fixes.first.latitude, -33.45);
     expect(await gpxFile(temp, _bucket, _flightId).readAsBytes(), bytes);
 
     final track = await LocalGpxExport().loadTrack(
@@ -84,7 +90,7 @@ void main() {
     expect(track.originalGpxXml, _gpx);
     expect(utf8.encode(track.bytesForExport()!), bytes);
 
-    final replay = FlightReplayTrack.fromLocalFlight(listed.single);
+    final replay = FlightReplayTrack.fromLocalFlight(opened);
     expect(replay, isNotNull);
     expect(replay!.samples, hasLength(2));
     expect(replay.samples.first.latitude, -33.45);
@@ -101,7 +107,7 @@ void main() {
         bytes: bytes,
         bucket: _bucket,
       ),
-      isTrue,
+      ImportedGpxWrite.saved,
     );
     expect(await store.listFlights(bucket: _bucket), hasLength(1));
     expect((await store.listFlights(bucket: _bucket)).single.id, _otherId);
@@ -153,7 +159,7 @@ void main() {
         bytes: tooBig,
         bucket: _bucket,
       ),
-      isFalse,
+      ImportedGpxWrite.rejected,
     );
     expect(await store.listFlights(bucket: _bucket), isEmpty);
 
@@ -267,12 +273,14 @@ void main() {
     await tester.tap(
       find.byKey(FlightVisTestKeys.localFlightReplay(_flightId)),
     );
+    await _flushRealAsync(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(FlightVisTestKeys.replayScreen), findsOneWidget);
     expect(find.text('CC-DEMO'), findsWidgets);
-    final replay = FlightReplayTrack.fromLocalFlight(
-      (await store.getFlight(_flightId, bucket: _bucket))!,
+    final opened = await tester.runAsync(
+      () => store.loadFlightForOpen(_flightId, bucket: _bucket),
     );
+    final replay = FlightReplayTrack.fromLocalFlight(opened!);
     expect(replay!.samples, hasLength(2));
     expect(replay.samples.first.latitude, -33.45);
 
@@ -336,7 +344,7 @@ void main() {
     await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
     await _flushRealAsync(tester);
     await tester.pump();
-    expect(find.text('Este vuelo ya estaba importado'), findsOneWidget);
+    expect(find.textContaining('identificador ya está en uso'), findsOneWidget);
     expect(find.text('CC-DEMO'), findsNothing);
     expect(await store.listFlights(bucket: _bucket), isEmpty);
   });

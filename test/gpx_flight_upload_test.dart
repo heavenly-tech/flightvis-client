@@ -41,7 +41,8 @@ void main() {
         expect(request.url.path, FlightVisApiPaths.meFlightsImport);
         expect(request.headers['X-Flight-Uuid'], uuid);
         expect(request.headers['X-Flight-Tail'], 'CC-U1');
-        expect(request.headers.containsKey('Authorization'), isTrue);
+        expect(request.headers.containsKey('Authorization'), isFalse);
+        expect(request.headers['Cookie'], contains('fv_club_session=s'));
         expect(request.body, isNot(contains('Bearer')));
         expect(request.body, contains('<fv:aircraftId>CC-U1</fv:aircraftId>'));
         importCount++;
