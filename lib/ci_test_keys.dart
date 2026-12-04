@@ -10,6 +10,7 @@ abstract final class FlightVisTestKeys {
   static const hubLocalFlights = ValueKey<String>(
     'flightvis_hub_local_flights',
   );
+  static const hubUpdates = ValueKey<String>('flightvis_hub_updates');
   static const hubVersionFooter = ValueKey<String>(
     'flightvis_hub_version_footer',
   );

@@ -653,5 +653,66 @@
       "maxMb": {"type": "int"},
       "maxCount": {"type": "int"}
     }
-  }
+  },
+  "updateScreenTitle": "Update",
+  "updateCheckButton": "Check for updates",
+  "updateInstalledVersion": "Installed version: v{version} ({buildNumber})",
+  "@updateInstalledVersion": {
+    "placeholders": {
+      "version": {"type": "String"},
+      "buildNumber": {"type": "String"}
+    }
+  },
+  "updateUnknownVersion": "Installed version: unknown",
+  "updateUpToDate": "Your app is up to date.",
+  "updateAvailableVersion": "New version available: v{version}",
+  "@updateAvailableVersion": {
+    "placeholders": {
+      "version": {"type": "String"}
+    }
+  },
+  "updateSizeMiB": "Size: {mib} MiB",
+  "@updateSizeMiB": {
+    "placeholders": {
+      "mib": {"type": "String"}
+    }
+  },
+  "updateDownloadApkButton": "Download APK",
+  "updateNowButton": "Update now",
+  "updateNoChecksumHelper": "Cannot verify file integrity without a checksum.",
+  "updatePermissionDialogTitle": "Permission required",
+  "updatePermissionDialogBody": "To install updates, you need to allow the app to install apps from unknown sources.",
+  "updatePermissionOpenSettings": "Open settings",
+  "updateCancelButton": "Cancel",
+  "updateDownloadingPercent": "Downloading... {percent}%",
+  "@updateDownloadingPercent": {
+    "placeholders": {
+      "percent": {"type": "int"}
+    }
+  },
+  "updateDownloadingMiB": "Downloading... {mib} MiB",
+  "@updateDownloadingMiB": {
+    "placeholders": {
+      "mib": {"type": "String"}
+    }
+  },
+  "updateInstallerLaunched": "APK installer launched. Complete the installation in the installer.",
+  "updateOpenBrowserFailed": "Failed to open browser.",
+  "updateErrorOffline": "No internet connection.",
+  "updateErrorHttp": "Server error (code {code}).",
+  "@updateErrorHttp": {
+    "placeholders": {
+      "code": {"type": "int"}
+    }
+  },
+  "updateErrorMalformed": "Server data is malformed.",
+  "updateErrorInvalidUrl": "APK URL is invalid.",
+  "updateErrorNoChecksum": "Cannot verify file integrity without a checksum.",
+  "updateErrorChecksum": "File checksum does not match.",
+  "updateErrorSize": "File size does not match.",
+  "updateCancelled": "Download cancelled.",
+  "updateErrorStorage": "Not enough storage space.",
+  "updateInstallFailed": "Could not open the Android installer. Try again.",
+  "updateHubTitle": "Updates",
+  "updateHubSubtitle": "Check for and install the latest app version"
 }
