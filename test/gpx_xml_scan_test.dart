@@ -123,10 +123,11 @@ void main() {
     },
   );
 
-  test('25 MiB and 200000 points are the caps', () {
-    expect(GpxImportLimits.maxBytes, 25 * 1024 * 1024);
-    expect(gpxXmlMaxPoints, 200000);
-    expect(gpxXmlMaxPoints, greaterThanOrEqualTo(150000));
+  test('50 MiB and 500000 points are the caps', () {
+    expect(GpxImportLimits.maxBytes, 50 * 1024 * 1024);
+    expect(GpxImportLimits.maxBytes, 52428800);
+    expect(gpxXmlMaxPoints, 500000);
+    expect(gpxXmlMaxPoints, greaterThanOrEqualTo(400000));
     expect(gpxXmlMaxDepth, 64);
     expect(gpxXmlMaxAttributeChars, 512 * 1024);
     expect(gpxXmlMaxTextChars, 8 * 1024 * 1024);
@@ -312,10 +313,10 @@ void main() {
     expect(scanGpxXml(exactPi).failure, isNull);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  test('a synthetic 150k-point flight under 25 MiB parses', () {
-    const points = 150000;
+  test('a synthetic flight above 25 MiB and at or under 50 MiB parses', () {
+    const points = 250000;
     final bytes = _longFlight(points);
-    expect(bytes.length, greaterThan(20 * 1024 * 1024));
+    expect(bytes.length, greaterThan(25 * 1024 * 1024));
     expect(bytes.length, lessThanOrEqualTo(GpxImportLimits.maxBytes));
     expect(GpxDocumentCheck.validate(bytes), isNull);
     final track = importedTrackFromGpxBytes(bytes);
@@ -327,7 +328,7 @@ void main() {
     expect(GpxDocumentCheck.validate(over), GpxCheckFailure.oversize);
     expect(
       gpxImportMessageForCheck(AppLocalizationsEs(), GpxCheckFailure.oversize),
-      'El archivo es demasiado grande (máx. 25 MB)',
+      'El archivo es demasiado grande (máx. 50 MB)',
     );
   }, timeout: const Timeout(Duration(minutes: 2)));
 }
@@ -345,9 +346,10 @@ String paddedPastCap(int length) {
   return ' ${'x' * length}';
 }
 
-/// 150_000 points at 5 Hz (8 h 20 min) with ele, time, speed, and course.
+/// Points at 5 Hz with ele, time, speed, and course.
 ///
-/// Built in the test. Not a committed fixture. Stays under 25 MiB.
+/// Built in the test. Not a committed fixture. A 250_000-point log is above
+/// the old 25 MiB cap and at or under 50 MiB.
 List<int> _longFlight(int count) {
   final buf = StringBuffer()
     ..write('<?xml version="1.0" encoding="UTF-8"?>')
@@ -381,7 +383,7 @@ String _three(int value) => value.toString().padLeft(3, '0');
 String _pathological() {
   // ~10 MiB: a long comment, a large attribute, deep-but-legal nesting, and
   // many tiny points. The comment and attribute dominate the byte count so
-  // the point list stays well under the 200000 cap.
+  // the point list stays well under the 500000 cap.
   final buf = StringBuffer('<?xml version="1.0"?><gpx version="1.1" note="');
   buf.write('n' * (512 * 1024));
   buf.write('">');

@@ -7,9 +7,10 @@ import 'gpx_import_limits.dart';
 
 /// GPX points kept by the streaming parser.
 ///
-/// 8 hours at 5 Hz is 144_000 points. 200_000 leaves a little room for a
-/// denser log and still rejects an unbounded point list.
-const int gpxXmlMaxPoints = 200000;
+/// A 50 MiB track with latitude, longitude, and a few fields per point is
+/// about 400_000 points. 500_000 fits that log and still rejects an
+/// unbounded point list.
+const int gpxXmlMaxPoints = 500000;
 
 /// Nesting limit. Deeper documents are rejected without walking the rest.
 ///
@@ -21,14 +22,17 @@ const int gpxXmlMaxDepth = 64;
 ///
 /// Per-point extension attributes are short. 512 KiB is the parser stress
 /// document's metadata attribute: large enough for that file, far above a
-/// flight log, and well under the file cap.
+/// flight log, and well under the 50 MiB file cap. One attribute does not
+/// grow with the file.
 const int gpxXmlMaxAttributeChars = 512 * 1024;
 
 /// Longest single text, CDATA, comment, or processing-instruction value.
 ///
-/// Per-point extension text is a few dozen characters. 8 MiB is the parser
-/// stress document's comment: finite, under the 25 MiB file cap, and enough
-/// for that document.
+/// Per-point extension text is a few dozen characters. 8 MiB stays the
+/// stress-document comment size. One text, CDATA, comment, or processing
+/// instruction value does not grow with the file: the 50 MiB cap is the sum
+/// of many small nodes, and the markup guard still stops at this bound
+/// before [parseEvents] reads the rest of the token.
 const int gpxXmlMaxTextChars = 8 * 1024 * 1024;
 
 /// Longest element or attribute name, in characters.
