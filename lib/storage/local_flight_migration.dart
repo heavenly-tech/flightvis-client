@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import '../api/flight_vis_client.dart';
 import '../models/import_flight_result.dart';
@@ -161,6 +164,8 @@ abstract final class LocalFlightMigration {
     uploadBytes,
     String? Function()? activeAccountBucket,
     GpxImportIdempotencyStore? guestIdempotency,
+    Future<void> Function(LocalFlight flight, String storageBucket)?
+    enqueuePendingUpload,
   }) async {
     if (!_isSignedInAccountBucket(accountBucket) || flightIds.isEmpty) {
       return 0;
@@ -227,6 +232,7 @@ abstract final class LocalFlightMigration {
         flight: flight,
         uploadBytes: uploadBytes,
         activeAccountBucket: activeAccountBucket,
+        enqueuePendingUpload: enqueuePendingUpload,
       );
       if (stop) return moved;
     }
@@ -263,6 +269,8 @@ abstract final class LocalFlightMigration {
     })
     uploadBytes,
     String? Function()? activeAccountBucket,
+    Future<void> Function(LocalFlight flight, String storageBucket)?
+    enqueuePendingUpload,
   }) async {
     if (!_adoptionStillBound(accountBucket, activeAccountBucket)) return true;
     final pending = flight.copyWith(
@@ -327,6 +335,10 @@ abstract final class LocalFlightMigration {
         bucket: accountBucket,
       );
     } on FlightVisException catch (error) {
+      if (error.statusCode == 429 || error.statusCode == 503) {
+        await enqueuePendingUpload?.call(pending, accountBucket);
+        return false;
+      }
       final code = _importErrorCode(error);
       await _markMovedUpload(
         store,
@@ -335,6 +347,12 @@ abstract final class LocalFlightMigration {
         permanent: _permanentImportFailure(error),
         reason: code,
       );
+    } on SocketException {
+      await enqueuePendingUpload?.call(pending, accountBucket);
+      return false;
+    } on http.ClientException {
+      await enqueuePendingUpload?.call(pending, accountBucket);
+      return false;
     } catch (_) {
       await _markMovedUpload(
         store,

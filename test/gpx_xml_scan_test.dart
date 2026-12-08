@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:flight_vis/l10n/app_localizations_es.dart';
 import 'package:flight_vis/map/flight_replay_track.dart';
 import 'package:flight_vis/map/globe_bridge.dart';
 import 'package:flight_vis/services/gpx_document_check.dart';
 import 'package:flight_vis/services/gpx_import_limits.dart';
+import 'package:flight_vis/services/gpx_import_messages.dart';
 import 'package:flight_vis/services/gpx_xml_scan.dart';
+import 'package:flight_vis/storage/imported_gpx_parse.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -119,9 +123,17 @@ void main() {
     },
   );
 
-  test('10 MiB and 200000 points are the caps', () {
-    expect(GpxImportLimits.maxBytes, 10 * 1024 * 1024);
-    expect(gpxXmlMaxPoints, 200000);
+  test('50 MiB and 500000 points are the caps', () {
+    expect(GpxImportLimits.maxBytes, 50 * 1024 * 1024);
+    expect(GpxImportLimits.maxBytes, 52428800);
+    expect(gpxXmlMaxPoints, 500000);
+    expect(gpxXmlMaxPoints, greaterThanOrEqualTo(400000));
+    expect(gpxXmlMaxDepth, 64);
+    expect(gpxXmlMaxAttributeChars, 512 * 1024);
+    expect(gpxXmlMaxTextChars, 8 * 1024 * 1024);
+    expect(gpxXmlMaxNameChars, 256);
+    expect(gpxXmlMaxPiTargetChars, 256);
+    expect(gpxXmlMaxAttributes, 64);
     final over = paddedPastCap(GpxImportLimits.maxBytes + 1);
     expect(scanGpxXml(over).failure, GpxScanFailure.oversize);
     expect(
@@ -186,6 +198,139 @@ void main() {
     expect(gaps.length, greaterThan(2));
     expect(maxGapMs, lessThan(2000));
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('a multibyte UTF-8 name decodes as one string', () {
+    const boundary = 256 * 1024;
+    const prefix = '<gpx><name>';
+    final pad = boundary - prefix.length - 1;
+    final xml = '$prefix${'a' * pad}ñ</name><trkpt lat="1" lon="2"/></gpx>';
+    final bytes = utf8.encode(xml);
+    expect(bytes[boundary - 1], 0xC3);
+    expect(bytes[boundary], 0xB1);
+    final scan = scanGpxXmlBytes(bytes);
+    expect(scan.failure, isNull);
+    expect(scan.trackName, contains('ñ'));
+    expect(scan.points, hasLength(1));
+  });
+
+  test('a node past the attribute or text cap is rejected', () {
+    final attribute = 'n' * (gpxXmlMaxAttributeChars + 1);
+    expect(
+      scanGpxXml('<gpx note="$attribute"><trkpt lat="0" lon="0"/></gpx>')
+          .failure,
+      GpxScanFailure.notXml,
+    );
+    final text = 'c' * (gpxXmlMaxTextChars + 1);
+    expect(
+      scanGpxXml('<gpx><!--$text--><trkpt lat="0" lon="0"/></gpx>').failure,
+      GpxScanFailure.notXml,
+    );
+    expect(
+      scanGpxXml(
+        '<gpx><!--${'c' * gpxXmlMaxTextChars}--><trkpt lat="0" lon="0"/></gpx>',
+      ).failure,
+      isNull,
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('an 8 MiB text node is rejected at import and on open', () {
+    final text = 't' * (gpxXmlMaxTextChars + 1);
+    final bytes = utf8.encode(
+      '<gpx><name>$text</name><trkpt lat="0" lon="0"/></gpx>',
+    );
+    expect(bytes.length, lessThanOrEqualTo(GpxImportLimits.maxBytes));
+    final clock = Stopwatch()..start();
+    expect(GpxDocumentCheck.validate(bytes), GpxCheckFailure.notXml);
+    expect(importedTrackFromGpxBytes(bytes), isNull);
+    final elapsedMs = clock.elapsedMilliseconds;
+    // ignore: avoid_print
+    print('GPX_HOSTILE textNode ms=$elapsedMs');
+    expect(elapsedMs, lessThan(3000));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('hostile tokens are rejected within a few seconds', () {
+    const huge = 24 * 1024 * 1024;
+    final filler = 'a' * huge;
+    final cases = <String, String>{
+      'elementName': '<$filler>',
+      'attributeName': '<gpx $filler="1"/>',
+      'piTarget': '<?$filler?>',
+      'doctype': '<!DOCTYPE $filler>',
+      'unterminatedName': '<$filler',
+      'unterminatedValue': '<gpx note="$filler',
+    };
+    cases.forEach((label, xml) {
+      final bytes = utf8.encode(xml);
+      expect(bytes.length, lessThanOrEqualTo(GpxImportLimits.maxBytes));
+      final clock = Stopwatch()..start();
+      final failure = scanGpxXml(xml).failure;
+      final stringMs = clock.elapsedMilliseconds;
+      clock
+        ..reset()
+        ..start();
+      final bytesFailure = scanGpxXmlBytes(bytes).failure;
+      final bytesMs = clock.elapsedMilliseconds;
+      // ignore: avoid_print
+      print(
+        'GPX_HOSTILE $label stringMs=$stringMs bytesMs=$bytesMs '
+        'failure=$failure bytesFailure=$bytesFailure',
+      );
+      final expected = label == 'doctype'
+          ? GpxScanFailure.doctype
+          : GpxScanFailure.notXml;
+      expect(failure, expected);
+      expect(bytesFailure, expected);
+      expect(stringMs, lessThan(3000));
+      expect(bytesMs, lessThan(3000));
+    });
+
+    final many = StringBuffer('<gpx');
+    for (var i = 0; i < gpxXmlMaxAttributes + 1; i++) {
+      many.write(' a$i="1"');
+    }
+    many.write('><trkpt lat="0" lon="0"/></gpx>');
+    final manyClock = Stopwatch()..start();
+    expect(scanGpxXml(many.toString()).failure, GpxScanFailure.notXml);
+    final manyMs = manyClock.elapsedMilliseconds;
+    // ignore: avoid_print
+    print('GPX_HOSTILE manyAttributes ms=$manyMs');
+    expect(manyMs, lessThan(3000));
+
+    final exactName = '<${'n' * gpxXmlMaxNameChars}/>';
+    expect(scanGpxXml(exactName).failure, isNull);
+    expect(
+      scanGpxXml('<${'n' * (gpxXmlMaxNameChars + 1)}/>').failure,
+      GpxScanFailure.notXml,
+    );
+    final exactAttrs = StringBuffer('<gpx');
+    for (var i = 0; i < gpxXmlMaxAttributes; i++) {
+      exactAttrs.write(' a$i="1"');
+    }
+    exactAttrs.write('><trkpt lat="0" lon="0"/></gpx>');
+    expect(scanGpxXml(exactAttrs.toString()).failure, isNull);
+    final exactPi =
+        '<?${'p' * gpxXmlMaxPiTargetChars}?><gpx><trkpt lat="0" lon="0"/></gpx>';
+    expect(scanGpxXml(exactPi).failure, isNull);
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('a synthetic flight above 25 MiB and at or under 50 MiB parses', () {
+    const points = 250000;
+    final bytes = _longFlight(points);
+    expect(bytes.length, greaterThan(25 * 1024 * 1024));
+    expect(bytes.length, lessThanOrEqualTo(GpxImportLimits.maxBytes));
+    expect(GpxDocumentCheck.validate(bytes), isNull);
+    final track = importedTrackFromGpxBytes(bytes);
+    expect(track, isNotNull);
+    expect(track!.fixes, hasLength(points));
+    expect(track.fixes.first.latitude, closeTo(-33.45, 0.001));
+    expect(track.fixes.last.latitude, isNot(track.fixes.first.latitude));
+    final over = Uint8List(GpxImportLimits.maxBytes + 1);
+    expect(GpxDocumentCheck.validate(over), GpxCheckFailure.oversize);
+    expect(
+      gpxImportMessageForCheck(AppLocalizationsEs(), GpxCheckFailure.oversize),
+      'El archivo es demasiado grande (máx. 50 MB)',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }
 
 String _points(int count) {
@@ -201,10 +346,44 @@ String paddedPastCap(int length) {
   return ' ${'x' * length}';
 }
 
+/// Points at 5 Hz with ele, time, speed, and course.
+///
+/// Built in the test. Not a committed fixture. A 250_000-point log is above
+/// the old 25 MiB cap and at or under 50 MiB.
+List<int> _longFlight(int count) {
+  final buf = StringBuffer()
+    ..write('<?xml version="1.0" encoding="UTF-8"?>')
+    ..write('<gpx version="1.1" creator="flightvis-test">')
+    ..write('<trk><name>SYNTH</name><trkseg>');
+  for (var i = 0; i < count; i++) {
+    final totalSeconds = (i * 200) ~/ 1000;
+    final millis = (i * 200) % 1000;
+    final hour = 12 + totalSeconds ~/ 3600;
+    final minute = (totalSeconds ~/ 60) % 60;
+    final second = totalSeconds % 60;
+    final lat = (-33.45 + (i % 5000) / 100000).toStringAsFixed(5);
+    final lon = (-70.66 + (i % 5000) / 100000).toStringAsFixed(5);
+    buf.write(
+      '<trkpt lat="$lat" lon="$lon">'
+      '<ele>120.5</ele>'
+      '<time>2024-06-01T${_two(hour)}:${_two(minute)}:${_two(second)}.'
+      '${_three(millis)}Z</time>'
+      '<extensions><speed>12.5</speed><course>180</course></extensions>'
+      '</trkpt>',
+    );
+  }
+  buf.write('</trkseg></trk></gpx>');
+  return utf8.encode(buf.toString());
+}
+
+String _two(int value) => value.toString().padLeft(2, '0');
+
+String _three(int value) => value.toString().padLeft(3, '0');
+
 String _pathological() {
   // ~10 MiB: a long comment, a large attribute, deep-but-legal nesting, and
   // many tiny points. The comment and attribute dominate the byte count so
-  // the point list stays well under the 200000 cap.
+  // the point list stays well under the 500000 cap.
   final buf = StringBuffer('<?xml version="1.0"?><gpx version="1.1" note="');
   buf.write('n' * (512 * 1024));
   buf.write('">');

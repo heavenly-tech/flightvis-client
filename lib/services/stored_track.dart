@@ -2,6 +2,7 @@ import '../map/own_trail_buffer.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
 import '../storage/gpx_flight_codec.dart';
+import 'off_ui.dart';
 
 /// A flight track kept on the device, whatever put it there.
 ///
@@ -79,7 +80,64 @@ class StoredTrack {
   /// GPX to write, or null when there is no local track.
   ///
   /// Internal account, club, server, and upload fields are not included.
+  /// After [prepareExport], this returns that single redacted document.
   String? bytesForExport() {
+    final prepared = _preparedExports[this];
+    if (prepared != null) return prepared.xml;
+    return _exportXmlUncached();
+  }
+
+  /// True when [bytesForExport] has a document.
+  ///
+  /// After [prepareExport], this reads the cached document and does not redact
+  /// again.
+  bool get hasLocalTrack {
+    final prepared = _preparedExports[this];
+    if (prepared != null) return prepared.xml != null;
+    return _exportXmlUncached() != null;
+  }
+
+  /// Redacts the export document once, off the UI isolate.
+  ///
+  /// [hasLocalTrack] and [bytesForExport] reuse that result. A second call
+  /// does not redact again.
+  Future<void> prepareExport() {
+    final existing = _exportPrepare[this];
+    if (existing != null) return existing;
+    final run = _prepareExportBody();
+    _exportPrepare[this] = run;
+    return run;
+  }
+
+  Future<void> _prepareExportBody() async {
+    final original = originalGpxXml;
+    if (original != null && gpxDocumentHasPoints(original)) {
+      final xml = await runOffUi(() => GpxFlightCodec.redactForExport(original));
+      _rememberExport(xml);
+      return;
+    }
+    final stored = storedGpxXml;
+    if (stored != null && gpxDocumentHasPoints(stored)) {
+      final xml = await runOffUi(() => GpxFlightCodec.redactForExport(stored));
+      _rememberExport(xml);
+      return;
+    }
+    if (fixes.isEmpty) {
+      _rememberExport(null);
+      return;
+    }
+    final flight = _sourceFlight();
+    final xml = await runOffUi(
+      () => GpxFlightCodec.encode(flight, mode: GpxEncodeMode.export),
+    );
+    _rememberExport(xml);
+  }
+
+  void _rememberExport(String? xml) {
+    _preparedExports[this] = _PreparedExport(xml);
+  }
+
+  String? _exportXmlUncached() {
     final original = originalGpxXml;
     if (original != null && gpxDocumentHasPoints(original)) {
       return GpxFlightCodec.redactForExport(original);
@@ -93,8 +151,6 @@ class StoredTrack {
     }
     return null;
   }
-
-  bool get hasLocalTrack => bytesForExport() != null;
 
   LocalFlight _sourceFlight() {
     final base = flight;
@@ -123,6 +179,15 @@ bool flightIsServerSynced(LocalFlight flight) {
   if (server != null && server.isNotEmpty) return true;
   final remote = flight.remoteFlightId?.trim();
   return remote != null && remote.isNotEmpty;
+}
+
+final Expando<Future<void>> _exportPrepare = Expando<Future<void>>();
+final Expando<_PreparedExport> _preparedExports = Expando<_PreparedExport>();
+
+class _PreparedExport {
+  const _PreparedExport(this.xml);
+
+  final String? xml;
 }
 
 /// True when [xml] contains at least one GPX point element.

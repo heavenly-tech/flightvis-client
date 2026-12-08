@@ -62,6 +62,7 @@ Future<void> promptLocalFlightGpxExport({
       store: store,
       storageBucket: storageBucket,
     );
+    await track.prepareExport();
   } catch (_) {
     if (!context.mounted) return;
     messenger.showSnackBar(
