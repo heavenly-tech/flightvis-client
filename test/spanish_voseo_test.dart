@@ -198,7 +198,7 @@ void main() {
   group('usted detector examples', () {
     test('flags common usted imperatives and possessives', () {
       for (final sample in [
-        'Use passkey para entrar.',
+        'Use el enlace mágico para entrar.',
         'Escanee el QR del club.',
         'Inicie sesión para guardar historial.',
         'Pegue el código aquí.',
@@ -224,7 +224,7 @@ void main() {
 
     test('allows es-CL tú copy and third-person subjects', () {
       for (final sample in [
-        'Usa passkey, enlace mágico o contraseña. También puedes continuar sin iniciar sesión.',
+        'Usa enlace mágico o contraseña. También puedes continuar sin iniciar sesión.',
         'Escanea el QR de la pantalla del club',
         'Elige matrícula y visibilidad, luego comienza',
         'Selecciona una matrícula.',
@@ -249,10 +249,10 @@ void main() {
       expect(findSpanishAnglicismViolations('Tokens inválidos'), isNotEmpty);
     });
 
-    test('allows passkey and Spanish replacements', () {
+    test('allows Spanish replacements for forbidden anglicisms', () {
       expect(
         findSpanishAnglicismViolations(
-          'Usa passkey, escanea el QR de registro, guarda el código y comienza el seguimiento.',
+          'Escanea el QR de registro, guarda el código y comienza el seguimiento.',
         ),
         isEmpty,
       );

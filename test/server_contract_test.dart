@@ -26,8 +26,6 @@ void main() {
     expect(magicSend['path'], FlightVisApiPaths.authMagicSend);
     expect(routes.containsKey('POST ${FlightVisApiPaths.authMagicSend}'), isTrue);
     expect(routes.containsKey('POST ${FlightVisApiPaths.authMagicComplete}'), isTrue);
-    expect(routes.containsKey('POST ${FlightVisApiPaths.passkeyLoginOptions}'), isTrue);
-    expect(routes.containsKey('POST ${FlightVisApiPaths.passkeyLoginVerify}'), isTrue);
     expect(routes.containsKey('POST ${FlightVisApiPaths.devicesAnonymous}'), isTrue);
     expect(routes.containsKey('POST ${FlightVisApiPaths.clubAuthClaim}'), isTrue);
     expect(routes.containsKey('GET /api/c/{slug}/q/{token}/landing'), isTrue);

@@ -111,32 +111,6 @@ Future<void> main() async {
       continue;
     }
 
-    if (method == 'POST' && path == '/api/auth/passkey/login/options') {
-      await jsonResponse(200, {
-        'nonce': 'ci-nonce',
-        'publicKey': {
-          'challenge': 'dGVzdA',
-          'timeout': 60000,
-          'rpId': 'flight.heavenly.cl',
-          'userVerification': 'preferred',
-        },
-      });
-      continue;
-    }
-
-    if (method == 'POST' && path == '/api/auth/passkey/login/verify') {
-      await jsonResponse(200, {
-        'ok': true,
-        'pilot': {
-          'id': 'p1',
-          'name': 'Demo Pilot',
-          'email': 'pilot@demo.test',
-          'status': 'approved',
-          'role': 'pilot',
-        },
-      }, cookie: session);
-      continue;
-    }
 
     if (method == 'POST' && path == '/api/club/login') {
       final raw = await utf8.decoder.bind(request).join();
