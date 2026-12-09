@@ -786,8 +786,6 @@ class FlightVisClient {
        _personalDeviceToken = personalDeviceToken,
        _clubSlug = clubSlug;
 
-  static const passkeyRpId = 'flight.heavenly.cl';
-
   String baseUrl;
   final http.Client _http;
   String? _sessionId;
@@ -1335,43 +1333,6 @@ class FlightVisClient {
     final me = await meProfile();
     if (me != null) return me;
     throw FlightVisException('magic link login failed');
-  }
-
-  Future<Map<String, dynamic>> passkeyLoginBegin(String email) async {
-    final response = await _http.post(
-      _uri(FlightVisApiPaths.passkeyLoginOptions),
-      headers: _headers(jsonBody: true),
-      body: jsonEncode({'email': email.trim()}),
-    );
-    if (response.statusCode != 200) _throwForError(response);
-    return _decodeJson(response);
-  }
-
-  Future<PilotProfile> passkeyLoginFinish({
-    required String nonce,
-    required Map<String, dynamic> credential,
-  }) async {
-    final response = await _http.post(
-      _uri(FlightVisApiPaths.passkeyLoginVerify),
-      headers: _headers(jsonBody: true),
-      body: jsonEncode({'nonce': nonce, 'credential': credential}),
-    );
-    if (response.statusCode != 200) _throwForError(response);
-    final session = _sessionFromResponse(response);
-    if (session != null) _sessionId = session;
-    final body = _decodeJson(response);
-    final pilot = body['pilot'];
-    if (pilot is Map<String, dynamic>) {
-      return PilotProfile.fromJson(
-        pilot,
-        emailVerified: body['email_verified'] == true,
-      );
-    }
-    final me = await meProfile();
-    if (me == null) {
-      throw FlightVisException('passkey login failed');
-    }
-    return me;
   }
 
   Future<CheckinResult> checkin(

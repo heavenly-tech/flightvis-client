@@ -376,7 +376,7 @@ final RegExp spanishUstedModals = RegExp(
   unicode: true,
 );
 
-/// Forbidden anglicisms in Spanish UI values (passkey is intentionally allowed).
+/// Forbidden anglicisms in Spanish UI values.
 final RegExp spanishAnglicisms = RegExp(
   r'\b(?:check-?in|tracking|tokens?)\b',
   caseSensitive: false,

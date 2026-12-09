@@ -7,8 +7,6 @@ abstract final class FlightVisApiPaths {
   /// Client contract aliases (I-5) — mounted via `contract_router` on the server.
   static const authMagicSend = '/api/auth/magic/send';
   static const authMagicComplete = '/api/auth/magic/complete';
-  static const passkeyLoginOptions = '/api/auth/passkey/login/options';
-  static const passkeyLoginVerify = '/api/auth/passkey/login/verify';
   static const devicesAnonymous = '/api/devices/anonymous';
   static const clubAuthClaim = '/api/club/auth/claim';
 

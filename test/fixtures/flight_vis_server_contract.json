@@ -9,14 +9,6 @@
       "request": { "token": "string", "slug": "optional string" },
       "response": { "ok": true, "pilot": {} }
     },
-    "POST /api/auth/passkey/login/options": {
-      "request": { "email": "string" },
-      "response": { "publicKey": {}, "nonce": "string" }
-    },
-    "POST /api/auth/passkey/login/verify": {
-      "request": { "nonce": "string", "credential": {} },
-      "response": { "ok": true, "pilot": {} }
-    },
     "POST /api/devices/anonymous": {
       "request": { "name": "optional string" },
       "response": { "ok": true, "pilot": {} }
