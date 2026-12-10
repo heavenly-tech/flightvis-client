@@ -713,6 +713,7 @@
   "updateCancelled": "Download cancelled.",
   "updateErrorStorage": "Not enough storage space.",
   "updateInstallFailed": "Could not open the Android installer. Try again.",
+  "updateVerificationFailed": "We couldn't verify the update. Try downloading it again later.",
   "updateHubTitle": "Updates",
   "updateHubSubtitle": "Check for and install the latest app version"
 }
