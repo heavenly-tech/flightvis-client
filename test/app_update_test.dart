@@ -85,6 +85,15 @@ void main() {
     service.close();
   });
 
+  group('download caps', () {
+    test('effectiveApkDownloadCap respects 300 MiB hard ceiling', () {
+      const cap = AppUpdateService.defaultMaxApkBytes;
+      expect(effectiveApkDownloadCap(declaredSize: 1024, maxApkBytes: cap), 1024);
+      expect(effectiveApkDownloadCap(declaredSize: cap + 1, maxApkBytes: cap), cap);
+      expect(effectiveApkDownloadCap(maxApkBytes: cap), cap);
+    });
+  });
+
   group('version comparison', () {
     test('parseInstalledBuild', () {
       expect(parseInstalledBuild('12'), 12);
@@ -409,6 +418,32 @@ void main() {
         service.downloadAndVerify(bigger),
         _throwsFailure(AppUpdateFailure.sizeMismatch),
       );
+      expect(await updateFiles(), isEmpty);
+    });
+
+    test('download exceeds hard cap even when metadata claims more', () async {
+      const smallCap = 1024;
+      final hugeRelease = AppRelease.parse(
+        _json(
+          versionCode: 13,
+          size: smallCap + 512,
+          sha256: sha256.convert(Uint8List.fromList(List.filled(smallCap + 512, 9))).toString(),
+        ),
+        origin: origin,
+      );
+      final oversized = Uint8List.fromList(List<int>.filled(smallCap + 1, 9));
+      final fake = _FakeClient((request) async => _resp(200, bytes: oversized));
+      final capped = AppUpdateService(
+        baseUrl: 'https://flight.heavenly.cl',
+        httpClient: fake,
+        cacheDirectory: () async => tmpDir,
+        maxApkBytes: smallCap,
+      );
+      await expectLater(
+        capped.downloadAndVerify(hugeRelease),
+        _throwsFailure(AppUpdateFailure.sizeMismatch),
+      );
+      capped.close();
       expect(await updateFiles(), isEmpty);
     });
 

@@ -72,7 +72,7 @@ class _FakeInstaller implements ApkInstaller {
   }
 
   @override
-  Future<void> installApk(String path) async {
+  Future<void> installApk(String path, {required int expectedVersionCode}) async {
     installCalled = true;
   }
 }

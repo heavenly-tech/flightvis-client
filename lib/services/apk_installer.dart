@@ -9,8 +9,9 @@ abstract class ApkInstaller {
   Future<void> openUnknownSourcesSettings();
 
   /// Launches the system package installer for the verified APK at [path],
-  /// which must live in the app cache `updates/` directory.
-  Future<void> installApk(String path);
+  /// which must live in the app cache `updates/` directory. [expectedVersionCode]
+  /// must match the release metadata version code the APK was downloaded for.
+  Future<void> installApk(String path, {required int expectedVersionCode});
 }
 
 /// Failure reported by the native installer bridge.
@@ -58,9 +59,12 @@ class MethodChannelApkInstaller implements ApkInstaller {
   }
 
   @override
-  Future<void> installApk(String path) async {
+  Future<void> installApk(String path, {required int expectedVersionCode}) async {
     try {
-      await _channel.invokeMethod('installApk', {'path': path});
+      await _channel.invokeMethod('installApk', {
+        'path': path,
+        'expectedVersionCode': expectedVersionCode,
+      });
     } on PlatformException catch (e) {
       throw ApkInstallException(e.code, e.message);
     } on MissingPluginException {

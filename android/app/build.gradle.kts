@@ -55,6 +55,10 @@ android {
         fatal += setOf("HardcodedText", "MissingTranslation")
         checkReleaseBuilds = true
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {
@@ -70,4 +74,5 @@ flutter {
 dependencies {
     implementation("org.traccar:traccar-client-sdk:1.1.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    testImplementation("junit:junit:4.13.2")
 }
