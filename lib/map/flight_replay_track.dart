@@ -270,7 +270,7 @@ class FlightReplayTrack {
   ///
   /// Does not require the FlightVis extension or a speed field. Points without
   /// `<time>` stay in order and receive a synthetic time. A DOCTYPE event
-  /// rejects the document. Input above 10 MiB or 200000 points is rejected.
+  /// rejects the document. Input above 50 MiB or 500000 points is rejected.
   static Future<FlightReplayTrack?> fromGpxXml(
     String xml, {
     String id = 'gpx',

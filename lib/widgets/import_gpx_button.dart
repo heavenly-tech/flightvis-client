@@ -9,6 +9,7 @@ import '../l10n/app_localizations.dart';
 import '../l10n/pilot_l10n.dart';
 import '../services/gpx_document_check.dart';
 import '../services/gpx_document_picker.dart';
+import '../services/gpx_flight_upload_worker.dart';
 import '../services/gpx_import_limits.dart';
 import '../services/gpx_import_messages.dart';
 import '../services/gpx_user_import.dart';
@@ -33,6 +34,7 @@ class ImportGpxButton extends StatefulWidget {
     this.localFlights,
     this.localFlightBucket,
     this.onLocalFlightsChanged,
+    this.uploadWorker,
   });
 
   final bool signedIn;
@@ -50,6 +52,9 @@ class ImportGpxButton extends StatefulWidget {
   final LocalFlightStore? localFlights;
   final String? localFlightBucket;
   final Future<void> Function()? onLocalFlightsChanged;
+
+  /// Queues a pending copy when the import server is busy or the socket drops.
+  final GpxFlightUploadWorker? uploadWorker;
 
   @override
   State<ImportGpxButton> createState() => _ImportGpxButtonState();
@@ -249,6 +254,35 @@ class _ImportGpxButtonState extends State<ImportGpxButton> {
           result = result.withMessage(
             '${result.message} ${l10n.importGpxLocalSaveFailed}',
           );
+        }
+      }
+      final deferredUuid = result.flightUuid;
+      if (result.deferUpload && library != null && deferredUuid != null) {
+        final bucket = widget.localFlightBucket;
+        if (bucket != null) {
+          try {
+            final saved = await persistImportedGpx(
+              store: library,
+              flightId: deferredUuid,
+              flightUuid: deferredUuid,
+              bytes: bytes,
+              bucket: bucket,
+              awaitingUpload: true,
+            );
+            if (saved == ImportedGpxWrite.saved) {
+              final stored = await library.getFlight(
+                deferredUuid,
+                bucket: bucket,
+              );
+              final worker = widget.uploadWorker;
+              if (stored != null && worker != null) {
+                await worker.enqueueAfterLocalSave(stored, bucket);
+              }
+              await widget.onLocalFlightsChanged?.call();
+            }
+          } catch (_) {
+            // The busy message still stands. A disk failure must not crash.
+          }
         }
       }
     } finally {

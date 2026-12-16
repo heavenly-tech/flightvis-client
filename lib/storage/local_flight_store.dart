@@ -1,13 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../api/flight_vis_client.dart';
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
+import '../services/gpx_bytes_hash.dart';
 import '../services/gpx_import_limits.dart';
 import 'gpx_flight_codec.dart';
 import 'imported_gpx_parse.dart';
@@ -86,10 +86,21 @@ abstract class LocalFlightStore {
   /// Saves (or replaces) [flight] as GPX 1.1 into [bucket] (atomic write).
   Future<void> save(LocalFlight flight, {String? bucket});
 
-  /// Reads the on-disk GPX bytes for [id] (for cloud import / share).
+  /// Reads the on-disk GPX text for [id] (for cloud import / share).
   ///
   /// An imported file is the picked bytes, unchanged.
   Future<String?> readGpxXml(String id, {String? bucket});
+
+  /// Raw GPX bytes for [id], or null when the file is missing.
+  ///
+  /// Open, backfill, and upload use this so the file is not decoded on the
+  /// caller and copied again into an isolate. The default encodes
+  /// [readGpxXml] for a store that only keeps text.
+  Future<List<int>?> readGpxBytes(String id, {String? bucket}) async {
+    final xml = await readGpxXml(id, bucket: bucket);
+    if (xml == null) return null;
+    return utf8.encode(xml);
+  }
 
   /// Writes [gpxBytes] unchanged, keyed by [flight.id] and [flight.flightUuid].
   ///
@@ -641,6 +652,18 @@ class FileLocalFlightStore implements LocalFlightStore {
   }
 
   @override
+  Future<List<int>?> readGpxBytes(String id, {String? bucket}) async {
+    final resolved = _resolveBucket(bucket);
+    final dir = await _bucketDir(resolved, create: false);
+    if (!await dir.exists()) return null;
+    final file = File(
+      '${dir.path}${Platform.pathSeparator}${_safeFileName(id)}',
+    );
+    if (!await file.exists()) return null;
+    return file.readAsBytes();
+  }
+
+  @override
   Future<int> totalGpxBytes({String? bucket}) async {
     final resolved = _resolveBucket(bucket);
     final dir = await _bucketDir(resolved, create: false);
@@ -869,13 +892,13 @@ class FileLocalFlightStore implements LocalFlightStore {
     String bucket,
     Map<dynamic, dynamic>? side,
   ) async {
-    final String raw;
+    final List<int> bytes;
     try {
-      raw = await file.readAsString();
+      bytes = await file.readAsBytes();
     } catch (_) {
       return null;
     }
-    final track = await parseImportedGpxXml(raw);
+    final track = await parseImportedGpxBytes(bytes);
     final summary = track == null
         ? null
         : ImportedFlightSummary.fromTrack(track);
@@ -952,8 +975,8 @@ class FileLocalFlightStore implements LocalFlightStore {
   Future<LocalFlight?> loadFlightForOpen(String id, {String? bucket}) async {
     final flight = await getFlight(id, bucket: bucket);
     if (flight == null || !flight.trackDeferred) return flight;
-    final xml = await readGpxXml(id, bucket: bucket);
-    return flightWithImportedTrack(flight, xml);
+    final bytes = await readGpxBytes(id, bucket: bucket);
+    return flightWithImportedBytes(flight, bytes);
   }
 
   @override
@@ -1112,8 +1135,8 @@ class FileLocalFlightStore implements LocalFlightStore {
       // or the source is a recording. A different file stays where it is.
       final dstBytes = await dstFile.readAsBytes();
       final srcBytes = await srcFile.readAsBytes();
-      final dstDigest = sha256.convert(dstBytes).toString();
-      if (sha256.convert(srcBytes).toString() != dstDigest) {
+      final dstDigest = await gpxSha256Hex(dstBytes);
+      if (await gpxSha256Hex(srcBytes) != dstDigest) {
         return _OneMove.differentCopy;
       }
       final dstMeta = _importMetaFile(targetDir, flightId);
@@ -1145,7 +1168,7 @@ class FileLocalFlightStore implements LocalFlightStore {
     }
 
     final bytes = await srcFile.readAsBytes();
-    final digest = sha256.convert(bytes).toString();
+    final digest = await gpxSha256Hex(bytes);
     final hasSidecar = await srcMeta.exists();
     await _atomicWriteBytes(
       pending,
@@ -1205,7 +1228,7 @@ class FileLocalFlightStore implements LocalFlightStore {
   Future<bool> _gpxMatches(File file, int length, String digest) async {
     if (length < 0 || digest.isEmpty || !await file.exists()) return false;
     final bytes = await file.readAsBytes();
-    return bytes.length == length && sha256.convert(bytes).toString() == digest;
+    return bytes.length == length && await gpxSha256Hex(bytes) == digest;
   }
 
   Future<void> _deleteQuiet(File file) async {
@@ -1860,6 +1883,16 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
   }
 
   @override
+  Future<List<int>?> readGpxBytes(String id, {String? bucket}) async {
+    final resolved = _resolveBucket(bucket);
+    final raw = _rawGpx[resolved]?[id];
+    if (raw != null) return raw;
+    final xml = await readGpxXml(id, bucket: bucket);
+    if (xml == null) return null;
+    return utf8.encode(xml);
+  }
+
+  @override
   Future<int> totalGpxBytes({String? bucket}) async {
     final resolved = _resolveBucket(bucket);
     final flights = await listFlights(bucket: bucket);
@@ -1899,9 +1932,9 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
   Future<LocalFlight?> loadFlightForOpen(String id, {String? bucket}) async {
     final flight = await getFlight(id, bucket: bucket);
     if (flight == null || !flight.trackDeferred) return flight;
-    return flightWithImportedTrack(
+    return flightWithImportedBytes(
       flight,
-      await readGpxXml(id, bucket: bucket),
+      await readGpxBytes(id, bucket: bucket),
     );
   }
 
@@ -1943,7 +1976,7 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
       if (flight == null) continue;
       final srcBytes = srcRaw?[id];
       if (dstMap.containsKey(id)) {
-        final same = _sameMoveBytes(
+        final same = await _sameMoveBytes(
           source: srcBytes ?? utf8.encode(GpxFlightCodec.encode(flight)),
           destination:
               dstRaw[id] ??
@@ -1990,12 +2023,11 @@ class InMemoryLocalFlightStore implements LocalFlightStore {
     return LocalFlightMoveResult(moved: moved, skipped: skipped);
   }
 
-  bool _sameMoveBytes({
+  Future<bool> _sameMoveBytes({
     required List<int> source,
     required List<int> destination,
-  }) {
-    return sha256.convert(source).toString() ==
-        sha256.convert(destination).toString();
+  }) async {
+    return await gpxSha256Hex(source) == await gpxSha256Hex(destination);
   }
 
   @override

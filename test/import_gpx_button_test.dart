@@ -6,7 +6,9 @@ import 'package:flight_vis/api/flight_vis_client.dart';
 import 'package:flight_vis/app_shell.dart';
 import 'package:flight_vis/ci_test_keys.dart';
 import 'package:flight_vis/services/gpx_document_picker.dart';
+import 'package:flight_vis/services/gpx_flight_upload_worker.dart';
 import 'package:flight_vis/models/local_flight_cloud_sync.dart';
+import 'package:flight_vis/storage/gpx_flight_upload_queue.dart';
 import 'package:flight_vis/storage/gpx_import_idempotency_store.dart';
 import 'package:flight_vis/storage/local_flight_store.dart';
 import 'package:flight_vis/widgets/import_gpx_button.dart';
@@ -41,13 +43,14 @@ class _ScriptedPicker extends GpxDocumentPicker {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  GpxImportIdempotencyStore memoryStore() {
+  GpxImportIdempotencyStore memoryStore({String Function()? newUuid}) {
     String? json;
     return GpxImportIdempotencyStore(
       readJson: () async => json,
       writeJson: (value) async {
         json = value;
       },
+      newUuid: newUuid,
     );
   }
 
@@ -255,5 +258,165 @@ void main() {
     await expectDeleted(const GpxPickTooLarge());
     await expectDeleted(const GpxPickUnreadable());
     await expectDeleted(GpxPickReady(utf8.encode(_gpx)));
+  });
+
+  testWidgets('429, 503, and a dropped connection stay pending and enqueued', (
+    tester,
+  ) async {
+    const uuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const bucket = 'acct_1';
+    Future<void> expectQueued(Future<http.Response> Function() respond) async {
+      String? seenUuid;
+      final flights = InMemoryLocalFlightStore();
+      final queue = InMemoryGpxFlightUploadQueue();
+      var auth = true;
+      final worker = GpxFlightUploadWorker(
+        queue: queue,
+        flightStore: flights,
+        importFlight: ({
+          required String gpxBody,
+          required String flightUuid,
+          String? clubId,
+          String? tail,
+        }) async {
+          throw const SocketException('worker');
+        },
+        currentAccountBucket: () => bucket,
+        hasAuth: () => auth,
+        randomDouble: () => 0,
+        sleep: (_) async {
+          auth = false;
+        },
+      );
+      final client = FlightVisClient(
+        baseUrl: 'https://example.test',
+        accountSessionId: 'account-session',
+        httpClient: MockClient((request) async {
+          seenUuid =
+              request.headers['x-flight-uuid'] ??
+              request.headers['X-Flight-Uuid'];
+          return respond();
+        }),
+      );
+      await tester.pumpWidget(
+        PilotAppShell(
+          key: UniqueKey(),
+          locale: const Locale('es', 'CL'),
+          home: Scaffold(
+            body: ImportGpxButton(
+              signedIn: true,
+              accountId: 'acct-1',
+              client: client,
+              baseUrl: 'https://example.test',
+              store: memoryStore(newUuid: () => uuid),
+              picker: _ScriptedPicker(GpxPickReady(utf8.encode(_gpx))),
+              localFlights: flights,
+              localFlightBucket: bucket,
+              uploadWorker: worker,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 2)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Servidor ocupado. El vuelo se subirá automáticamente.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(FlightVisTestKeys.importGpxOpenLibrary), findsNothing);
+      expect(seenUuid, uuid);
+      final saved = await flights.getFlight(uuid, bucket: bucket);
+      expect(saved, isNotNull);
+      expect(saved!.flightUuid, uuid);
+      expect(saved.cloudSyncState, LocalFlightCloudSyncState.pending);
+      expect(saved.uploaded, isFalse);
+      expect(saved.remoteFlightId, isNull);
+      expect(saved.boundAccountBucket, bucket);
+      expect(saved.cloudUploadPermanentFailure, isFalse);
+      final queued = await queue.listAll();
+      expect(queued, hasLength(1));
+      expect(queued.single.flightUuid, uuid);
+      expect(queued.single.localFlightId, uuid);
+    }
+
+    await expectQueued(
+      () async => http.Response('{"error":"busy"}', 429, headers: {
+        'retry-after': '4',
+      }),
+    );
+    await expectQueued(
+      () async => http.Response('{"error":"busy"}', 503, headers: {
+        'retry-after': '4',
+      }),
+    );
+    await expectQueued(() async => throw const SocketException('reset'));
+    await expectQueued(() async => throw http.ClientException('closed'));
+  });
+
+  testWidgets('409 still drops the UUID and saves nothing', (tester) async {
+    const first = '11111111-1111-4111-8111-111111111111';
+    const second = '22222222-2222-4222-8222-222222222222';
+    final issued = <String>[first, second];
+    final flights = InMemoryLocalFlightStore();
+    final queue = InMemoryGpxFlightUploadQueue();
+    final store = memoryStore(newUuid: () => issued.removeAt(0));
+    final worker = GpxFlightUploadWorker(
+      queue: queue,
+      flightStore: flights,
+      importFlight: ({
+        required String gpxBody,
+        required String flightUuid,
+        String? clubId,
+        String? tail,
+      }) async {
+        throw StateError('409 must not be queued');
+      },
+      currentAccountBucket: () => 'acct_1',
+      hasAuth: () => false,
+    );
+    await tester.pumpWidget(
+      PilotAppShell(
+        locale: const Locale('es', 'CL'),
+        home: Scaffold(
+          body: ImportGpxButton(
+            signedIn: true,
+            accountId: 'acct-1',
+            client: FlightVisClient(
+              baseUrl: 'https://example.test',
+              httpClient: MockClient(
+                (request) async => http.Response(
+                  '{"error":"uuid_conflict","reason":"uuid_conflict"}',
+                  409,
+                ),
+              ),
+            ),
+            baseUrl: 'https://example.test',
+            store: store,
+            picker: _ScriptedPicker(GpxPickReady(utf8.encode(_gpx))),
+            localFlights: flights,
+            localFlightBucket: 'acct_1',
+            uploadWorker: worker,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(FlightVisTestKeys.importGpxButton));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
+    await tester.pump();
+    expect(
+      find.text(
+        'No se pudo importar el archivo: ese identificador ya está en uso. Inténtalo de nuevo.',
+      ),
+      findsOneWidget,
+    );
+    expect(await flights.listFlights(bucket: 'acct_1'), isEmpty);
+    expect(await queue.listAll(), isEmpty);
+    expect(
+      await store.uuidFor(accountId: 'acct-1', bytes: utf8.encode(_gpx)),
+      second,
+    );
   });
 }
