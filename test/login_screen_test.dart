@@ -114,7 +114,7 @@ void main() {
     expect(find.text('Enviar enlace mágico'), findsOneWidget);
   });
 
-  testWidgets('email field is ordered above passkey, magic link, and password toggle', (tester) async {
+  testWidgets('email field is ordered above magic link and password toggle', (tester) async {
     final repo = await mockRepo();
     await pumpLogin(
       tester,
@@ -123,16 +123,14 @@ void main() {
     );
 
     final emailTop = tester.getTopLeft(find.widgetWithText(TextField, 'Correo')).dy;
-    final passkeyTop = tester.getTopLeft(find.text('Iniciar con passkey')).dy;
     final magicTop = tester.getTopLeft(find.text('Enviar enlace mágico')).dy;
     final passwordToggleTop = tester.getTopLeft(find.text('Usar contraseña')).dy;
 
-    expect(emailTop, lessThan(passkeyTop));
-    expect(passkeyTop, lessThan(magicTop));
+    expect(emailTop, lessThan(magicTop));
     expect(magicTop, lessThan(passwordToggleTop));
   });
 
-  testWidgets('empty email shows required error for passkey and magic link', (tester) async {
+  testWidgets('empty email shows required error for magic link', (tester) async {
     var networkCalls = 0;
     final client = http_testing.MockClient((request) async {
       networkCalls++;
@@ -145,20 +143,6 @@ void main() {
       repo: repo,
       signupAvailabilityProbe: (_) async => false,
     );
-
-    await tester.tap(find.text('Iniciar con passkey'));
-    await tester.pump();
-    expect(find.text('Ingresa tu correo para continuar.'), findsOneWidget);
-    expect(networkCalls, 0);
-
-    // Re-pump fresh state and verify magic link also displays the error instead of returning silently.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await pumpLogin(
-      tester,
-      repo: repo,
-      signupAvailabilityProbe: (_) async => false,
-    );
-    expect(find.text('Ingresa tu correo para continuar.'), findsNothing);
 
     await tester.tap(find.text('Enviar enlace mágico'));
     await tester.pump();

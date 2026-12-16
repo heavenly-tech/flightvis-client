@@ -6,7 +6,6 @@ import '../l10n/api_errors.dart';
 import '../l10n/pilot_l10n.dart';
 import '../services/app_repository.dart';
 import '../ci_test_keys.dart';
-import '../services/passkey_auth.dart';
 import '../util/account_signup_availability.dart';
 import '../util/account_signup_url.dart';
 import '../util/password_reset_url.dart';
@@ -38,7 +37,6 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
-  final _passkeyAuth = PasskeyAuth();
   bool _busy = false;
   bool _showPassword = false;
   bool _signupAvailable = false;
@@ -48,7 +46,6 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    _passkeyAuth.bindClient(widget.repo.client);
     _refreshSignupAvailability();
   }
 
@@ -87,40 +84,14 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _passkey() async {
-    final l10n = context.pilotL10n;
-    final email = _email.text.trim();
-    if (email.isEmpty) {
-      setState(() {
-        _error = l10n.loginEmailRequired;
-        _info = null;
-        _busy = false;
-      });
-      return;
-    }
+  void _reportUnexpectedSignInError(Object error, [StackTrace? stackTrace]) {
+    debugPrint('LoginScreen sign-in failed: $error');
+    if (stackTrace != null) debugPrint('$stackTrace');
+    if (!mounted) return;
     setState(() {
-      _busy = true;
-      _error = null;
-      _info = null;
+      _error = context.pilotL10n.errorSignInFailed;
+      _busy = false;
     });
-    try {
-      widget.repo.refreshBaseUrl();
-      widget.repo.syncClubFromPrefs();
-      final pilot = await _passkeyAuth.login(email);
-      await _afterPilot(pilot);
-    } on FlightVisException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = localizeApiException(context.pilotL10n, e);
-        _busy = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _busy = false;
-      });
-    }
   }
 
   Future<void> _afterAccountAuth(AccountAuthResult result) async {
@@ -282,12 +253,8 @@ class _LoginScreenState extends State<LoginScreen> {
         _error = localizeApiException(context.pilotL10n, e);
         _busy = false;
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _busy = false;
-      });
+    } catch (e, st) {
+      _reportUnexpectedSignInError(e, st);
     }
   }
 
@@ -348,12 +315,6 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _busy ? null : _passkey,
-              icon: const Icon(Icons.fingerprint),
-              label: Text(l10n.pilotSignInPasskey),
-            ),
-            const SizedBox(height: 8),
             FilledButton.tonal(
               onPressed: _busy ? null : _sendMagic,
               child: Text(l10n.pilotSignInMagicLink),
