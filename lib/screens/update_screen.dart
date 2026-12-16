@@ -192,7 +192,10 @@ class _UpdateScreenState extends State<UpdateScreen> {
         cancelToken: _cancelToken,
       );
 
-      await _installer!.installApk(file.path);
+      await _installer!.installApk(
+        file.path,
+        expectedVersionCode: _release!.versionCode,
+      );
       if (mounted) {
         _setStatus(context.pilotL10n.updateInstallerLaunched, isError: false);
       }
@@ -203,8 +206,13 @@ class _UpdateScreenState extends State<UpdateScreen> {
           isError: e.failure != AppUpdateFailure.cancelled,
         );
       }
-    } on ApkInstallException {
-      if (mounted) _setStatus(context.pilotL10n.updateInstallFailed);
+    } on ApkInstallException catch (e) {
+      if (!mounted) return;
+      if (e.code == 'verification_failed') {
+        _setStatus(context.pilotL10n.updateVerificationFailed);
+      } else {
+        _setStatus(context.pilotL10n.updateInstallFailed);
+      }
     } finally {
       if (mounted) {
         setState(() {

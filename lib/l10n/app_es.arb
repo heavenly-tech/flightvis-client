@@ -713,6 +713,7 @@
   "updateCancelled": "Descarga cancelada.",
   "updateErrorStorage": "No hay suficiente espacio en el almacenamiento.",
   "updateInstallFailed": "No se pudo abrir el instalador de Android. Inténtalo de nuevo.",
+  "updateVerificationFailed": "No pudimos verificar la actualización. Vuelve a descargarla más tarde.",
   "updateHubTitle": "Actualizaciones",
   "updateHubSubtitle": "Busca e instala la última versión de la app",
   "@@locale": "es"
