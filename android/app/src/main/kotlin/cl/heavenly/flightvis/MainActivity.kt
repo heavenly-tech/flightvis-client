@@ -247,6 +247,7 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        AppUpdateBridge(this).register(flutterEngine.dartExecutor.binaryMessenger)
         EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "cl.heavenly.flightvis/tracking_positions",

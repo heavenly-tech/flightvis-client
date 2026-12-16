@@ -30,6 +30,7 @@ import 'local_flights_list_screen.dart';
 import 'pairing_screen.dart';
 import 'personal_flight_start_screen.dart';
 import 'tail_picker_screen.dart';
+import 'update_screen.dart';
 
 class HomeHubScreen extends StatefulWidget {
   const HomeHubScreen({
@@ -940,6 +941,21 @@ class _HomeHubScreenState extends State<HomeHubScreen>
                     ),
                   ),
             ),
+          _navCard(
+            context,
+            key: FlightVisTestKeys.hubUpdates,
+            title: l10n.updateHubTitle,
+            subtitle: l10n.updateHubSubtitle,
+            icon: Icons.system_update,
+            onTap:
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder:
+                        (_) => UpdateScreen(baseUrl: widget.repo.prefs.baseUrl()),
+                  ),
+                ),
+          ),
         ],
             ),
           ),

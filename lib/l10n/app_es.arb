@@ -654,5 +654,66 @@
       "maxCount": {"type": "int"}
     }
   },
+  "updateScreenTitle": "Actualizar",
+  "updateCheckButton": "Buscar actualizaciones",
+  "updateInstalledVersion": "Versión instalada: v{version} ({buildNumber})",
+  "@updateInstalledVersion": {
+    "placeholders": {
+      "version": {"type": "String"},
+      "buildNumber": {"type": "String"}
+    }
+  },
+  "updateUnknownVersion": "Versión instalada: desconocida",
+  "updateUpToDate": "Tu aplicación está actualizada.",
+  "updateAvailableVersion": "Nueva versión disponible: v{version}",
+  "@updateAvailableVersion": {
+    "placeholders": {
+      "version": {"type": "String"}
+    }
+  },
+  "updateSizeMiB": "Tamaño: {mib} MiB",
+  "@updateSizeMiB": {
+    "placeholders": {
+      "mib": {"type": "String"}
+    }
+  },
+  "updateDownloadApkButton": "Descargar APK",
+  "updateNowButton": "Actualizar ahora",
+  "updateNoChecksumHelper": "No se puede verificar la integridad del archivo sin una suma de verificación.",
+  "updatePermissionDialogTitle": "Permiso requerido",
+  "updatePermissionDialogBody": "Para instalar actualizaciones, necesitas permitir que la aplicación instale aplicaciones desde fuentes desconocidas.",
+  "updatePermissionOpenSettings": "Abrir ajustes",
+  "updateCancelButton": "Cancelar",
+  "updateDownloadingPercent": "Descargando... {percent}%",
+  "@updateDownloadingPercent": {
+    "placeholders": {
+      "percent": {"type": "int"}
+    }
+  },
+  "updateDownloadingMiB": "Descargando... {mib} MiB",
+  "@updateDownloadingMiB": {
+    "placeholders": {
+      "mib": {"type": "String"}
+    }
+  },
+  "updateInstallerLaunched": "Instalador de APK iniciado. Completa la instalación en el instalador.",
+  "updateOpenBrowserFailed": "No se pudo abrir el navegador.",
+  "updateErrorOffline": "No hay conexión a internet.",
+  "updateErrorHttp": "Error de servidor (código {code}).",
+  "@updateErrorHttp": {
+    "placeholders": {
+      "code": {"type": "int"}
+    }
+  },
+  "updateErrorMalformed": "Los datos del servidor son incorrectos.",
+  "updateErrorInvalidUrl": "La URL del APK no es válida.",
+  "updateErrorNoChecksum": "No se puede verificar la integridad del archivo sin una suma de verificación.",
+  "updateErrorChecksum": "La suma de verificación del archivo no coincide.",
+  "updateErrorSize": "El tamaño del archivo no coincide.",
+  "updateCancelled": "Descarga cancelada.",
+  "updateErrorStorage": "No hay suficiente espacio en el almacenamiento.",
+  "updateInstallFailed": "No se pudo abrir el instalador de Android. Inténtalo de nuevo.",
+  "updateHubTitle": "Actualizaciones",
+  "updateHubSubtitle": "Busca e instala la última versión de la app",
   "@@locale": "es"
 }
