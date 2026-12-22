@@ -13,6 +13,7 @@ import 'package:flight_vis/services/gpx_document_check.dart';
 import 'package:flight_vis/services/imported_gpx_library.dart';
 import 'package:flight_vis/services/local_gpx_export.dart';
 import 'package:flight_vis/services/stored_track.dart';
+import 'package:flight_vis/widgets/gpx_export_sheet.dart';
 import 'package:flight_vis/storage/gpx_flight_codec.dart';
 import 'package:flight_vis/storage/imported_gpx_quota.dart';
 import 'package:flight_vis/storage/local_flight_store.dart';
@@ -76,6 +77,13 @@ class _FixedXmlStore extends InMemoryLocalFlightStore {
 
   @override
   Future<String?> readGpxXml(String id, {String? bucket}) async => xml;
+
+  @override
+  Future<List<int>?> readGpxBytes(String id, {String? bucket}) async {
+    final fixed = xml;
+    if (fixed != null) return utf8.encode(fixed);
+    return super.readGpxBytes(id, bucket: bucket);
+  }
 }
 
 void main() {
@@ -878,6 +886,127 @@ void main() {
       expect(origin, isNotNull);
       expect(origin!.width, greaterThan(0));
       expect(origin.height, greaterThan(0));
+    });
+  });
+
+  testWidgets('share and save redact an imported flight once', (tester) async {
+    const exportId = '33333333-3333-4333-8333-333333333333';
+    final sourceFlight = sampleLocalFlight(
+      exportId,
+      'CC-TST',
+      _startMs,
+      flightUuid: exportId,
+      fixes: [_point()],
+    ).copyWith(clubId: 'club-secret');
+    final stored = GpxFlightCodec.encode(sourceFlight);
+    final expected = GpxFlightCodec.redactForExport(stored);
+    expect(expected, isNotNull);
+    expect(expected, isNot(contains('club-secret')));
+    expect(expected, isNot(contains('flightUuid')));
+    expect(expected, contains('<trkpt'));
+
+    final store = InMemoryLocalFlightStore();
+    expect(
+      await persistImportedGpx(
+        store: store,
+        flightId: exportId,
+        flightUuid: exportId,
+        bytes: utf8.encode(stored),
+        bucket: 'acct_export',
+      ),
+      ImportedGpxWrite.saved,
+    );
+    final flight = await store.getFlight(exportId, bucket: 'acct_export');
+    expect(flight, isNotNull);
+    final shareDir = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('gpx_once_share_'),
+    );
+    addTearDown(() async {
+      if (shareDir != null && await shareDir.exists()) {
+        await shareDir.delete(recursive: true);
+      }
+    });
+    await tester.pumpWidget(
+      PilotAppShell(
+        locale: const Locale('es', 'CL'),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                promptLocalFlightGpxExport(
+                  context: context,
+                  flight: flight!,
+                  store: store,
+                  storageBucket: 'acct_export',
+                  exporter: LocalGpxExport(
+                    tempDirectory: () async => shareDir!,
+                    shareFile: (
+                      file, {
+                      required String subject,
+                      Rect? sharePositionOrigin,
+                    }) async {},
+                  ),
+                );
+              },
+              child: const Text('export'),
+            ),
+          ),
+        ),
+      ),
+    );
+    GpxFlightCodec.redactForExportCalls = 0;
+    await tester.tap(find.text('export'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(FlightVisTestKeys.localFlightExportShare), findsOneWidget);
+    expect(find.byKey(FlightVisTestKeys.localFlightExportSave), findsOneWidget);
+    expect(GpxFlightCodec.redactForExportCalls, 1);
+
+    String? shared;
+    Map<dynamic, dynamic>? saveArgs;
+    const channel = MethodChannel(gpxExportChannelName);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'listDownloadFileNames') return const <String>[];
+          if (call.method == 'saveGpxToDownloads') {
+            saveArgs = Map<dynamic, dynamic>.from(call.arguments as Map);
+            return call.arguments['fileName'];
+          }
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    final track = StoredTrack.fromFlight(
+      sourceFlight,
+      originalGpxXml: stored,
+      storedGpxXml: stored,
+    );
+    await tester.runAsync(() async {
+      GpxFlightCodec.redactForExportCalls = 0;
+      await track.prepareExport();
+      expect(track.hasLocalTrack, isTrue);
+      expect(track.bytesForExport(), expected);
+      expect(GpxFlightCodec.redactForExportCalls, 1);
+      await LocalGpxExport(
+        tempDirectory: () async => shareDir!,
+        localTime: (_) => DateTime.utc(2024, 6, 15, 9, 5),
+        shareFile: (
+          file, {
+          required String subject,
+          Rect? sharePositionOrigin,
+        }) async {
+          shared = await File(file.path).readAsString();
+        },
+      ).share(track);
+      expect(GpxFlightCodec.redactForExportCalls, 1);
+      expect(shared, expected);
+      await LocalGpxExport(
+        localTime: (_) => DateTime.utc(2024, 6, 15, 9, 5),
+        channel: channel,
+      ).saveToDownloads(track);
+      expect(GpxFlightCodec.redactForExportCalls, 1);
+      expect(saveArgs?['gpxXml'], expected);
     });
   });
 }

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
-
+import '../services/gpx_bytes_hash.dart';
 import '../util/flight_uuid.dart';
 
 /// Remembers a UUID v4 per (account id, SHA-256 of the GPX bytes).
@@ -48,7 +47,7 @@ class GpxImportIdempotencyStore {
     if (account.isEmpty) {
       throw ArgumentError.value(accountId, 'accountId', 'must not be empty');
     }
-    final hash = sha256.convert(_withoutUtf8Bom(bytes)).toString();
+    final hash = await gpxSha256Hex(_withoutUtf8Bom(bytes));
     final entries = _decode(await readJson());
     _Row? stale;
     for (final entry in entries) {
@@ -85,7 +84,7 @@ class GpxImportIdempotencyStore {
     required List<int> bytes,
   }) async {
     final account = accountId.trim();
-    final hash = sha256.convert(_withoutUtf8Bom(bytes)).toString();
+    final hash = await gpxSha256Hex(_withoutUtf8Bom(bytes));
     final entries = _decode(await readJson());
     final before = entries.length;
     entries.removeWhere(

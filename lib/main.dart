@@ -208,6 +208,18 @@ class _FlightVisAppState extends State<FlightVisApp>
             clubId: clubId,
             tail: tail,
           ),
+      importFlightBytes: ({
+        required List<int> gpxBytes,
+        required String flightUuid,
+        String? clubId,
+        String? tail,
+      }) =>
+          widget.repo.client.importMeFlightBytes(
+            gpxBytes: gpxBytes,
+            flightUuid: flightUuid,
+            clubId: clubId,
+            tail: tail,
+          ),
       currentAccountBucket: () {
         final bucket = _currentFlightBucket;
         return bucket == LocalFlightStore.guestBucket ? null : bucket;
@@ -1667,6 +1679,11 @@ class _FlightVisAppState extends State<FlightVisApp>
             flightUuid: flightUuid,
             tail: tail,
           ),
+          enqueuePendingUpload: (flight, storageBucket) {
+            final worker = _gpxUploadWorker;
+            if (worker == null) return Future<void>.value();
+            return worker.enqueueAfterLocalSave(flight, storageBucket);
+          },
         );
         if (mounted) {
           setState(() => _localFlightsRevision++);

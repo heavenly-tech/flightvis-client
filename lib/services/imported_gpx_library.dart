@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../models/local_flight.dart';
 import '../models/local_flight_cloud_sync.dart';
 import '../storage/gpx_flight_codec.dart';
@@ -16,6 +14,9 @@ import 'gpx_import_limits.dart';
 /// [onDeviceOnly] stores the copy in the guest bucket and does not mark it
 /// uploaded. Any other bucket is rejected. Signed-in imports leave
 /// [onDeviceOnly] false and keep the cloud-saved account record.
+/// [awaitingUpload] is a signed-in copy the server has not accepted yet: it
+/// stays pending, with [flightUuid] as the idempotency key, until the upload
+/// worker sends it.
 ///
 /// The list summary is stored in the sidecar at this point. Callers must not
 /// use [flightId] as a file name until it passes [isSafeImportedFlightId].
@@ -26,6 +27,7 @@ Future<ImportedGpxWrite> persistImportedGpx({
   required List<int> bytes,
   String? bucket,
   bool onDeviceOnly = false,
+  bool awaitingUpload = false,
 }) async {
   if (bytes.length > GpxImportLimits.maxBytes) return ImportedGpxWrite.rejected;
   final id = flightId.trim();
@@ -44,14 +46,9 @@ Future<ImportedGpxWrite> persistImportedGpx({
   } else {
     targetBucket = bucket;
   }
-  final String xml;
-  try {
-    xml = utf8.decode(bytes);
-  } on FormatException {
-    return ImportedGpxWrite.rejected;
-  }
-  final track = await parseImportedGpxXml(xml);
+  final track = await parseImportedGpxBytes(bytes);
   if (track == null) return ImportedGpxWrite.rejected;
+  final waiting = awaitingUpload && !onDeviceOnly;
   final flight = LocalFlight(
     id: id,
     flightUuid: uuid,
@@ -59,11 +56,13 @@ Future<ImportedGpxWrite> persistImportedGpx({
     endedAtMs: track.endedAtMs,
     tail: track.tail,
     fixes: track.fixes,
-    uploaded: !onDeviceOnly,
+    uploaded: !onDeviceOnly && !waiting,
     cloudSyncState: onDeviceOnly
         ? LocalFlightCloudSyncState.localOnly
+        : waiting
+        ? LocalFlightCloudSyncState.pending
         : LocalFlightCloudSyncState.cloudSaved,
-    remoteFlightId: onDeviceOnly ? null : id,
+    remoteFlightId: onDeviceOnly || waiting ? null : id,
     boundAccountBucket: onDeviceOnly || targetBucket == null
         ? null
         : LocalFlightStore.sanitizeBucket(targetBucket),

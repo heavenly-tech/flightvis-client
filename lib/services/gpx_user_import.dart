@@ -28,6 +28,7 @@ class GpxUserImportResult {
     this.flightId,
     this.flightUuid,
     this.keepLocalCopy = false,
+    this.deferUpload = false,
   });
 
   final bool success;
@@ -49,6 +50,12 @@ class GpxUserImportResult {
   /// True only for HTTP 200 or 201 that include [flightId].
   final bool keepLocalCopy;
 
+  /// The server was busy or the connection dropped after a UUID was chosen.
+  ///
+  /// The bytes stay on the device as a pending flight and the same
+  /// [flightUuid] is the upload idempotency key. A 409 does not set this.
+  final bool deferUpload;
+
   GpxUserImportResult withMessage(String message) {
     return GpxUserImportResult._(
       success: success,
@@ -58,6 +65,7 @@ class GpxUserImportResult {
       flightId: flightId,
       flightUuid: flightUuid,
       keepLocalCopy: keepLocalCopy,
+      deferUpload: deferUpload,
     );
   }
 
@@ -96,8 +104,9 @@ class GpxUserImporter {
         message: gpxImportMessageForCheck(l10n, failure),
       );
     }
+    String? uuid;
     try {
-      final uuid = await store.uuidFor(accountId: accountId, bytes: bytes);
+      uuid = await store.uuidFor(accountId: accountId, bytes: bytes);
       final result = await upload(
         gpxBytes: bytes,
         flightUuid: uuid,
@@ -127,14 +136,23 @@ class GpxUserImporter {
           message: gpxImportMessageForStatus(l10n, 409),
         );
       }
+      final busyKey = uuid;
+      if ((error.statusCode == 429 || error.statusCode == 503) &&
+          busyKey != null) {
+        return _defer(l10n, busyKey);
+      }
       return GpxUserImportResult._(
         success: false,
         alreadyImported: false,
         message: gpxImportMessageForStatus(l10n, error.statusCode),
       );
     } on SocketException {
+      final busyKey = uuid;
+      if (busyKey != null) return _defer(l10n, busyKey);
       return _network(l10n);
     } on http.ClientException {
+      final busyKey = uuid;
+      if (busyKey != null) return _defer(l10n, busyKey);
       return _network(l10n);
     } on HandshakeException {
       return _network(l10n);
@@ -147,6 +165,16 @@ class GpxUserImporter {
         message: l10n.importGpxFailed,
       );
     }
+  }
+
+  GpxUserImportResult _defer(AppLocalizations l10n, String flightUuid) {
+    return GpxUserImportResult._(
+      success: false,
+      alreadyImported: false,
+      message: l10n.importGpxServerBusy,
+      flightUuid: flightUuid,
+      deferUpload: true,
+    );
   }
 
   GpxUserImportResult _network(AppLocalizations l10n) {

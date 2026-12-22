@@ -638,6 +638,7 @@
   "importGpxUuidConflict": "No se pudo importar el archivo: ese identificador ya está en uso. Inténtalo de nuevo.",
   "importGpxForbidden": "No tienes permiso para importar este archivo.",
   "importGpxRateLimited": "Estás enviando archivos demasiado rápido. Espera un momento e inténtalo de nuevo.",
+  "importGpxServerBusy": "Servidor ocupado. El vuelo se subirá automáticamente.",
   "importGpxLocalSaveFailed": "No se pudo guardar la copia en este dispositivo. El vuelo quedó en tu cuenta.",
   "importGpxLocalQuota": "No tienes espacio para otra copia en este dispositivo (límite de {maxMb} MB). El vuelo quedó en tu cuenta.",
   "@importGpxLocalQuota": {

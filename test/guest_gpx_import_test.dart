@@ -339,13 +339,18 @@ void main() {
       );
     }
 
+    var enqueued = 0;
     await LocalFlightMigration.moveGuestFlightsToAccount(
       store: store,
       accountBucket: bucketA,
       flightIds: {_uuid},
       uploadBytes: upload,
+      enqueuePendingUpload: (_, _) async {
+        enqueued++;
+      },
     );
     expect(posts, 1);
+    expect(enqueued, 0);
     final failed = await store.getFlight(_uuid, bucket: bucketA);
     expect(failed!.flightUuid, _uuid);
     expect(failed.cloudUploadPermanentFailure, isTrue);
@@ -357,6 +362,66 @@ void main() {
     );
     expect(posts, 1);
     expect((await store.getFlight(_uuid, bucket: bucketA))!.flightUuid, _uuid);
+  });
+
+  test('a busy or dropped guest upload stays pending and is enqueued', () async {
+    Future<void> expectPending(Object error) async {
+      final store = InMemoryLocalFlightStore();
+      await persistImportedGpx(
+        store: store,
+        flightId: _uuid,
+        flightUuid: _uuid,
+        bytes: utf8.encode(_gpx),
+        onDeviceOnly: true,
+      );
+      final bucket = LocalFlightStore.bucketForPilot(pilotA);
+      final enqueued = <LocalFlight>[];
+      await LocalFlightMigration.moveGuestFlightsToAccount(
+        store: store,
+        accountBucket: bucket,
+        flightIds: {_uuid},
+        uploadBytes: ({
+          required List<int> gpxBytes,
+          required String flightUuid,
+          String? tail,
+        }) async {
+          expect(flightUuid, _uuid);
+          throw error;
+        },
+        enqueuePendingUpload: (flight, storageBucket) async {
+          expect(storageBucket, bucket);
+          enqueued.add(flight);
+        },
+      );
+      expect(enqueued, hasLength(1));
+      expect(enqueued.single.flightUuid, _uuid);
+      expect(enqueued.single.cloudSyncState, LocalFlightCloudSyncState.pending);
+      final saved = await store.getFlight(_uuid, bucket: bucket);
+      expect(saved!.cloudSyncState, LocalFlightCloudSyncState.pending);
+      expect(saved.cloudUploadPermanentFailure, isFalse);
+      expect(saved.uploaded, isFalse);
+      expect(saved.flightUuid, _uuid);
+      expect(saved.remoteFlightId, isNull);
+    }
+
+    await expectPending(
+      FlightVisException(
+        'busy',
+        statusCode: 429,
+        body: {'error': 'busy'},
+        retryAfterRaw: '3',
+      ),
+    );
+    await expectPending(
+      FlightVisException(
+        'busy',
+        statusCode: 503,
+        body: {'error': 'busy'},
+        retryAfterRaw: '3',
+      ),
+    );
+    await expectPending(const SocketException('reset'));
+    await expectPending(http.ClientException('closed'));
   });
 
   test(
