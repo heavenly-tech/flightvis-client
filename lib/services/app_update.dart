@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -144,7 +145,7 @@ class AppUpdateService {
     http.Client? httpClient,
     Future<Directory> Function()? cacheDirectory,
     this.requestTimeout = const Duration(seconds: 20),
-    this.maxApkBytes = 300 * 1024 * 1024,
+    this.maxApkBytes = defaultMaxApkBytes,
   })  : _httpClient = httpClient ?? http.Client(),
         _cacheDirectory = cacheDirectory ?? getTemporaryDirectory,
         _ownsClient = httpClient == null,
@@ -166,6 +167,8 @@ class AppUpdateService {
   Uri get metadataUrl => origin.resolve(metadataPath);
 
   static const String metadataPath = '/app/app-release.json';
+  static const int maxMetadataBytes = 64 * 1024;
+  static const int defaultMaxApkBytes = 300 * 1024 * 1024;
 
   Future<AppRelease> fetchRelease() async {
     if (_validOrigin == null) {
@@ -183,10 +186,7 @@ class AppUpdateService {
         await response.stream.drain<Object?>();
         throw AppUpdateException(AppUpdateFailure.httpError, statusCode: response.statusCode);
       }
-      final body = await response.stream.bytesToString();
-      if (body.length > 64 * 1024) {
-        throw const AppUpdateException(AppUpdateFailure.malformedMetadata);
-      }
+      final body = await _readLimitedUtf8(response.stream, maxMetadataBytes);
       return AppRelease.parse(body, origin: origin);
     } on SocketException catch (_) {
       throw const AppUpdateException(AppUpdateFailure.offline);
@@ -252,7 +252,10 @@ class AppUpdateService {
 
       final contentLength = response.contentLength;
       final total = release.size ?? contentLength;
-      final maxSize = release.size != null ? release.size! : maxApkBytes;
+      final maxSize = effectiveApkDownloadCap(
+        declaredSize: release.size,
+        maxApkBytes: maxApkBytes,
+      );
       sink = partFile.openWrite();
       final digestSink = _DigestSink();
       final sha256Converter = sha256.startChunkedConversion(digestSink);
@@ -370,6 +373,22 @@ Future<void> _deleteQuietly(File f) async {
 }
 
 /// Origin of an https [baseUrl], or null when it is not https or has no host.
+/// Hard download cap: never exceed [maxApkBytes], even when metadata claims a larger [declaredSize].
+int effectiveApkDownloadCap({int? declaredSize, required int maxApkBytes}) {
+  return math.min(declaredSize ?? maxApkBytes, maxApkBytes);
+}
+
+Future<String> _readLimitedUtf8(Stream<List<int>> stream, int maxBytes) async {
+  final bytes = <int>[];
+  await for (final chunk in stream) {
+    if (bytes.length + chunk.length > maxBytes) {
+      throw const AppUpdateException(AppUpdateFailure.malformedMetadata);
+    }
+    bytes.addAll(chunk);
+  }
+  return utf8.decode(bytes);
+}
+
 Uri? _parseHttpsOrigin(String baseUrl) {
   final uri = Uri.tryParse(baseUrl.trim());
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
